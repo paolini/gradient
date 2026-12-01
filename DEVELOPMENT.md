@@ -81,7 +81,7 @@ Il segreto (`gradient_` seguito da 32 byte casuali) è restituito soltanto da `c
 
 Il contratto è dichiarato in `gradient/schema.py` ed esportato in [schema.graphql](schema.graphql) con `make schema`. Le operazioni frontend sono in `frontend/src/api.ts`; i test ne verificano la validità rispetto allo schema e controllano che il file esportato sia aggiornato.
 
-Le operazioni disponibili sono `me` (profilo autenticato), `courses`, `courseTables`, `studentRows`, `tableColumns`, `tableViews`, `createCourse`, `createTable`, `addStudent`, `deleteStudents`, `addColumn`, `updateColumn`, `deleteColumn`, `setCell`, `saveTableView`, `selectTableView`, `deleteTableView`, `exercises`, `exercise`, `exercisePreview`, `saveExercise`, `deleteExercise`, `previewCsv` e `importCsvTable`. Le operazioni frontend possono comporre frammenti condivisi (`ROW`, `COLUMN`, `VIEW` in `api.ts`), espansi dal test del contratto.
+Le operazioni disponibili sono `me` (profilo autenticato), `courses`, `courseTables`, `studentRows`, `tableColumns`, `tableViews`, `createCourse`, `createTable`, `addStudent`, `deleteStudents`, `addColumn`, `updateColumn`, `deleteColumn`, `setCell`, `saveTableView`, `selectTableView`, `deleteTableView`, `exercises`, `exercise`, `exercisePreview`, `saveExercise`, `deleteExercise`, `exams`, `exam`, `createExam`, `updateExam`, `deleteExam`, `addExamExercises`, `updateExamExercise`, `removeExamExercise`, `reorderExamExercises`, `generateExamCodes`, `deleteExamCodes`, `previewCsv` e `importCsvTable`. Le operazioni frontend possono comporre frammenti condivisi (`ROW`, `COLUMN`, `VIEW` in `api.ts`), espansi dal test del contratto.
 
 `setCell` riceve il testo digitato e lo interpreta sul server secondo il tipo della colonna (`gradient/cells.py`): voti con virgola o punto e modificatori `+`, `-`, `L` o «e lode», flag `sì/no` (anche `s/n`, `x`, `1/0`), testo. Il testo vuoto svuota la cella. Sulle colonne anagrafiche aggiorna i campi della riga; DSA e DIS restano a due stati. La risposta contiene la riga aggiornata con tutte le sue celle. Le mutazioni restituiscono errori di validazione con campo, codice e messaggio; l'importazione indica anche la riga del CSV. Gli ID inesistenti e le matricole duplicate vengono segnalati senza salvare righe parziali. Gli anni accademici accettano `2026/27` o `2026/2027` e vengono memorizzati nella forma completa. Matricole vuote diventano valori mancanti, mentre gli zeri iniziali vengono conservati.
 
@@ -99,6 +99,11 @@ Gli errori operativi riconosciuti sono intercettati e producono un solo messaggi
 - `0005`: definizioni delle colonne (`table_columns`), celle (`cells`) e viste personali (`table_views`). Aggiunge alle tabelle esistenti le sei colonne anagrafiche. Un vincolo CHECK impone che una cella presente abbia esattamente un valore; le celle vuote non sono memorizzate. Celle, colonne e viste sono eliminate in cascata con righe, tabelle e utenti. `last_used` usa i microsecondi per distinguere l'ultima vista usata.
 - `0006`: archivio degli esercizi (`exercises`, `exercise_variants`), eliminato in cascata con l'utente.
 - `0007`: token API personali (`api_tokens`), con hash univoco, eliminati in cascata con l'utente.
+- `0008`: compiti (`exams`), esercizi copiati (`exam_exercises`, con le varianti in un campo JSON) e codici compito (`exam_codes`), eliminati in cascata con il corso. `source_id` e `row_id` diventano NULL quando l'esercizio d'archivio o la riga studente vengono eliminati; la copia e i dati anagrafici del codice restano. Il numero del codice è univoco per compito.
+
+## Compiti e codici
+
+`gradient/exams.py` contiene la generazione senza accesso al database: per ogni codice la composizione (`layout`) elenca, posizione per posizione del foglio, l'esercizio copiato, l'indice della variante e la permutazione delle risposte, dove `options[i]` è l'indice nell'ordine scritto della risposta stampata con la lettera i. La chiave di correzione non è memorizzata: si ricava dalla composizione e dalle varianti copiate. La casualità usa `random.SystemRandom`; le varianti sono scelte a blocchi permutati, così restano bilanciate. La generazione avviene in un'unica transazione, e una generazione concorrente sullo stesso compito fallisce sul vincolo di unicità del numero invece di duplicare i codici.
 
 ## Compilazione Typst
 
@@ -116,7 +121,7 @@ make test     # contratto, configurazione e validazione, senza database
 make test-db  # integrazione sulla MariaDB configurata, dopo make migrate
 ```
 
-I test di integrazione creano corsi temporanei e rimuovono soltanto i propri dati al termine. Verificano persistenza tra istanze dell'applicazione, unicità delle matricole per tabella, più matricole mancanti, indipendenza dei nomi tra tabelle, rollback dell'importazione, rimozione atomica di studenti limitata alla tabella, sessioni reali, separazione degli account con la stessa email, isolamento dei corsi, logout e scadenza, token API completi e in sola lettura, revoca e scadenza dei token. Non creano né avviano database: utilizzare un database di sviluppo.
+I test di integrazione creano corsi temporanei e rimuovono soltanto i propri dati al termine. Verificano persistenza tra istanze dell'applicazione, unicità delle matricole per tabella, più matricole mancanti, indipendenza dei nomi tra tabelle, rollback dell'importazione, rimozione atomica di studenti limitata alla tabella, sessioni reali, separazione degli account con la stessa email, isolamento dei corsi, logout e scadenza, token API completi e in sola lettura, revoca e scadenza dei token, preparazione dei compiti con copia indipendente dall'archivio, blocco degli esercizi con codici generati, generazione di codici personali e anonimi con chiave coerente e isolamento dei compiti tra utenti. La generazione dei codici ha anche test senza database (`tests/test_exam_generation.py`). Non creano né avviano database: utilizzare un database di sviluppo.
 
 ## Immagine Docker
 
@@ -136,7 +141,7 @@ Le migrazioni automatiche si applicano soltanto quando il comando da avviare è 
 
 ### Pubblicazione su Docker Hub
 
-Il workflow [.github/workflows/docker.yml](.github/workflows/docker.yml) costruisce e pubblica l'immagine `linux/amd64` a ogni push sul branch `main`. Legge la versione da `project.version` in `pyproject.toml` (attualmente `0.2.0`) e pubblica la stessa build con i tag:
+Il workflow [.github/workflows/docker.yml](.github/workflows/docker.yml) costruisce e pubblica l'immagine `linux/amd64` a ogni push sul branch `main`. Legge la versione da `project.version` in `pyproject.toml` (attualmente `0.4.0`) e pubblica la stessa build con i tag:
 
 - `paolini/gradient:vX.Y.Z`;
 - `paolini/gradient:main`.

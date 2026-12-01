@@ -1,6 +1,7 @@
 import hashlib
 import re
 import secrets
+from decimal import Decimal
 from datetime import date as DateValue
 from uuid import UUID
 
@@ -16,8 +17,12 @@ from gradient.cells import (
     grade_violation, parse_decimal, parse_flag, parse_grade, parse_text,
 )
 from gradient.database import Database
-from gradient.models import ApiToken, Cell, Course, CourseTable, Exercise, ExerciseVariant, StudentRow, TableColumn, TableView, new_id
+from gradient.models import (
+    ApiToken, Cell, Course, CourseTable, Exam, ExamCode, ExamExercise, Exercise, ExerciseVariant,
+    StudentRow, TableColumn, TableView, new_id,
+)
 from gradient.csv_import import Preview
+from gradient.exams import FIRST_CODE, MAX_CODES_PER_EXAM, ExerciseCopy, generate_layouts
 
 DEFAULT_SORT = [{"column": "last_name", "descending": False}, {"column": "first_name", "descending": False}]
 
@@ -29,6 +34,23 @@ MAX_TYPST_TEXT = 20000
 MAX_TYPST_OPTION = 5000
 MAX_TOKEN_DAYS = 3650
 API_TOKEN_PREFIX = "gradient_"
+MAX_EXAM_EXERCISES = 100
+MAX_ANONYMOUS_CODES = 500
+DEFAULT_POINTS = (Decimal(1), Decimal(0), Decimal(0))
+
+
+@dataclass
+class ExamData:
+    exam: Exam
+    exercises: list[ExamExercise]
+    codes: list[ExamCode]
+
+
+@dataclass
+class GeneratedCodes:
+    data: ExamData
+    created: int
+    warnings: list[str]
 
 
 @dataclass
@@ -561,3 +583,209 @@ class Store:
             exercise = await self.require_exercise(session, exercise_id)
             await session.delete(exercise)
         return exercise, []
+
+    # Compiti a risposta multipla
+
+    async def require_exam(self, session, exam_id: str, field: str = "examId") -> Exam:
+        return await self.require(session, Exam, identifier(exam_id, field), field)
+
+    async def require_exam_exercise(self, session, item_id: str) -> tuple[Exam, ExamExercise]:
+        item = await session.get(ExamExercise, identifier(item_id, "id"))
+        if item is None:
+            raise InputError("id", "Esercizio del compito non trovato.", "NOT_FOUND")
+        return await self.require_exam(session, item.exam_id, "id"), item
+
+    @staticmethod
+    async def ensure_without_codes(session, exam: Exam):
+        """Con codici generati gli esercizi non cambiano: i fogli già composti resterebbero incoerenti."""
+        if await session.scalar(select(func.count()).select_from(ExamCode).where(ExamCode.exam_id == exam.id)):
+            raise InputError("examId", "Il compito ha già dei codici: eliminarli prima di modificare gli esercizi.", "EXAM_LOCKED")
+
+    @staticmethod
+    async def load_exam(session, exam: Exam) -> ExamData:
+        exercises = list(await session.scalars(select(ExamExercise).where(ExamExercise.exam_id == exam.id).order_by(ExamExercise.position, ExamExercise.id)))
+        codes = list(await session.scalars(select(ExamCode).where(ExamCode.exam_id == exam.id).order_by(ExamCode.code)))
+        return ExamData(exam, exercises, codes)
+
+    async def exams(self, course_id: str):
+        course_id = identifier(course_id, "courseId")
+        exercises = select(func.count()).where(ExamExercise.exam_id == Exam.id).correlate(Exam).scalar_subquery()
+        codes = select(func.count()).where(ExamCode.exam_id == Exam.id).correlate(Exam).scalar_subquery()
+        async with self.database.sessions() as session:
+            await self.require(session, Course, course_id, "courseId")
+            query = select(Exam, exercises, codes).where(Exam.course_id == course_id).order_by(Exam.created_at.desc(), Exam.id)
+            return [tuple(row) for row in await session.execute(query)]
+
+    async def exam(self, exam_id: str) -> ExamData:
+        async with self.database.sessions() as session:
+            return await self.load_exam(session, await self.require_exam(session, exam_id, "id"))
+
+    async def create_exam(self, course_id: str, title: str) -> ExamData:
+        course_id = identifier(course_id, "courseId")
+        created = now()
+        correct, wrong, blank = DEFAULT_POINTS
+        exam = Exam(id=new_id(), course_id=course_id, title=text(title, "title"), points_correct=correct,
+                    points_wrong=wrong, points_blank=blank, created_at=created, updated_at=created)
+        async with self.database.sessions.begin() as session:
+            await self.require(session, Course, course_id, "courseId")
+            session.add(exam)
+        return ExamData(exam, [], [])
+
+    @staticmethod
+    def points(value: str, field: str) -> Decimal:
+        try:
+            return parse_decimal(value, "Il punteggio")
+        except CellError as error:
+            raise InputError(field, str(error)) from None
+
+    async def update_exam(self, exam_id: str, title: str, points_correct: str, points_wrong: str, points_blank: str) -> ExamData:
+        title = text(title, "title")
+        values = (self.points(points_correct, "pointsCorrect"), self.points(points_wrong, "pointsWrong"), self.points(points_blank, "pointsBlank"))
+        async with self.database.sessions.begin() as session:
+            exam = await self.require_exam(session, exam_id, "id")
+            exam.title = title
+            exam.points_correct, exam.points_wrong, exam.points_blank = values
+            exam.updated_at = now()
+            return await self.load_exam(session, exam)
+
+    async def delete_exam(self, exam_id: str) -> ExamData:
+        async with self.database.sessions.begin() as session:
+            exam = await self.require_exam(session, exam_id, "id")
+            data = await self.load_exam(session, exam)
+            await session.delete(exam)
+        return data
+
+    @staticmethod
+    def copy_variants(variants: list[ExerciseVariant]) -> list[dict]:
+        return [{"text": variant.text, "options": list(variant.options), "correct": variant.correct} for variant in variants]
+
+    async def add_exam_exercises(self, exam_id: str, exercise_ids: list[str]) -> ExamData:
+        """Copia nel compito gli esercizi scelti dall'archivio, in fondo e nell'ordine dato."""
+        self.require_user()
+        ids = [identifier(item, "exerciseIds") for item in exercise_ids]
+        if not ids:
+            raise InputError("exerciseIds", "Scegliere almeno un esercizio.")
+        if len(set(ids)) != len(ids):
+            raise InputError("exerciseIds", "Esercizi ripetuti nella scelta.")
+        async with self.database.sessions.begin() as session:
+            exam = await self.require_exam(session, exam_id)
+            await self.ensure_without_codes(session, exam)
+            present = list(await session.scalars(select(ExamExercise).where(ExamExercise.exam_id == exam.id)))
+            if len(present) + len(ids) > MAX_EXAM_EXERCISES:
+                raise InputError("exerciseIds", f"Al massimo {MAX_EXAM_EXERCISES} esercizi per compito.")
+            if {item.source_id for item in present} & set(ids):
+                raise InputError("exerciseIds", "Alcuni esercizi sono già nel compito.", "DUPLICATE_EXERCISE")
+            sources = {exercise.id: exercise for exercise in await session.scalars(
+                select(Exercise).where(Exercise.id.in_(ids), Exercise.owner_id == self.user_id))}
+            if len(sources) != len(ids):
+                raise InputError("exerciseIds", "Esercizio non trovato.", "NOT_FOUND")
+            position = max((item.position for item in present), default=-1) + 1
+            for offset, source_id in enumerate(ids):
+                variants = await self.load_variants(session, source_id)
+                session.add(ExamExercise(id=new_id(), exam_id=exam.id, position=position + offset, source_id=source_id,
+                                         title=sources[source_id].title, variants=self.copy_variants(variants), fixed_options=False))
+            exam.updated_at = now()
+            await session.flush()
+            return await self.load_exam(session, exam)
+
+    async def update_exam_exercise(self, item_id: str, fixed_options: bool | None = None, refresh: bool = False) -> ExamData:
+        """Cambia l'ordine fisso delle risposte o ricopia l'esercizio dall'archivio."""
+        async with self.database.sessions.begin() as session:
+            exam, item = await self.require_exam_exercise(session, item_id)
+            await self.ensure_without_codes(session, exam)
+            if fixed_options is not None:
+                item.fixed_options = fixed_options
+            if refresh:
+                source = await session.get(Exercise, item.source_id) if item.source_id else None
+                if source is None or source.owner_id != self.user_id:
+                    raise InputError("id", "L'esercizio non è più presente nell'archivio.", "NOT_FOUND")
+                item.title, item.variants = source.title, self.copy_variants(await self.load_variants(session, source.id))
+            exam.updated_at = now()
+            await session.flush()
+            return await self.load_exam(session, exam)
+
+    async def remove_exam_exercise(self, item_id: str) -> ExamData:
+        async with self.database.sessions.begin() as session:
+            exam, item = await self.require_exam_exercise(session, item_id)
+            await self.ensure_without_codes(session, exam)
+            await session.delete(item)
+            exam.updated_at = now()
+            await session.flush()
+            return await self.load_exam(session, exam)
+
+    async def reorder_exam_exercises(self, exam_id: str, item_ids: list[str]) -> ExamData:
+        """Ordine di presentazione nel compito; nei fogli gli esercizi vengono comunque permutati."""
+        ids = [identifier(item, "exerciseIds") for item in item_ids]
+        async with self.database.sessions.begin() as session:
+            exam = await self.require_exam(session, exam_id)
+            await self.ensure_without_codes(session, exam)
+            items = {item.id: item for item in await session.scalars(select(ExamExercise).where(ExamExercise.exam_id == exam.id))}
+            if sorted(ids) != sorted(items):
+                raise InputError("exerciseIds", "L'ordine deve contenere tutti gli esercizi del compito. Ricaricare la pagina.", "NOT_FOUND")
+            for position, item_id in enumerate(ids):
+                items[item_id].position = position
+            exam.updated_at = now()
+            await session.flush()
+            return await self.load_exam(session, exam)
+
+    async def generate_exam_codes(self, exam_id: str, table_id: str | None, count: int | None) -> GeneratedCodes:
+        """Genera compiti personali (uno per studente della tabella) oppure count compiti anonimi.
+
+        Gli studenti che hanno già un codice in questo compito non ne ricevono un altro."""
+        if (table_id is None) == (count is None):
+            raise InputError("tableId", "Indicare una tabella oppure il numero di compiti anonimi.")
+        if count is not None and not 1 <= count <= MAX_ANONYMOUS_CODES:
+            raise InputError("count", f"Il numero di compiti deve essere fra 1 e {MAX_ANONYMOUS_CODES}.")
+        warnings: list[str] = []
+        try:
+            async with self.database.sessions.begin() as session:
+                exam = await self.require_exam(session, exam_id)
+                exercises = list(await session.scalars(select(ExamExercise).where(ExamExercise.exam_id == exam.id)))
+                if not exercises:
+                    raise InputError("examId", "Il compito non contiene esercizi.")
+                students: list[StudentRow | None]
+                if table_id is not None:
+                    table = await self.require(session, CourseTable, identifier(table_id, "tableId"), "tableId")
+                    if table.course_id != exam.course_id:
+                        raise InputError("tableId", "La tabella appartiene a un altro corso.", "NOT_FOUND")
+                    rows = list(await session.scalars(select(StudentRow).where(StudentRow.table_id == table.id).order_by(StudentRow.last_name, StudentRow.first_name, StudentRow.id)))
+                    if not rows:
+                        raise InputError("tableId", "La tabella non contiene studenti.")
+                    done = set(await session.scalars(select(ExamCode.row_id).where(ExamCode.exam_id == exam.id, ExamCode.row_id.is_not(None))))
+                    students = [row for row in rows if row.id not in done]
+                    if len(students) < len(rows):
+                        warnings.append(f"{len(rows) - len(students)} studenti avevano già un codice e sono stati saltati.")
+                    if not students:
+                        raise InputError("tableId", "Tutti gli studenti della tabella hanno già un codice.", "NOTHING_TO_GENERATE")
+                    missing = sum(1 for row in students if not row.matricola)
+                    if missing:
+                        warnings.append(f"{missing} studenti senza matricola: il codice è associato soltanto al nome.")
+                else:
+                    students = [None] * count
+                existing = await session.scalar(select(func.count()).select_from(ExamCode).where(ExamCode.exam_id == exam.id))
+                if existing + len(students) > MAX_CODES_PER_EXAM:
+                    raise InputError("count", f"Al massimo {MAX_CODES_PER_EXAM} codici per compito.")
+                last = await session.scalar(select(func.max(ExamCode.code)).where(ExamCode.exam_id == exam.id))
+                first = FIRST_CODE if last is None else last + 1
+                copies = [ExerciseCopy(item.id, item.variants, item.fixed_options) for item in exercises]
+                created = now()
+                for offset, (student, layout) in enumerate(zip(students, generate_layouts(copies, len(students)))):
+                    session.add(ExamCode(
+                        id=new_id(), exam_id=exam.id, code=first + offset, layout=layout, created_at=created,
+                        row_id=student.id if student else None, matricola=student.matricola if student else None,
+                        first_name=student.first_name if student else None, last_name=student.last_name if student else None,
+                    ))
+                exam.updated_at = created
+                await session.flush()
+                return GeneratedCodes(await self.load_exam(session, exam), len(students), warnings)
+        except IntegrityError as error:
+            if duplicate_key(error):
+                raise InputError("examId", "Codici generati contemporaneamente da un'altra richiesta: riprovare.", "CONFLICT") from None
+            raise
+
+    async def delete_exam_codes(self, exam_id: str) -> ExamData:
+        async with self.database.sessions.begin() as session:
+            exam = await self.require_exam(session, exam_id)
+            await session.execute(delete(ExamCode).where(ExamCode.exam_id == exam.id))
+            exam.updated_at = now()
+            return await self.load_exam(session, exam)

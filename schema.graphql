@@ -5,6 +5,13 @@ input AddColumnInput {
   grade: GradeScaleInput = null
 }
 
+input AddExamExercisesInput {
+  examId: ID!
+
+  """Esercizi dell'archivio da copiare in fondo al compito."""
+  exerciseIds: [ID!]!
+}
+
 input AddStudentInput {
   tableId: ID!
   matricola: String = null
@@ -90,6 +97,11 @@ input CreateCourseInput {
   degreeProgram: String = null
 }
 
+input CreateExamInput {
+  courseId: ID!
+  title: String!
+}
+
 input CreateTableInput {
   courseId: ID!
   name: String!
@@ -173,6 +185,79 @@ type DeleteStudentsResult {
   errors: [FieldError!]!
 }
 
+type Exam {
+  id: ID!
+  courseId: ID!
+  title: String!
+  pointsCorrect: String!
+  pointsWrong: String!
+  pointsBlank: String!
+  createdAt: DateTime!
+  updatedAt: DateTime!
+  exercises: [ExamExercise!]!
+  codes: [ExamCode!]!
+}
+
+type ExamCode {
+  id: ID!
+  code: Int!
+  personal: Boolean!
+  matricola: String
+  firstName: String
+  lastName: String
+
+  """Composizione del foglio, una voce per posizione."""
+  layout: [ExamSheetItem!]!
+
+  """Lettere corrette nell'ordine del foglio."""
+  key: String!
+}
+
+type ExamExercise {
+  id: ID!
+
+  """Esercizio d'archivio da cui è stata fatta la copia, se esiste ancora."""
+  sourceId: ID
+  title: String!
+
+  """Risposte stampate nell'ordine scritto, senza permutazione."""
+  fixedOptions: Boolean!
+  variants: [ExamVariant!]!
+}
+
+type ExamResult {
+  exam: Exam
+  errors: [FieldError!]!
+}
+
+type ExamSheetItem {
+  exerciseId: ID!
+
+  """Indice della variante, da 0."""
+  variant: Int!
+
+  """
+  Per ogni lettera stampata, l'indice della risposta nell'ordine scritto.
+  """
+  options: [Int!]!
+}
+
+type ExamSummary {
+  id: ID!
+  title: String!
+  updatedAt: DateTime!
+  exerciseCount: Int!
+  codeCount: Int!
+}
+
+type ExamVariant {
+  text: String!
+  options: [String!]!
+
+  """Indice della risposta corretta nell'ordine scritto, da 0."""
+  correct: Int!
+}
+
 type Exercise {
   id: ID!
   title: String!
@@ -216,6 +301,23 @@ type FieldError {
   field: String!
   code: String!
   message: String!
+}
+
+input GenerateExamCodesInput {
+  examId: ID!
+
+  """Compiti personali per gli studenti della tabella."""
+  tableId: ID = null
+
+  """Numero di compiti anonimi."""
+  count: Int = null
+}
+
+type GenerateExamCodesResult {
+  exam: Exam
+  createdCount: Int!
+  warnings: [String!]!
+  errors: [FieldError!]!
 }
 
 type GradeScale {
@@ -265,6 +367,31 @@ type Mutation {
   """Rende la vista quella in uso per la sua tabella."""
   selectTableView(viewId: ID!): ViewResult!
   deleteTableView(viewId: ID!): ViewsResult!
+  createExam(input: CreateExamInput!): ExamResult!
+
+  """
+  Titolo e schema di punteggio; modificabili anche dopo la generazione dei codici.
+  """
+  updateExam(input: UpdateExamInput!): ExamResult!
+  deleteExam(id: ID!): ExamResult!
+
+  """
+  Copia esercizi dall'archivio; non consentito se il compito ha già codici.
+  """
+  addExamExercises(input: AddExamExercisesInput!): ExamResult!
+  updateExamExercise(input: UpdateExamExerciseInput!): ExamResult!
+  removeExamExercise(id: ID!): ExamResult!
+  reorderExamExercises(input: ReorderExamExercisesInput!): ExamResult!
+
+  """
+  Genera codici compito personali (da una tabella) o anonimi. Tutto o niente.
+  """
+  generateExamCodes(input: GenerateExamCodesInput!): GenerateExamCodesResult!
+
+  """
+  Elimina tutti i codici del compito, rendendo di nuovo modificabili gli esercizi.
+  """
+  deleteExamCodes(examId: ID!): ExamResult!
 
   """Crea un token API; il segreto è restituito una sola volta."""
   createApiToken(input: CreateApiTokenInput!): CreatedApiToken!
@@ -297,8 +424,19 @@ type Query {
   """
   tableViews(tableId: ID!): [TableView!]!
 
+  """Compiti a risposta multipla del corso, dal più recente."""
+  exams(courseId: ID!): [ExamSummary!]!
+  exam(id: ID!): Exam!
+
   """Token API personali; disponibile soltanto con il login dal browser."""
   apiTokens: [ApiToken!]!
+}
+
+input ReorderExamExercisesInput {
+  examId: ID!
+
+  """Tutti gli esercizi del compito nel nuovo ordine."""
+  exerciseIds: [ID!]!
 }
 
 type RowSort {
@@ -395,6 +533,22 @@ input UpdateColumnInput {
   columnId: ID!
   name: String = null
   grade: GradeScaleInput = null
+}
+
+input UpdateExamExerciseInput {
+  id: ID!
+  fixedOptions: Boolean = null
+
+  """Ricopia titolo e varianti dall'archivio."""
+  refresh: Boolean! = false
+}
+
+input UpdateExamInput {
+  id: ID!
+  title: String!
+  pointsCorrect: String!
+  pointsWrong: String!
+  pointsBlank: String!
 }
 
 type User {

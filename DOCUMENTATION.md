@@ -18,9 +18,10 @@ Sono implementati:
 - colonne personalizzate di tipo flag, voto e testo, con modifica delle celle nella griglia da tastiera, comprese le colonne anagrafiche;
 - viste personali con nome: ordine e visibilità delle colonne, ordinamento delle righe;
 - archivio personale degli esercizi a risposta multipla, con varianti, testi Typst, risposta corretta, ricerca e anteprima;
+- preparazione dei compiti a risposta multipla nel corso, con esercizi copiati dall'archivio, schema di punteggio e generazione dei codici compito, personali o anonimi, con chiave di correzione;
 - token API personali per l'accesso programmatico a GraphQL, con permessi completi o in sola lettura.
 
-Non sono ancora implementati condivisione dei corsi, collegamento account, pannello amministrativo, reimportazioni, preparazione e stampa dei compiti, codice compito, correzione della risposta multipla, formule, riepilogo del corso e collegamenti tra tabelle.
+Non sono ancora implementati condivisione dei corsi, collegamento account, pannello amministrativo, reimportazioni, intestazione e stampa dei compiti, correzione della risposta multipla, importazione ed esportazione dei compiti, formule, riepilogo del corso e collegamenti tra tabelle.
 
 ## Accesso
 
@@ -157,7 +158,21 @@ Proposta approvata nelle linee generali, con dettagli da definire durante l'impl
 - la ricerca considera titolo, testi e risposte; più parole devono comparire tutte;
 - salvare un esercizio sostituisce tutte le sue varianti; eliminarlo non modificherà i compiti già preparati, che ne conserveranno una copia.
 
-Ordine di lavoro concordato: archivio degli esercizi con testi (implementato); preparazione del compito e generazione dei codici; stampa; correzione con colonne codice, risposte e punteggio; importazione ed esportazione.
+È implementata la preparazione del compito (sezione «Compiti a risposta multipla» della pagina del corso):
+
+- il compito ha un titolo e uno schema di punteggio per risposta giusta, sbagliata e vuota, predefinito 1, 0, 0; i punteggi sono decimali esatti, anche negativi, e restano modificabili dopo la generazione dei codici;
+- gli esercizi si aggiungono scegliendoli dall'archivio, che ne copia titolo e tutte le varianti. Un esercizio d'archivio compare al più una volta per compito. La copia non cambia se l'esercizio d'archivio viene modificato o eliminato; finché il compito non ha codici, può essere ricopiata dalla versione attuale («Aggiorna»);
+- gli esercizi del compito hanno un ordine di riferimento, modificabile, e si possono rimuovere senza toccare l'archivio;
+- per ogni esercizio si può scegliere «risposte in ordine fisso»: le risposte non vengono permutate, per esempio quando l'ultima è «nessuna delle precedenti»;
+- i codici compito sono numeri progressivi per compito a partire da 101; nuove generazioni proseguono la numerazione;
+- per ogni codice vengono scelti casualmente l'ordine degli esercizi, la variante di ciascun esercizio e la permutazione delle risposte. Le varianti sono distribuite in modo bilanciato tra i codici di una stessa generazione;
+- i codici personali si generano per gli studenti di una tabella del corso, uno per riga, copiando matricola, cognome e nome. Gli studenti senza matricola ricevono comunque un codice, con un avviso; quelli che hanno già un codice nel compito vengono saltati, così si possono aggiungere studenti iscritti in seguito. I codici anonimi si generano in numero scelto, fino a 500 per volta;
+- la pagina del compito mostra per ogni codice lo studente, la chiave di correzione (le lettere corrette nell'ordine del foglio) e la composizione;
+- con codici generati gli esercizi del compito non si possono modificare: occorre prima eliminare tutti i codici, con conferma.
+
+Restano da definire per i passi successivi l'intestazione del compito e le opzioni di stampa, il collegamento tra codici personali e righe quando la tabella cambia, e l'eventuale posizione fissa di singoli esercizi nel foglio.
+
+Ordine di lavoro concordato: archivio degli esercizi con testi (implementato); preparazione del compito e generazione dei codici (implementato); stampa; correzione con colonne codice, risposte e punteggio; importazione ed esportazione.
 
 ### Altre proposte sulle colonne
 
