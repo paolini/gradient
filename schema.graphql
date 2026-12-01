@@ -199,6 +199,11 @@ type Exam {
 
   """Tempo a disposizione in minuti."""
   durationMinutes: Int
+
+  """
+  Annerire le altre caselle corregge la risposta, annerirle tutte la annulla.
+  """
+  complementCorrection: Boolean!
   createdAt: DateTime!
   updatedAt: DateTime!
   exercises: [ExamExercise!]!
@@ -565,6 +570,9 @@ input UpdateExamInput {
 
   """Assente per lasciarlo invariato, null per toglierlo."""
   durationMinutes: Int
+
+  """Assente per lasciarla invariata."""
+  complementCorrection: Boolean = null
 }
 
 type User {

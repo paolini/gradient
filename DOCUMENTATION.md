@@ -144,7 +144,7 @@ Proposta approvata nelle linee generali, con dettagli da definire durante l'impl
 - ogni codice compito memorizza esplicitamente, per ogni posizione del foglio, esercizio, variante e permutazione delle risposte, anziché un seme casuale; può essere associato a uno studente o anonimo. La chiave di correzione si ricava da questi dati;
 - nella tabella della prova: colonna codice compito, colonna risposte (stringa per studente, per esempio `BD-AC`, con `-` per la risposta vuota) e colonna automatica del punteggio, calcolata dal server;
 - formato JSON versionato `gradient-compito` con esercizi, varianti e codici, in cui i testi sono facoltativi per importare soltanto struttura e chiavi; formato CSV `codice;matricola;risposte` per le risposte lette otticamente;
-- stampa tramite un documento Typst compilato dal backend in PDF: compiti e fogli risposte leggibili otticamente. La lettura ottica resta esterna;
+- stampa tramite un documento Typst compilato dal backend in PDF: compiti e fogli risposte leggibili otticamente;
 - anche gli esercizi sono indipendenti dal compito: stanno nell'archivio e il compito ne copia quelli scelti.
 - l'archivio degli esercizi appartiene all'utente ed è usabile in tutti i suoi corsi; la condivisione con altri utenti resta da progettare. Per ora un esercizio ha un titolo e si ritrova con una ricerca testuale, senza etichette o cartelle;
 - i testi Typst sono compilati dal backend con il pacchetto Python `typst`, in SVG per l'anteprima e in PDF per la stampa.
@@ -176,7 +176,7 @@ Proposta approvata nelle linee generali, con dettagli da definire durante l'impl
 - in alto corso, anno accademico, data facoltativa del compito e titolo; sotto, cognome, nome e matricola, già stampati nei compiti personali e da compilare a mano in quelli anonimi;
 - a destra il codice in chiaro e, sotto, lo stesso codice in caselle già annerite, una colonna per cifra con le caselle da 0 a 9;
 - prima della griglia delle risposte sono stampati il tempo a disposizione, se indicato, e i punteggi, nella forma «Risposta giusta 2 punti, sbagliata 0 punti, vuota 1 punto»;
-- la griglia delle risposte ha una colonna per domanda e una riga per lettera, con una casella per ciascuna risposta della variante stampata: l'altezza dipende soltanto dal numero massimo di risposte, e oltre trenta domande la griglia va a capo. Quattro quadrati neri agli angoli fanno da riferimento per la lettura ottica, che resta esterna;
+- la griglia delle risposte ha una colonna per domanda e una riga per lettera, con una casella per ciascuna risposta della variante stampata: l'altezza dipende soltanto dal numero massimo di risposte, e oltre trenta domande la griglia va a capo. Quattro quadrati neri, a 7 mm dai bordi, fanno da riferimento per la lettura ottica;
 - segue l'intestazione facoltativa del compito, un testo Typst modificabile nelle impostazioni, per esempio con le istruzioni;
 - le domande seguono su due colonne, nell'ordine del codice, separate da una riga orizzontale, con le risposte etichettate A, B, C… nell'ordine permutato. Un esercizio non viene diviso tra le colonne, salvo che sia più alto di una colonna;
 - se il compito di almeno un codice non sta nel foglio, il PDF non viene prodotto e il messaggio elenca i codici interessati; gli errori Typst indicano esercizio, variante e campo, oppure l'intestazione.
@@ -184,6 +184,24 @@ Proposta approvata nelle linee generali, con dettagli da definire durante l'impl
 Il modello di stampa è unico e non ancora personalizzabile; la personalizzazione potrà servire in futuro.
 
 Restano da definire per i passi successivi il collegamento tra codici personali e righe quando la tabella cambia, e l'eventuale posizione fissa di singoli esercizi nel foglio.
+
+### Lettura ottica
+
+Decisione concordata il 1° dicembre 2026, che sostituisce la precedente («la lettura ottica resta esterna»): Gradient legge direttamente il PDF della scansione dei fogli che ha stampato. Il docente carica il PDF, l'elaborazione avviene in background con l'avanzamento visibile, e i fogli con risposte doppie o incerte vanno a una revisione manuale con il ritaglio della griglia; il lettore non decide da solo nei casi dubbi. L'importazione del CSV `codice;matricola;risposte` da lettori esterni resta prevista.
+
+È implementato, non ancora collegato all'interfaccia, il lettore (`gradient/omr.py`): individua i quattro segni agli angoli, corregge rotazione, spostamento e riduzione della stampa, riconosce i fogli capovolti, legge il codice dalle caselle annerite in stampa, che fanno anche da calibrazione del foglio, e classifica ogni domanda. Le coordinate delle caselle vengono dal modello di stampa.
+
+Correzione con caselle complementari, attivabile per ogni compito con un'opzione (attiva per impostazione predefinita) e spiegata sul foglio quando è attiva: annerire tutte le caselle di una domanda tranne una indica la risposta rimasta bianca, annerirle tutte annulla la risposta. Interpretazione di ogni domanda:
+
+- nessuna casella: risposta vuota; una casella: quella risposta;
+- con l'opzione attiva, tutte tranne una (soltanto da 3 risposte in su; di norma le domande ne hanno almeno 4): la risposta rimasta bianca; tutte: risposta annullata, equivalente alla vuota;
+- ogni altra combinazione è una risposta multipla e va in revisione manuale, come qualsiasi casella con annerimento intermedio.
+
+Verificato su 10 fogli compilati a mano e scansionati (Xerox VersaLink, 200 dpi a colori): tutte le letture corrette, compresi correzioni, annullamenti e segni deboli mandati in revisione. Quei fogli avevano i segni a 5 mm dal bordo, in parte tagliati dalla stampante: per questo i segni sono stati spostati a 7 mm.
+
+Limitazione nota, da risolvere: le coordinate si ricalcolano al momento della lettura, quindi un cambiamento delle impostazioni o del modello dopo la stampa può spostare la griglia rispetto alla carta. Decisione concordata: a ogni stampa si memorizzano nel compito le coordinate delle caselle di ogni codice, e il lettore riconosce la stampa di un foglio confrontando le caselle trovate con quelle previste. La scansione consigliata è a 300 dpi in scala di grigi, con il foglio intero.
+
+Restano da progettare il caricamento con elaborazione in background, la revisione e il collegamento con le colonne della tabella.
 
 Ordine di lavoro concordato: archivio degli esercizi con testi (implementato); preparazione del compito e generazione dei codici (implementato); stampa (implementata); correzione con colonne codice, risposte e punteggio; importazione ed esportazione.
 

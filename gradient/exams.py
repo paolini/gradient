@@ -69,7 +69,7 @@ class PrintSheet:
 
 def print_document(course: str, title: str, date: str, header: str, exercises: list[ExerciseCopy], titles: dict[str, str],
                    sheets: list[PrintSheet], points: tuple[str, str, str] = ("1", "0", "0"),
-                   duration: int | None = None) -> tuple[str, dict[str, str], dict[str, str]]:
+                   duration: int | None = None, complement: bool = True) -> tuple[str, dict[str, str], dict[str, str]]:
     """Prepara data.json e i frammenti Typst del modello di stampa.
 
     Restituisce anche, per ogni frammento, una descrizione leggibile da usare nei messaggi d'errore."""
@@ -95,7 +95,7 @@ def print_document(course: str, title: str, date: str, header: str, exercises: l
     data = {
         "course": course, "title": title, "date": date,
         # Punteggi già formattati (virgola decimale), con il vero segno meno tipografico.
-        "points": [value.replace("-", "\u2212") for value in points], "duration": duration or 0, "header": bool(header.strip()), "digits": digits,
+        "points": [value.replace("-", "\u2212") for value in points], "duration": duration or 0, "complement": complement, "header": bool(header.strip()), "digits": digits,
         "sheets": [{
             "code": sheet.code, "last_name": sheet.last_name or "", "first_name": sheet.first_name or "", "matricola": sheet.matricola or "",
             "items": [{

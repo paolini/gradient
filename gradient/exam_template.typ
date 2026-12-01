@@ -14,17 +14,28 @@
   // Segni di registrazione per la lettura ottica, agli angoli di ogni foglio.
   background: {
     let mark = square(size: 4mm, fill: black)
-    place(top + left, dx: 5mm, dy: 5mm, mark)
-    place(top + right, dx: -5mm, dy: 5mm, mark)
-    place(bottom + left, dx: 5mm, dy: -5mm, mark)
-    place(bottom + right, dx: -5mm, dy: -5mm, mark)
+    // A 7 mm dai bordi: fuori dal margine non stampabile e dalla zona che gli scanner tagliano.
+    // I centri sono anche in gradient/omr.py (MARKS_MM).
+    place(top + left, dx: 7mm, dy: 7mm, mark)
+    place(top + right, dx: -7mm, dy: 7mm, mark)
+    place(bottom + left, dx: 7mm, dy: -7mm, mark)
+    place(bottom + right, dx: -7mm, dy: -7mm, mark)
   },
 )
 
-#let bubble(label, filled: false) = box(baseline: 1.2mm, circle(
-  radius: 1.9mm, stroke: 0.5pt, fill: if filled { black } else { none }, inset: 0pt,
-  align(center + horizon, text(size: 6pt, fill: if filled { white } else { gray }, label)),
-))
+// Raggio delle caselle; con tag la casella registra il proprio centro (in mm dall'angolo
+// in alto a sinistra della pagina) per la lettura ottica.
+#let radius = 1.9mm
+#let bubble(label, filled: false, tag: none) = box(baseline: 1.2mm, {
+  circle(radius: radius, stroke: 0.5pt, fill: if filled { black } else { none }, inset: 0pt,
+    align(center + horizon, text(size: 6pt, fill: if filled { white } else { gray }, label)))
+  if tag != none {
+    place(top + left, context {
+      let position = here().position()
+      [#metadata((..tag, x: (position.x + radius) / 1mm, y: (position.y + radius) / 1mm))<bubble>]
+    })
+  }
+})
 
 #let field(label, value) = {
   text(size: 7.5pt, fill: gray, label)
@@ -38,19 +49,22 @@
   let value = str(code)
   let value = "0" * (digits - value.len()) + value
   grid(columns: digits, column-gutter: 0.8mm, row-gutter: 0.6mm, align: center + horizon,
-    ..range(10).map(n => value.clusters().map(digit => bubble(str(n), filled: str(n) == digit))).flatten())
+    ..range(10).map(n => value.clusters().enumerate().map(((column, digit)) => bubble(str(n), filled: str(n) == digit,
+      tag: (code: code, kind: "code", digit: column, value: n)))).flatten())
 }
 
 // Griglia delle risposte: una colonna per domanda e una riga per lettera, così l'altezza
 // dipende soltanto dal numero massimo di risposte. Oltre per-row domande si va a capo.
-#let answer-grid(items, per-row: 30) = {
+#let answer-grid(code, items, per-row: 30) = {
   let rows = calc.max(..items.map(item => item.options.len()))
   let blocks = range(0, items.len(), step: per-row).map(start => {
     let indices = range(start, calc.min(start + per-row, items.len()))
     grid(columns: indices.len(), column-gutter: 0.8mm, row-gutter: 0.6mm, align: center + horizon,
       ..indices.map(index => text(size: 7.5pt, weight: "bold", str(index + 1))),
       ..range(rows).map(row => indices.map(index =>
-        if row < items.at(index).options.len() { bubble(letters.at(row)) } else { [] })).flatten())
+        if row < items.at(index).options.len() {
+          bubble(letters.at(row), tag: (code: code, kind: "answer", question: index, option: row))
+        } else { [] })).flatten())
   })
   stack(spacing: 3mm, ..blocks)
 }
@@ -78,9 +92,9 @@
       }
       v(2mm)
       block(width: 100%, stroke: 0.5pt + black, radius: 2mm, inset: 3mm, {
-        text(size: 7.5pt, fill: gray)[Risposte: annerire una sola casella per domanda; nessuna per non rispondere.]
+        text(size: 7.5pt, fill: gray)[Annerire una sola casella per domanda; nessuna per non rispondere.#if data.complement [ Per correggere, annerire tutte le altre caselle; per annullare la risposta, annerirle tutte.]]
         v(1.5mm)
-        answer-grid(sheet.items)
+        answer-grid(sheet.code, sheet.items)
       })
     },
     {

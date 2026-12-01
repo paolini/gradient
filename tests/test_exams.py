@@ -123,6 +123,8 @@ def test_prepare_exam_and_generate_codes(users):
 
     exam = create_exam(client, course_id)["exam"]
     assert (exam["pointsCorrect"], exam["pointsWrong"], exam["pointsBlank"]) == ("1", "0", "0")
+    flag = gql(client, "query($id: ID!) { exam(id: $id) { complementCorrection } }", id=exam["id"])["exam"]["complementCorrection"]
+    assert flag is True
     exam = add_exercises(client, exam["id"], [limits, series])["exam"]
     assert [item["title"] for item in exam["exercises"]] == ["Limiti", "Serie"]
     assert exam["exercises"][0]["variants"][1] == {"text": "$lim 2$", "options": ["a", "b"], "correct": 0}
@@ -249,6 +251,9 @@ def test_print_pdf(users):
     cleared = gql(client, "mutation($input: UpdateExamInput!) { updateExam(input: $input) { exam { date durationMinutes } } }",
                   input={"id": exam_id, "title": "Scritto di prova", "pointsCorrect": "1", "pointsWrong": "0", "pointsBlank": "0", "date": None, "durationMinutes": None})
     assert cleared["updateExam"]["exam"] == {"date": None, "durationMinutes": None}
+    off = gql(client, "mutation($input: UpdateExamInput!) { updateExam(input: $input) { exam { complementCorrection } } }",
+              input={"id": exam_id, "title": "Scritto di prova", "pointsCorrect": "1", "pointsWrong": "0", "pointsBlank": "0", "complementCorrection": False})
+    assert off["updateExam"]["exam"]["complementCorrection"] is False
     too_long = gql(client, "mutation($input: UpdateExamInput!) { updateExam(input: $input) { errors { field } } }",
                    input={"id": exam_id, "title": "Scritto di prova", "pointsCorrect": "1", "pointsWrong": "0", "pointsBlank": "0", "durationMinutes": 0})
     assert too_long["updateExam"]["errors"][0]["field"] == "durationMinutes"
