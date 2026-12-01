@@ -3,11 +3,12 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 
 from gradient.app import create_app
 from gradient.auth import COOKIE, save_login
-from gradient.models import Course, CourseTable, LoginSession, StudentRow, User
+from gradient.models import Course, CourseTable, ExamPrint, LoginSession, StudentRow, User
+from gradient.services import Store, digest
 
 pytestmark = [
     pytest.mark.database,
@@ -236,6 +237,16 @@ def test_exams_are_private(users):
     assert len(read_exam(client, exam_id)["exercises"]) == 1
 
 
+async def session_user(client, token):
+    async with client.app.state.store.database.sessions() as session:
+        return await session.scalar(select(LoginSession.user_id).where(LoginSession.token_hash == digest(token)))
+
+
+async def count_prints(client, exam_id):
+    async with client.app.state.store.database.sessions() as session:
+        return await session.scalar(select(func.count()).select_from(ExamPrint).where(ExamPrint.exam_id == exam_id))
+
+
 def test_print_pdf(users):
     client, owner, other = users
     client.cookies.set(COOKIE, owner)
@@ -266,11 +277,23 @@ def test_print_pdf(users):
     assert response.headers["content-type"] == "application/pdf" and response.content.startswith(b"%PDF")
     assert 'filename="scritto-di-prova.pdf"' in response.headers["content-disposition"]
     assert response.headers["cache-control"] == "no-store"
+
+    # Ogni stampa riuscita memorizza le coordinate delle caselle; la lettura usa l'ultima.
+    assert client.get(url).status_code == 200
+    store = Store(client.app.state.store.database, client.portal.call(session_user, client, owner))
+    layout = client.portal.call(store.latest_exam_print, exam_id)
+    assert sorted(layout) == [101, 102, 103]
+    assert {bubble["kind"] for bubble in layout[101]} == {"answer", "code"}
+    assert len([bubble for bubble in layout[101] if bubble["kind"] == "answer"]) == 2
+    assert client.portal.call(count_prints, client, exam_id) == 2
     assert client.get(url, headers={"X-Gradient-Request": ""}).status_code == 403
     gql(client, f"mutation($input: UpdateExamInput!) {{ updateExam(input: $input) {{ errors {{ code }} }} }}",
         input={"id": exam_id, "title": "Scritto di prova", "pointsCorrect": "1", "pointsWrong": "0", "pointsBlank": "0", "header": "#rotto("})
     broken = client.get(url)
     assert broken.status_code == 422 and broken.json()["code"] == "TYPST_ERROR" and "intestazione" in broken.json()["detail"]
+    gql(client, f"mutation($id: ID!) {{ deleteExamCodes(examId: $id) {{ {RESULT} }} }}", id=exam_id)
+    assert client.portal.call(count_prints, client, exam_id) == 0
+    assert client.portal.call(store.latest_exam_print, exam_id) is None
     client.cookies.set(COOKIE, other)
     assert client.get(url).status_code == 404
     client.cookies.clear()

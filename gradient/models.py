@@ -199,6 +199,21 @@ class ExamExercise(Base):
     fixed_options: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
 
 
+class ExamPrint(Base):
+    """Stampa di un compito: coordinate delle caselle di ogni codice, come sono finite sulla carta.
+
+    La lettura ottica usa l'ultima stampa; le precedenti restano memorizzate."""
+    __tablename__ = "exam_prints"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    exam_id: Mapped[str] = mapped_column(ForeignKey("exams.id", ondelete="CASCADE"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime().with_variant(DATETIME(fsp=6), "mysql", "mariadb"))
+    # Identificatori dei codici stampati: numeri uguali dopo una nuova generazione non coincidono.
+    code_ids: Mapped[list] = mapped_column(JSON)
+    # Per ogni numero di codice (come stringa) le sue caselle: kind, question/option o digit/value, x, y in mm.
+    layout: Mapped[dict] = mapped_column(JSON)
+
+
 class ExamCode(Base):
     """Codice compito: composizione esplicita del foglio, personale o anonima."""
     __tablename__ = "exam_codes"

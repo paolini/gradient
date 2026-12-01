@@ -103,6 +103,7 @@ Gli errori operativi riconosciuti sono intercettati e producono un solo messaggi
 - `0008`: compiti (`exams`), esercizi copiati (`exam_exercises`, con le varianti in un campo JSON) e codici compito (`exam_codes`), eliminati in cascata con il corso. `source_id` e `row_id` diventano NULL quando l'esercizio d'archivio o la riga studente vengono eliminati; la copia e i dati anagrafici del codice restano. Il numero del codice è univoco per compito.
 - `0009`: intestazione Typst, data e tempo a disposizione facoltativi dei compiti (`exams.header`, `exams.date`, `exams.duration_minutes`). In `updateExam` questi campi, se assenti, restano invariati; data e tempo `null` li tolgono.
 - `0010`: opzione di correzione con caselle complementari (`exams.complement_correction`, attiva per impostazione predefinita).
+- `0011`: stampe dei compiti (`exam_prints`) con gli identificatori dei codici stampati e le coordinate delle caselle per codice, eliminate in cascata con il compito e insieme ai codici.
 
 ## Compiti e codici
 
@@ -110,7 +111,7 @@ Gli errori operativi riconosciuti sono intercettati e producono un solo messaggi
 
 ### Lettura ottica
 
-`gradient/omr.py` legge le scansioni senza accesso al database: `render_pages` converte il PDF una pagina alla volta (pypdfium2, 200 dpi, scala di grigi); `Page` trova i quattro segni (confronto con un quadrato pieno circondato da bianco, su somme cumulative; ne bastano tre) e calcola la trasformazione da millimetri a pixel; `refine` la ricalcola sui baricentri di tutte le caselle del foglio, scartando quelle anomale; `read_sheet` legge il codice, prova anche il foglio capovolto, e normalizza l'annerimento di ogni casella tra le caselle vuote e quelle annerite in stampa del codice. Le coordinate delle caselle vengono da `exam_bubbles`, che interroga i `metadata` `<bubble>` del modello di stampa. I test (`tests/test_omr.py`) usano scansioni sintetiche: fogli generati, segni disegnati, rotazione e sfocatura.
+`gradient/omr.py` legge le scansioni senza accesso al database: `render_pages` converte il PDF una pagina alla volta (pypdfium2, 200 dpi, scala di grigi); `Page` trova i quattro segni (confronto con un quadrato pieno circondato da bianco, su somme cumulative; ne bastano tre) e calcola la trasformazione da millimetri a pixel; `refine` la ricalcola sui baricentri di tutte le caselle del foglio, scartando quelle anomale; `read_sheet` legge il codice, prova anche il foglio capovolto, e normalizza l'annerimento di ogni casella tra le caselle vuote e quelle annerite in stampa del codice. Le coordinate delle caselle vengono dai `metadata` `<bubble>` del modello di stampa, interrogati nella stessa compilazione del PDF e salvati in `exam_prints` a ogni stampa (`Store.save_exam_print`); `Store.latest_exam_print` le restituisce nel formato di `read_sheet`. L'allineamento fine non può spostare le caselle più di 1,5 mm rispetto ai segni: oltre, si aggancerebbero alla riga accanto della griglia, che ha passo 4,4 mm. I test (`tests/test_omr.py`) usano scansioni sintetiche: fogli generati, segni disegnati, rotazione e sfocatura.
 
 ### Stampa
 

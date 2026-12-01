@@ -18,7 +18,7 @@ from gradient.cells import (
 )
 from gradient.database import Database
 from gradient.models import (
-    ApiToken, Cell, Course, CourseTable, Exam, ExamCode, ExamExercise, Exercise, ExerciseVariant,
+    ApiToken, Cell, Course, CourseTable, Exam, ExamCode, ExamExercise, ExamPrint, Exercise, ExerciseVariant,
     StudentRow, TableColumn, TableView, new_id,
 )
 from gradient.csv_import import Preview
@@ -808,9 +808,36 @@ class Store:
                 raise InputError("id", "Il compito non ha codici: generarli prima di stampare.", "NO_CODES")
             return await session.get(Course, exam.course_id), data
 
+    async def save_exam_print(self, exam_id: str, code_ids: list[str], bubbles: list[dict]) -> ExamPrint:
+        """Memorizza le coordinate delle caselle di una stampa appena prodotta.
+
+        Se nel frattempo i codici sono cambiati la stampa non corrisponde più al compito."""
+        layout: dict[str, list[dict]] = {}
+        for bubble in bubbles:
+            layout.setdefault(str(bubble["code"]), []).append({key: value for key, value in bubble.items() if key != "code"})
+        async with self.database.sessions.begin() as session:
+            exam = await self.require_exam(session, exam_id, "id")
+            current = set(await session.scalars(select(ExamCode.id).where(ExamCode.exam_id == exam.id)))
+            if current != set(code_ids):
+                raise InputError("id", "I codici del compito sono cambiati durante la stampa: riprovare.", "CONFLICT")
+            record = ExamPrint(id=new_id(), exam_id=exam.id, created_at=datetime.now(UTC).replace(tzinfo=None), code_ids=code_ids, layout=layout)
+            session.add(record)
+        return record
+
+    async def latest_exam_print(self, exam_id: str) -> dict[int, list[dict]] | None:
+        """Coordinate dell'ultima stampa, nel formato di omr.read_sheet; None se mai stampato."""
+        async with self.database.sessions() as session:
+            exam = await self.require_exam(session, exam_id, "id")
+            record = await session.scalar(select(ExamPrint).where(ExamPrint.exam_id == exam.id).order_by(ExamPrint.created_at.desc()).limit(1))
+        if record is None:
+            return None
+        return {int(code): [{"code": int(code), **bubble} for bubble in items] for code, items in record.layout.items()}
+
     async def delete_exam_codes(self, exam_id: str) -> ExamData:
         async with self.database.sessions.begin() as session:
             exam = await self.require_exam(session, exam_id)
+            # Le stampe si riferiscono ai codici eliminati: i loro fogli non sono più correggibili.
+            await session.execute(delete(ExamPrint).where(ExamPrint.exam_id == exam.id))
             await session.execute(delete(ExamCode).where(ExamCode.exam_id == exam.id))
             exam.updated_at = now()
             return await self.load_exam(session, exam)
