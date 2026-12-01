@@ -56,3 +56,52 @@ def answer_key(layout: list[dict], exercises: dict[str, ExerciseCopy]) -> str:
         correct = exercises[item["exercise"]].variants[item["variant"]]["correct"]
         letters.append(LETTERS[item["options"].index(correct)])
     return "".join(letters)
+
+
+@dataclass
+class PrintSheet:
+    code: int
+    last_name: str | None
+    first_name: str | None
+    matricola: str | None
+    layout: list[dict]
+
+
+def print_document(course: str, title: str, date: str, header: str, exercises: list[ExerciseCopy], titles: dict[str, str],
+                   sheets: list[PrintSheet], points: tuple[str, str, str] = ("1", "0", "0"),
+                   duration: int | None = None) -> tuple[str, dict[str, str], dict[str, str]]:
+    """Prepara data.json e i frammenti Typst del modello di stampa.
+
+    Restituisce anche, per ogni frammento, una descrizione leggibile da usare nei messaggi d'errore."""
+    import json
+
+    files: dict[str, str] = {}
+    labels: dict[str, str] = {}
+    names: dict[tuple[str, int], tuple[str, list[str]]] = {}
+    for number, exercise in enumerate(exercises, start=1):
+        for index, variant in enumerate(exercise.variants):
+            base = f"x{number}v{index + 1}"
+            where = f"esercizio «{titles[exercise.id]}», variante {index + 1}"
+            files[base], labels[base] = variant["text"], f"{where}, testo"
+            options = []
+            for position, option in enumerate(variant["options"]):
+                name = f"{base}o{position}"
+                files[name], labels[name] = option, f"{where}, risposta {LETTERS[position]}"
+                options.append(name)
+            names[(exercise.id, index)] = (base, options)
+    if header.strip():
+        files["header"], labels["header"] = header, "intestazione"
+    digits = max(3, len(str(max((sheet.code for sheet in sheets), default=0))))
+    data = {
+        "course": course, "title": title, "date": date,
+        # Punteggi già formattati (virgola decimale), con il vero segno meno tipografico.
+        "points": [value.replace("-", "\u2212") for value in points], "duration": duration or 0, "header": bool(header.strip()), "digits": digits,
+        "sheets": [{
+            "code": sheet.code, "last_name": sheet.last_name or "", "first_name": sheet.first_name or "", "matricola": sheet.matricola or "",
+            "items": [{
+                "text": names[(item["exercise"], item["variant"])][0],
+                "options": [names[(item["exercise"], item["variant"])][1][original] for original in item["options"]],
+            } for item in sheet.layout],
+        } for sheet in sheets],
+    }
+    return json.dumps(data, ensure_ascii=False), files, labels

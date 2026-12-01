@@ -232,3 +232,41 @@ def test_exams_are_private(users):
     assert gql(client, f"mutation($id: ID!) {{ deleteExam(id: $id) {{ {RESULT} }} }}", id=exam_id)["deleteExam"]["errors"][0]["code"] == "NOT_FOUND"
     client.cookies.set(COOKIE, owner)
     assert len(read_exam(client, exam_id)["exercises"]) == 1
+
+
+def test_print_pdf(users):
+    client, owner, other = users
+    client.cookies.set(COOKIE, owner)
+    course_id = create_course(client)
+    exam_id = create_exam(client, course_id, "Scritto di prova")["exam"]["id"]
+    add_exercises(client, exam_id, [save_exercise(client, "Limite", [variant("$lim_(x->0) x$", ["$0$", "$1$"], 0)])])
+    updated = gql(client, f"mutation($input: UpdateExamInput!) {{ updateExam(input: $input) {{ exam {{ header date }} errors {{ code }} }} }}",
+                  input={"id": exam_id, "title": "Scritto di prova", "pointsCorrect": "1", "pointsWrong": "0", "pointsBlank": "0", "header": " Durata: *90* minuti. ", "date": "2027-01-15", "durationMinutes": 90})
+    assert updated["updateExam"]["exam"]["header"] == "Durata: *90* minuti."
+    kept = gql(client, "mutation($input: UpdateExamInput!) { updateExam(input: $input) { exam { date header durationMinutes } } }",
+               input={"id": exam_id, "title": "Scritto di prova", "pointsCorrect": "1", "pointsWrong": "0", "pointsBlank": "0"})
+    assert kept["updateExam"]["exam"] == {"date": "2027-01-15", "header": "Durata: *90* minuti.", "durationMinutes": 90}
+    cleared = gql(client, "mutation($input: UpdateExamInput!) { updateExam(input: $input) { exam { date durationMinutes } } }",
+                  input={"id": exam_id, "title": "Scritto di prova", "pointsCorrect": "1", "pointsWrong": "0", "pointsBlank": "0", "date": None, "durationMinutes": None})
+    assert cleared["updateExam"]["exam"] == {"date": None, "durationMinutes": None}
+    too_long = gql(client, "mutation($input: UpdateExamInput!) { updateExam(input: $input) { errors { field } } }",
+                   input={"id": exam_id, "title": "Scritto di prova", "pointsCorrect": "1", "pointsWrong": "0", "pointsBlank": "0", "durationMinutes": 0})
+    assert too_long["updateExam"]["errors"][0]["field"] == "durationMinutes"
+    url = f"/exams/{exam_id}/pdf"
+    assert client.get(url).json()["code"] == "NO_CODES"
+    generate(client, exam_id, table_id=create_table(client, course_id, [("100", "Rossi")]), count=None)
+    generate(client, exam_id, count=2)
+    response = client.get(url)
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"] == "application/pdf" and response.content.startswith(b"%PDF")
+    assert 'filename="scritto-di-prova.pdf"' in response.headers["content-disposition"]
+    assert response.headers["cache-control"] == "no-store"
+    assert client.get(url, headers={"X-Gradient-Request": ""}).status_code == 403
+    gql(client, f"mutation($input: UpdateExamInput!) {{ updateExam(input: $input) {{ errors {{ code }} }} }}",
+        input={"id": exam_id, "title": "Scritto di prova", "pointsCorrect": "1", "pointsWrong": "0", "pointsBlank": "0", "header": "#rotto("})
+    broken = client.get(url)
+    assert broken.status_code == 422 and broken.json()["code"] == "TYPST_ERROR" and "intestazione" in broken.json()["detail"]
+    client.cookies.set(COOKIE, other)
+    assert client.get(url).status_code == 404
+    client.cookies.clear()
+    assert client.get(url).status_code == 401

@@ -18,10 +18,10 @@ Sono implementati:
 - colonne personalizzate di tipo flag, voto e testo, con modifica delle celle nella griglia da tastiera, comprese le colonne anagrafiche;
 - viste personali con nome: ordine e visibilità delle colonne, ordinamento delle righe;
 - archivio personale degli esercizi a risposta multipla, con varianti, testi Typst, risposta corretta, ricerca e anteprima;
-- preparazione dei compiti a risposta multipla nel corso, con esercizi copiati dall'archivio, schema di punteggio e generazione dei codici compito, personali o anonimi, con chiave di correzione;
+- preparazione dei compiti a risposta multipla nel corso, con esercizi copiati dall'archivio, schema di punteggio e generazione dei codici compito, personali o anonimi, con chiave di correzione, e stampa in PDF con un foglio per codice;
 - token API personali per l'accesso programmatico a GraphQL, con permessi completi o in sola lettura.
 
-Non sono ancora implementati condivisione dei corsi, collegamento account, pannello amministrativo, reimportazioni, intestazione e stampa dei compiti, correzione della risposta multipla, importazione ed esportazione dei compiti, formule, riepilogo del corso e collegamenti tra tabelle.
+Non sono ancora implementati condivisione dei corsi, collegamento account, pannello amministrativo, reimportazioni, correzione della risposta multipla, importazione ed esportazione dei compiti, formule, riepilogo del corso e collegamenti tra tabelle.
 
 ## Accesso
 
@@ -160,7 +160,7 @@ Proposta approvata nelle linee generali, con dettagli da definire durante l'impl
 
 È implementata la preparazione del compito (sezione «Compiti a risposta multipla» della pagina del corso):
 
-- il compito ha un titolo e uno schema di punteggio per risposta giusta, sbagliata e vuota, predefinito 1, 0, 0; i punteggi sono decimali esatti, anche negativi, e restano modificabili dopo la generazione dei codici;
+- il compito ha un titolo, una data facoltativa senza orario, un tempo a disposizione facoltativo in minuti e uno schema di punteggio per risposta giusta, sbagliata e vuota, predefinito 1, 0, 0; i punteggi sono decimali esatti, anche negativi, e restano modificabili dopo la generazione dei codici;
 - gli esercizi si aggiungono scegliendoli dall'archivio, che ne copia titolo e tutte le varianti. Un esercizio d'archivio compare al più una volta per compito. La copia non cambia se l'esercizio d'archivio viene modificato o eliminato; finché il compito non ha codici, può essere ricopiata dalla versione attuale («Aggiorna»);
 - gli esercizi del compito hanno un ordine di riferimento, modificabile, e si possono rimuovere senza toccare l'archivio;
 - per ogni esercizio si può scegliere «risposte in ordine fisso»: le risposte non vengono permutate, per esempio quando l'ultima è «nessuna delle precedenti»;
@@ -170,9 +170,22 @@ Proposta approvata nelle linee generali, con dettagli da definire durante l'impl
 - la pagina del compito mostra per ogni codice lo studente, la chiave di correzione (le lettere corrette nell'ordine del foglio) e la composizione;
 - con codici generati gli esercizi del compito non si possono modificare: occorre prima eliminare tutti i codici, con conferma.
 
-Restano da definire per i passi successivi l'intestazione del compito e le opzioni di stampa, il collegamento tra codici personali e righe quando la tabella cambia, e l'eventuale posizione fissa di singoli esercizi nel foglio.
+È implementata la stampa («Scarica PDF» nella pagina del compito), con un unico PDF per tutti i codici:
 
-Ordine di lavoro concordato: archivio degli esercizi con testi (implementato); preparazione del compito e generazione dei codici (implementato); stampa; correzione con colonne codice, risposte e punteggio; importazione ed esportazione.
+- ogni codice occupa **un solo foglio A4, stampato solo fronte**, per risparmiare carta: intestazione, griglia delle risposte e domande stanno nella stessa facciata;
+- in alto corso, anno accademico, data facoltativa del compito e titolo; sotto, cognome, nome e matricola, già stampati nei compiti personali e da compilare a mano in quelli anonimi;
+- a destra il codice in chiaro e, sotto, lo stesso codice in caselle già annerite, una colonna per cifra con le caselle da 0 a 9;
+- prima della griglia delle risposte sono stampati il tempo a disposizione, se indicato, e i punteggi, nella forma «Risposta giusta 2 punti, sbagliata 0 punti, vuota 1 punto»;
+- la griglia delle risposte ha una colonna per domanda e una riga per lettera, con una casella per ciascuna risposta della variante stampata: l'altezza dipende soltanto dal numero massimo di risposte, e oltre trenta domande la griglia va a capo. Quattro quadrati neri agli angoli fanno da riferimento per la lettura ottica, che resta esterna;
+- segue l'intestazione facoltativa del compito, un testo Typst modificabile nelle impostazioni, per esempio con le istruzioni;
+- le domande seguono su due colonne, nell'ordine del codice, separate da una riga orizzontale, con le risposte etichettate A, B, C… nell'ordine permutato. Un esercizio non viene diviso tra le colonne, salvo che sia più alto di una colonna;
+- se il compito di almeno un codice non sta nel foglio, il PDF non viene prodotto e il messaggio elenca i codici interessati; gli errori Typst indicano esercizio, variante e campo, oppure l'intestazione.
+
+Il modello di stampa è unico e non ancora personalizzabile; la personalizzazione potrà servire in futuro.
+
+Restano da definire per i passi successivi il collegamento tra codici personali e righe quando la tabella cambia, e l'eventuale posizione fissa di singoli esercizi nel foglio.
+
+Ordine di lavoro concordato: archivio degli esercizi con testi (implementato); preparazione del compito e generazione dei codici (implementato); stampa (implementata); correzione con colonne codice, risposte e punteggio; importazione ed esportazione.
 
 ### Altre proposte sulle colonne
 

@@ -550,6 +550,9 @@ class Exam:
     points_correct: str
     points_wrong: str
     points_blank: str
+    header: str = strawberry.field(description="Intestazione in Typst stampata in ogni foglio.")
+    date: Date | None
+    duration_minutes: int | None = strawberry.field(description="Tempo a disposizione in minuti.")
     created_at: datetime
     updated_at: datetime
     exercises: list[ExamExercise]
@@ -592,6 +595,9 @@ class UpdateExamInput:
     points_correct: str
     points_wrong: str
     points_blank: str
+    header: str | None = strawberry.field(default=None, description="Assente per lasciarla invariata.")
+    date: Date | None = strawberry.field(default=strawberry.UNSET, description="Assente per lasciarla invariata, null per toglierla.")
+    duration_minutes: int | None = strawberry.field(default=strawberry.UNSET, description="Assente per lasciarlo invariato, null per toglierlo.")
 
 
 @strawberry.input
@@ -620,13 +626,18 @@ class GenerateExamCodesInput:
     count: int | None = strawberry.field(default=None, description="Numero di compiti anonimi.")
 
 
+def given(value):
+    """Valore di un campo facoltativo: None sia se assente sia se null (clear_* distingue i due casi)."""
+    return None if value is strawberry.UNSET else value
+
+
 def exam_type(data):
     exam = data.exam
     copies = {item.id: ExerciseCopy(item.id, item.variants, item.fixed_options) for item in data.exercises}
     return Exam(
         id=strawberry.ID(exam.id), course_id=strawberry.ID(exam.course_id), title=exam.title,
         points_correct=format_decimal(exam.points_correct), points_wrong=format_decimal(exam.points_wrong),
-        points_blank=format_decimal(exam.points_blank), created_at=exam.created_at, updated_at=exam.updated_at,
+        points_blank=format_decimal(exam.points_blank), header=exam.header or "", date=exam.date, duration_minutes=exam.duration_minutes, created_at=exam.created_at, updated_at=exam.updated_at,
         exercises=[ExamExercise(
             id=strawberry.ID(item.id), source_id=strawberry.ID(item.source_id) if item.source_id else None, title=item.title,
             fixed_options=item.fixed_options, variants=[ExamVariant(text=v["text"], options=list(v["options"]), correct=v["correct"]) for v in item.variants],
@@ -839,7 +850,9 @@ class Mutation:
 
     @strawberry.mutation(description="Titolo e schema di punteggio; modificabili anche dopo la generazione dei codici.")
     async def update_exam(self, info: Info, input: UpdateExamInput) -> ExamResult:
-        operation = info.context["store"].update_exam(str(input.id), input.title, input.points_correct, input.points_wrong, input.points_blank)
+        operation = info.context["store"].update_exam(str(input.id), input.title, input.points_correct, input.points_wrong, input.points_blank, input.header,
+            date=given(input.date), clear_date=input.date is None,
+            duration=given(input.duration_minutes), clear_duration=input.duration_minutes is None)
         return await mutate(operation, ExamResult, "exam", exam_type)
 
     @strawberry.mutation

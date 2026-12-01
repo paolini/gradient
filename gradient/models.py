@@ -171,6 +171,12 @@ class Exam(Base):
     points_correct: Mapped[Decimal] = mapped_column(Numeric(10, 4))
     points_wrong: Mapped[Decimal] = mapped_column(Numeric(10, 4))
     points_blank: Mapped[Decimal] = mapped_column(Numeric(10, 4))
+    # Intestazione in Typst stampata in ogni foglio, per esempio le istruzioni.
+    header: Mapped[str | None] = mapped_column(Text)
+    # Data della prova, senza orario, stampata accanto al corso.
+    date: Mapped[DateValue | None] = mapped_column(Date)
+    # Tempo a disposizione in minuti, stampato prima della griglia delle risposte.
+    duration_minutes: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime)
     updated_at: Mapped[datetime] = mapped_column(DateTime)
 
