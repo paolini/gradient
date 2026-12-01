@@ -196,10 +196,9 @@ def render_variant(text: str, options: list[str], correct: int | None) -> list[s
     return result
 
 
-def _compile_exam(data: str, files: dict[str, str], layout: bool = False) -> tuple[str, object]:
-    """Compila il PDF del compito e restituisce anche le pagine occupate da ogni codice.
-
-    Con layout restituisce invece le coordinate delle caselle, per la lettura ottica."""
+def _compile_exam(data: str, files: dict[str, str]) -> tuple[str, object]:
+    """Compila il PDF del compito; restituisce anche le pagine occupate da ogni codice e le
+    coordinate delle caselle, per la lettura ottica, ricavate dalla stessa compilazione."""
     import json
     import typst
 
@@ -216,9 +215,8 @@ def _compile_exam(data: str, files: dict[str, str], layout: bool = False) -> tup
             compiler = typst.Compiler(str(main), root=str(root), ignore_system_fonts=True,
                                       package_path=str(local), package_cache_path=str(PACKAGES))
             pdf = compiler.compile(format="pdf")
-            if layout:
-                return "ok", json.loads(compiler.query("<bubble>", field="value"))
             summary = json.loads(compiler.query("<summary>", field="value", one=True))
+            bubbles = json.loads(compiler.query("<bubble>", field="value"))
         except typst.TypstError as error:
             diagnostic = str(getattr(error, "diagnostic", "") or "")
             message = str(getattr(error, "message", "") or error).strip() or "Errore di compilazione Typst."
@@ -229,11 +227,13 @@ def _compile_exam(data: str, files: dict[str, str], layout: bool = False) -> tup
                 name, line, column = locations[0]
                 return "error", [asdict(TypstIssue(name, message, int(line), int(column)))]
             return "error", [asdict(TypstIssue("", message))]
-    return "ok", (pdf, summary)
+    return "ok", (pdf, summary, bubbles)
 
 
-def render_exam_pdf(data: str, files: dict[str, str]) -> tuple[bytes, list[dict]]:
-    """files associa a ogni nome di frammento il testo Typst; i nomi tornano nel campo degli errori."""
+def render_exam_pdf(data: str, files: dict[str, str]) -> tuple[bytes, list[dict], list[dict]]:
+    """PDF, pagine per codice e coordinate delle caselle (vedi exam_bubbles).
+
+    files associa a ogni nome di frammento il testo Typst; i nomi tornano nel campo degli errori."""
     issues = [issue for name, content in files.items() for issue in check_imports(content, name)]
     if issues:
         raise TypstRenderError(issues)
@@ -247,7 +247,4 @@ def exam_bubbles(data: str, files: dict[str, str]) -> list[dict]:
     """Centri delle caselle di tutti i fogli, in mm dall'angolo in alto a sinistra della pagina.
 
     Ogni voce ha code, kind ("code" con digit e value, "answer" con question e option), x e y."""
-    status, result = worker.run(_compile_exam, data, files, True, timeout=PRINT_TIMEOUT_SECONDS)
-    if status == "error":
-        raise TypstRenderError([TypstIssue(**issue) for issue in result])
-    return result
+    return render_exam_pdf(data, files)[2]

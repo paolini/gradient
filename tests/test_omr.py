@@ -23,7 +23,7 @@ def printed():
     layouts = generate_layouts(EXERCISES, 3, random.Random(1))
     sheets = [PrintSheet(101 + index, None, None, None, layout) for index, layout in enumerate(layouts)]
     data, files, _ = print_document("Analisi", "Scritto", "", "", EXERCISES, {"a": "A", "b": "B", "c": "C"}, sheets)
-    pdf, _ = render_exam_pdf(data, files)
+    pdf, _, _ = render_exam_pdf(data, files)
     bubbles: dict[int, list[dict]] = {}
     for bubble in exam_bubbles(data, files):
         bubbles.setdefault(bubble["code"], []).append(bubble)

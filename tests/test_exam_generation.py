@@ -93,7 +93,7 @@ def test_print_pdf_and_overflow():
     titles = {"a": "Primo", "b": "Secondo", "c": "Terzo"}
     layouts = generate_layouts(EXERCISES, 2, random.Random(7))
     data, files, _ = print_document("Analisi", "Scritto", "15/01/2027", "Durata: *90* minuti.", EXERCISES, titles, sheets_for(layouts))
-    pdf, summary = render_exam_pdf(data, files)
+    pdf, summary, _ = render_exam_pdf(data, files)
     assert pdf.startswith(b"%PDF") and summary == [{"code": 101, "pages": 1}, {"code": 102, "pages": 1}]
     long = [ExerciseCopy("a", [{"text": "Testo molto lungo. " * 600, "options": ["a", "b"], "correct": 0}], False)]
     data, files, _ = print_document("Analisi", "Scritto", "", "", long, {"a": "Lungo"}, sheets_for(generate_layouts(long, 1)))

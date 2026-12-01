@@ -53,7 +53,7 @@ async def exam_pdf(exam_id: str, request: Request, user=Depends(require_user)):
         points=tuple(format_decimal(value) for value in (data.exam.points_correct, data.exam.points_wrong, data.exam.points_blank)),
         duration=data.exam.duration_minutes, complement=data.exam.complement_correction)
     try:
-        pdf, summary = await to_thread.run_sync(lambda: render_exam_pdf(document, files))
+        pdf, summary, bubbles = await to_thread.run_sync(lambda: render_exam_pdf(document, files))
     except TypstRenderError as error:
         return typst_problem(error, labels)
     overflow = [entry["code"] for entry in summary if entry["pages"] > 1]
@@ -61,6 +61,11 @@ async def exam_pdf(exam_id: str, request: Request, user=Depends(require_user)):
         listed = ", ".join(str(code) for code in overflow[:MAX_LISTED_CODES]) + ("…" if len(overflow) > MAX_LISTED_CODES else "")
         return problem(f"Il compito non sta in un solo foglio per {len(overflow)} codici ({listed}). "
                        "Ridurre i testi, gli esercizi o l'intestazione.", "SHEET_OVERFLOW")
+    # Coordinate delle caselle così come sono stampate, per leggere poi le scansioni di questi fogli.
+    try:
+        await store.save_exam_print(exam_id, [code.id for code in data.codes], bubbles)
+    except InputError as error:
+        return problem(str(error), error.code, 409)
     name = filename(data.exam.title)
     return Response(pdf, media_type="application/pdf", headers={
         "Content-Disposition": f"attachment; filename=\"{name}\"; filename*=UTF-8''{quote(name)}",

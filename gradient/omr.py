@@ -20,6 +20,11 @@ SAMPLE_RADIUS_MM = 1.2
 REFINE_RADIUS_MM = 2.3
 # Soglie sull'annerimento normalizzato tra casella vuota (0) e casella stampata piena (1).
 MARKED, UNCERTAIN = 0.45, 0.2
+# Scarto mediano (mm) tra caselle previste e trovate oltre il quale la lettura va verificata.
+GOOD_FIT_MM = 0.35
+# Massimo spostamento che l'allineamento fine può apportare a quello dei segni: meno di mezzo
+# passo della griglia (4,4 mm), altrimenti le caselle si aggancerebbero alla riga accanto.
+MAX_REFINE_SHIFT_MM = 1.5
 
 
 class OmrError(Exception):
@@ -67,6 +72,8 @@ class SheetReading:
     questions: list[Question]
     rotated: bool = False
     warnings: list[str] = field(default_factory=list)
+    # Scarto mediano tra caselle previste e trovate: se alto la lettura va verificata.
+    fit_mm: float = 0.0
 
     @property
     def answers(self) -> str:
@@ -76,7 +83,7 @@ class SheetReading:
 
     @property
     def needs_review(self) -> bool:
-        return any(question.status in ("multiple", "uncertain") for question in self.questions)
+        return self.fit_mm > GOOD_FIT_MM or any(question.status in ("multiple", "uncertain") for question in self.questions)
 
 
 def render_pages(pdf: bytes, dpi: int = DPI):
@@ -178,10 +185,21 @@ class Page:
         mask = (rows - v) ** 2 + (cols - u) ** 2 <= r * r
         return self.ink[top:bottom, left:right], mask, rows, cols
 
-    def refine(self, points: list[tuple[float, float]], iterations: int = 3):
+    def copy(self) -> "Page":
+        page = object.__new__(Page)
+        page.ink, page.transform, page.px_per_mm = self.ink, self.transform.copy(), self.px_per_mm
+        return page
+
+    def refine(self, points: list[tuple[float, float]], iterations: int = 3) -> float:
         """Allineamento fine sulle caselle stampate: ognuna si cerca intorno alla posizione
         prevista (baricentro dell'inchiostro) e si ricalcola la trasformazione affine,
-        scartando le caselle anomale. Corregge i segni di registrazione imprecisi o tagliati."""
+        scartando le caselle anomale. Corregge i segni di registrazione imprecisi o tagliati.
+
+        Restituisce lo scarto mediano in mm tra caselle previste e trovate: piccolo se le
+        coordinate corrispondono al foglio; infinito se per farle coincidere servirebbe uno
+        spostamento eccessivo rispetto ai segni, che le aggancerebbe alla riga accanto."""
+        coarse = self.transform.copy()
+        fit = float("inf")
         for _ in range(iterations):
             source, target = [], []
             for x, y in points:
@@ -195,8 +213,8 @@ class Page:
                 if total > 0:
                     source.append((x, y))
                     target.append(((weights * cols).sum() / total, (weights * rows).sum() / total))
-            if len(source) < 6:
-                return
+            if len(source) < max(6, len(points) // 2):
+                return float("inf")
             transform = affine(source, target)
             residuals = np.array([np.hypot(*np.subtract(project(transform, x, y), t)) for (x, y), t in zip(source, target)])
             keep = residuals <= max(np.median(residuals) * 3, 0.3 * self.px_per_mm)
@@ -204,6 +222,13 @@ class Page:
                 transform = affine([p for p, k in zip(source, keep) if k], [t for t, k in zip(target, keep) if k])
             self.transform = transform
             self._update_scale()
+            fit = float(np.median(residuals)) / self.px_per_mm
+        shift = max(np.hypot(*np.subtract(project(self.transform, x, y), project(coarse, x, y))) for x, y in points) / self.px_per_mm
+        if shift > MAX_REFINE_SHIFT_MM:
+            self.transform = coarse
+            self._update_scale()
+            return float("inf")
+        return fit
 
     def level(self, x: float, y: float, radius: float = SAMPLE_RADIUS_MM) -> float:
         """Annerimento medio del disco di centro (x, y) e raggio dati, in mm."""
@@ -234,7 +259,8 @@ def read_code(page: Page, code_bubbles: list[dict]) -> tuple[int, float, float]:
 
 
 def read_sheet(ink: np.ndarray, bubbles: dict[int, list[dict]], dpi: int = DPI, complement: bool = True) -> SheetReading:
-    """Legge un foglio. bubbles associa a ogni codice del compito le sue caselle (exam_bubbles).
+    """Legge un foglio. bubbles associa a ogni codice le sue caselle, con le coordinate della stampa
+    da cui proviene il foglio (exam_bubbles, memorizzate a ogni stampa).
 
     Se il codice non si legge prova il foglio capovolto, che ha gli stessi segni agli angoli."""
     code_bubbles = [bubble for bubble in next(iter(bubbles.values())) if bubble["kind"] == "code"]
@@ -245,22 +271,22 @@ def read_sheet(ink: np.ndarray, bubbles: dict[int, list[dict]], dpi: int = DPI, 
             code, empty, full = read_code(page, code_bubbles)
             break
         except OmrError as error:
-            failure = error
+            failure = failure or error
     else:
         raise failure
     if code not in bubbles:
         raise OmrError(f"Il codice {code} non appartiene a questo compito.")
     # Allineamento fine su tutte le caselle del foglio, distribuite su tutta la larghezza: le sole
     # caselle del codice, in una colonna stretta, darebbero una trasformazione mal condizionata.
-    page.refine([(bubble["x"], bubble["y"]) for bubble in bubbles[code]])
+    fit = page.refine([(bubble["x"], bubble["y"]) for bubble in bubbles[code]])
     span = max(full - empty, 0.2)
     grouped: dict[int, dict[int, float]] = {}
     for bubble in bubbles[code]:
         if bubble["kind"] == "answer":
             grouped.setdefault(bubble["question"], {})[bubble["option"]] = (page.level(bubble["x"], bubble["y"]) - empty) / span
     questions = []
-    for index in sorted(grouped):
-        levels = [round(grouped[index][option], 3) for option in sorted(grouped[index])]
+    for question in sorted(grouped):
+        levels = [round(grouped[question][option], 3) for option in sorted(grouped[question])]
         questions.append(Question(
             marked=[option for option, level in enumerate(levels) if level > MARKED],
             uncertain=[option for option, level in enumerate(levels) if UNCERTAIN < level <= MARKED],
@@ -268,4 +294,6 @@ def read_sheet(ink: np.ndarray, bubbles: dict[int, list[dict]], dpi: int = DPI, 
             complement=complement,
         ))
     warnings = ["Foglio scansionato capovolto."] if rotated else []
-    return SheetReading(code, questions, rotated, warnings)
+    if fit > GOOD_FIT_MM:
+        warnings.append("Le caselle non coincidono bene con quelle stampate: verificare la lettura.")
+    return SheetReading(code, questions, rotated, warnings, round(min(fit, 99.0), 3))
