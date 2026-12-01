@@ -13,7 +13,8 @@ Le scelte concordate sono:
 - **Alembic** per le migrazioni dello schema;
 - **GraphQL con Strawberry** per l'API;
 - **React con Vite** e TypeScript per il frontend;
-- **Authlib** e **HTTPX** per il login OAuth, con **itsdangerous** per lo stato OAuth.
+- **Authlib** e **HTTPX** per il login OAuth, con **itsdangerous** per lo stato OAuth;
+- **pypdfium2**, **numpy** e **Pillow** per la lettura ottica delle scansioni.
 
 Gli strumenti di sviluppo sono **uv** per dipendenze e ambiente Python, **npm** per il frontend, un **Makefile** per i comandi comuni e **Docker** per l'immagine di deploy.
 
@@ -101,10 +102,15 @@ Gli errori operativi riconosciuti sono intercettati e producono un solo messaggi
 - `0007`: token API personali (`api_tokens`), con hash univoco, eliminati in cascata con l'utente.
 - `0008`: compiti (`exams`), esercizi copiati (`exam_exercises`, con le varianti in un campo JSON) e codici compito (`exam_codes`), eliminati in cascata con il corso. `source_id` e `row_id` diventano NULL quando l'esercizio d'archivio o la riga studente vengono eliminati; la copia e i dati anagrafici del codice restano. Il numero del codice è univoco per compito.
 - `0009`: intestazione Typst, data e tempo a disposizione facoltativi dei compiti (`exams.header`, `exams.date`, `exams.duration_minutes`). In `updateExam` questi campi, se assenti, restano invariati; data e tempo `null` li tolgono.
+- `0010`: opzione di correzione con caselle complementari (`exams.complement_correction`, attiva per impostazione predefinita).
 
 ## Compiti e codici
 
 `gradient/exams.py` contiene la generazione senza accesso al database: per ogni codice la composizione (`layout`) elenca, posizione per posizione del foglio, l'esercizio copiato, l'indice della variante e la permutazione delle risposte, dove `options[i]` è l'indice nell'ordine scritto della risposta stampata con la lettera i. La chiave di correzione non è memorizzata: si ricava dalla composizione e dalle varianti copiate. La casualità usa `random.SystemRandom`; le varianti sono scelte a blocchi permutati, così restano bilanciate. La generazione avviene in un'unica transazione, e una generazione concorrente sullo stesso compito fallisce sul vincolo di unicità del numero invece di duplicare i codici.
+
+### Lettura ottica
+
+`gradient/omr.py` legge le scansioni senza accesso al database: `render_pages` converte il PDF una pagina alla volta (pypdfium2, 200 dpi, scala di grigi); `Page` trova i quattro segni (confronto con un quadrato pieno circondato da bianco, su somme cumulative; ne bastano tre) e calcola la trasformazione da millimetri a pixel; `refine` la ricalcola sui baricentri di tutte le caselle del foglio, scartando quelle anomale; `read_sheet` legge il codice, prova anche il foglio capovolto, e normalizza l'annerimento di ogni casella tra le caselle vuote e quelle annerite in stampa del codice. Le coordinate delle caselle vengono da `exam_bubbles`, che interroga i `metadata` `<bubble>` del modello di stampa. I test (`tests/test_omr.py`) usano scansioni sintetiche: fogli generati, segni disegnati, rotazione e sfocatura.
 
 ### Stampa
 

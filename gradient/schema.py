@@ -553,6 +553,7 @@ class Exam:
     header: str = strawberry.field(description="Intestazione in Typst stampata in ogni foglio.")
     date: Date | None
     duration_minutes: int | None = strawberry.field(description="Tempo a disposizione in minuti.")
+    complement_correction: bool = strawberry.field(description="Annerire le altre caselle corregge la risposta, annerirle tutte la annulla.")
     created_at: datetime
     updated_at: datetime
     exercises: list[ExamExercise]
@@ -598,6 +599,7 @@ class UpdateExamInput:
     header: str | None = strawberry.field(default=None, description="Assente per lasciarla invariata.")
     date: Date | None = strawberry.field(default=strawberry.UNSET, description="Assente per lasciarla invariata, null per toglierla.")
     duration_minutes: int | None = strawberry.field(default=strawberry.UNSET, description="Assente per lasciarlo invariato, null per toglierlo.")
+    complement_correction: bool | None = strawberry.field(default=None, description="Assente per lasciarla invariata.")
 
 
 @strawberry.input
@@ -637,7 +639,7 @@ def exam_type(data):
     return Exam(
         id=strawberry.ID(exam.id), course_id=strawberry.ID(exam.course_id), title=exam.title,
         points_correct=format_decimal(exam.points_correct), points_wrong=format_decimal(exam.points_wrong),
-        points_blank=format_decimal(exam.points_blank), header=exam.header or "", date=exam.date, duration_minutes=exam.duration_minutes, created_at=exam.created_at, updated_at=exam.updated_at,
+        points_blank=format_decimal(exam.points_blank), header=exam.header or "", date=exam.date, duration_minutes=exam.duration_minutes, complement_correction=exam.complement_correction, created_at=exam.created_at, updated_at=exam.updated_at,
         exercises=[ExamExercise(
             id=strawberry.ID(item.id), source_id=strawberry.ID(item.source_id) if item.source_id else None, title=item.title,
             fixed_options=item.fixed_options, variants=[ExamVariant(text=v["text"], options=list(v["options"]), correct=v["correct"]) for v in item.variants],
@@ -852,7 +854,8 @@ class Mutation:
     async def update_exam(self, info: Info, input: UpdateExamInput) -> ExamResult:
         operation = info.context["store"].update_exam(str(input.id), input.title, input.points_correct, input.points_wrong, input.points_blank, input.header,
             date=given(input.date), clear_date=input.date is None,
-            duration=given(input.duration_minutes), clear_duration=input.duration_minutes is None)
+            duration=given(input.duration_minutes), clear_duration=input.duration_minutes is None,
+            complement_correction=input.complement_correction)
         return await mutate(operation, ExamResult, "exam", exam_type)
 
     @strawberry.mutation

@@ -238,3 +238,4 @@ td.token-actions { text-align: right; }
 .header-field { margin-top: 14px; margin-bottom: 0; }
 .title-row { display: grid; grid-template-columns: minmax(0, 1fr) 180px 230px; gap: 12px; }
 @media (max-width: 780px) { .title-row { grid-template-columns: 1fr; } }
+.complement-field { margin-top: 14px; }

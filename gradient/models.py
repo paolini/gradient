@@ -177,6 +177,8 @@ class Exam(Base):
     date: Mapped[DateValue | None] = mapped_column(Date)
     # Tempo a disposizione in minuti, stampato prima della griglia delle risposte.
     duration_minutes: Mapped[int | None] = mapped_column(Integer)
+    # Lettura ottica: annerire le altre caselle corregge la risposta, annerirle tutte la annulla.
+    complement_correction: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
     created_at: Mapped[datetime] = mapped_column(DateTime)
     updated_at: Mapped[datetime] = mapped_column(DateTime)
 

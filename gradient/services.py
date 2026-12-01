@@ -626,7 +626,7 @@ class Store:
         created = now()
         correct, wrong, blank = DEFAULT_POINTS
         exam = Exam(id=new_id(), course_id=course_id, title=text(title, "title"), points_correct=correct,
-                    points_wrong=wrong, points_blank=blank, created_at=created, updated_at=created)
+                    points_wrong=wrong, points_blank=blank, complement_correction=True, created_at=created, updated_at=created)
         async with self.database.sessions.begin() as session:
             await self.require(session, Course, course_id, "courseId")
             session.add(exam)
@@ -641,7 +641,8 @@ class Store:
 
     async def update_exam(self, exam_id: str, title: str, points_correct: str, points_wrong: str, points_blank: str,
                           header: str | None = None, date: DateValue | None = None, clear_date: bool = False,
-                          duration: int | None = None, clear_duration: bool = False) -> ExamData:
+                          duration: int | None = None, clear_duration: bool = False,
+                          complement_correction: bool | None = None) -> ExamData:
         title = text(title, "title")
         if header is not None:
             header = text(header, "header", MAX_TYPST_TEXT, required=False)
@@ -658,6 +659,8 @@ class Store:
                 exam.date = date
             if duration is not None or clear_duration:
                 exam.duration_minutes = duration
+            if complement_correction is not None:
+                exam.complement_correction = complement_correction
             exam.updated_at = now()
             return await self.load_exam(session, exam)
 

@@ -27,18 +27,19 @@ function SettingsForm({ exam, onSaved }: { exam: Exam; onSaved: (exam: Exam) => 
   const [header, setHeader] = useState(exam.header);
   const [date, setDate] = useState(exam.date ?? '');
   const [duration, setDuration] = useState(exam.durationMinutes?.toString() ?? '');
+  const [complement, setComplement] = useState(exam.complementCorrection);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const dirty = title !== exam.title || correct !== exam.pointsCorrect || wrong !== exam.pointsWrong || blank !== exam.pointsBlank || header !== exam.header || date !== (exam.date ?? '') || duration !== (exam.durationMinutes?.toString() ?? '');
+  const dirty = title !== exam.title || correct !== exam.pointsCorrect || wrong !== exam.pointsWrong || blank !== exam.pointsBlank || header !== exam.header || date !== (exam.date ?? '') || duration !== (exam.durationMinutes?.toString() ?? '') || complement !== exam.complementCorrection;
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     setPending(true); setError(''); setNotice('');
     try {
-      const saved = await mutateExam(operations.updateExam, { input: { id: exam.id, title, pointsCorrect: correct, pointsWrong: wrong, pointsBlank: blank, header, date: date || null, durationMinutes: duration ? Number(duration) : null } }, 'updateExam');
+      const saved = await mutateExam(operations.updateExam, { input: { id: exam.id, title, pointsCorrect: correct, pointsWrong: wrong, pointsBlank: blank, header, date: date || null, durationMinutes: duration ? Number(duration) : null, complementCorrection: complement } }, 'updateExam');
       // Il server normalizza i numeri (per esempio 0.50 diventa 0,5).
-      setTitle(saved.title); setCorrect(saved.pointsCorrect); setWrong(saved.pointsWrong); setBlank(saved.pointsBlank); setHeader(saved.header); setDate(saved.date ?? ''); setDuration(saved.durationMinutes?.toString() ?? '');
+      setTitle(saved.title); setCorrect(saved.pointsCorrect); setWrong(saved.pointsWrong); setBlank(saved.pointsBlank); setHeader(saved.header); setDate(saved.date ?? ''); setDuration(saved.durationMinutes?.toString() ?? ''); setComplement(saved.complementCorrection);
       onSaved(saved);
       setNotice('Impostazioni salvate.');
     } catch (failure) { setError(message(failure, 'Salvataggio non riuscito.')); }
@@ -61,6 +62,8 @@ function SettingsForm({ exam, onSaved }: { exam: Exam; onSaved: (exam: Exam) => 
           <label>Punteggio risposta vuota<input value={blank} onChange={event => setBlank(event.target.value)} required inputMode="decimal" /></label>
         </div>
         <p className="hint">Tempo e punteggi sono stampati in ogni foglio, prima della griglia delle risposte. Il punteggio è uguale per tutti gli esercizi del compito. Sono ammessi decimali e valori negativi, per esempio <code>-0,25</code>.</p>
+        <label className="check complement-field"><input type="checkbox" checked={complement} onChange={event => setComplement(event.target.checked)} />
+          Correzione con caselle complementari <small>annerire tutte le altre caselle corregge la risposta, annerirle tutte la annulla (da 3 risposte in su); la regola è stampata sul foglio</small></label>
         <label className="header-field">Intestazione (facoltativa)<textarea className="typst" rows={3} value={header} onChange={event => setHeader(event.target.value)}
           spellCheck={false} placeholder="Non sono ammessi appunti né calcolatrici." /></label>
         <p className="hint">Testo Typst stampato in ogni foglio prima delle domande, per esempio le istruzioni. Corso, data, titolo, codice, tempo e punteggi sono già inclusi.</p>

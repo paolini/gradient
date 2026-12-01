@@ -51,7 +51,7 @@ async def exam_pdf(exam_id: str, request: Request, user=Depends(require_user)):
         data.exam.date.strftime("%d/%m/%Y") if data.exam.date else "", data.exam.header or "",
         exercises, {item.id: item.title for item in data.exercises}, sheets,
         points=tuple(format_decimal(value) for value in (data.exam.points_correct, data.exam.points_wrong, data.exam.points_blank)),
-        duration=data.exam.duration_minutes)
+        duration=data.exam.duration_minutes, complement=data.exam.complement_correction)
     try:
         pdf, summary = await to_thread.run_sync(lambda: render_exam_pdf(document, files))
     except TypstRenderError as error:

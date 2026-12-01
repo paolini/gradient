@@ -18,7 +18,7 @@ export type CsvPreview = { headers: string[]; mapping: CsvMapping; totalRows: nu
 export type ExamExercise = { id: string; sourceId: string | null; title: string; fixedOptions: boolean; variants: ExerciseVariant[] };
 export type ExamSheetItem = { exerciseId: string; variant: number; options: number[] };
 export type ExamCode = { id: string; code: number; personal: boolean; matricola: string | null; firstName: string | null; lastName: string | null; key: string; layout: ExamSheetItem[] };
-export type Exam = { id: string; courseId: string; title: string; pointsCorrect: string; pointsWrong: string; pointsBlank: string; header: string; date: string | null; durationMinutes: number | null; createdAt: string; updatedAt: string; exercises: ExamExercise[]; codes: ExamCode[] };
+export type Exam = { id: string; courseId: string; title: string; pointsCorrect: string; pointsWrong: string; pointsBlank: string; header: string; date: string | null; durationMinutes: number | null; complementCorrection: boolean; createdAt: string; updatedAt: string; exercises: ExamExercise[]; codes: ExamCode[] };
 export type ExamSummary = { id: string; title: string; updatedAt: string; exerciseCount: number; codeCount: number };
 export type ApiToken = { id: string; name: string; readOnly: boolean; createdAt: string; expiresAt: string | null; lastUsedAt: string | null };
 type FieldError = { field: string; code: string; message: string };
@@ -51,7 +51,7 @@ const COLUMN = 'id tableId kind name grade { maximum allowAboveMaximum allowNega
 const VIEW = 'id name active columnOrder hiddenColumns rowSort { columnId descending }';
 const API_TOKEN = 'id name readOnly createdAt expiresAt lastUsedAt';
 const EXERCISE = 'id title createdAt updatedAt variants { text options correct }';
-const EXAM = 'id courseId title pointsCorrect pointsWrong pointsBlank header date durationMinutes createdAt updatedAt exercises { id sourceId title fixedOptions variants { text options correct } } codes { id code personal matricola firstName lastName key layout { exerciseId variant options } }';
+const EXAM = 'id courseId title pointsCorrect pointsWrong pointsBlank header date durationMinutes complementCorrection createdAt updatedAt exercises { id sourceId title fixedOptions variants { text options correct } } codes { id code personal matricola firstName lastName key layout { exerciseId variant options } }';
 
 export const operations = {
   courses: 'query Courses { courses { id name academicYear degreeProgram } }',
