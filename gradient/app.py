@@ -15,6 +15,7 @@ from strawberry.fastapi import GraphQLRouter
 
 from gradient.config import Settings
 from gradient.database import Database
+from gradient.printing import router as printing_router
 from gradient.schema import schema
 from gradient.services import Store
 from gradient.typst_render import worker as typst_worker
@@ -64,6 +65,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Liveness del processo: non apre connessioni e non esegue migrazioni.
         return {"status": "ok"}
 
+    application.include_router(printing_router)
     application.include_router(GradientGraphQLRouter(schema, context_getter=context, allow_queries_via_get=False), prefix="/graphql")
     frontend = Path(__file__).resolve().parents[1] / "frontend" / "dist"
     if frontend.is_dir():

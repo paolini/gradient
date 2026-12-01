@@ -36,6 +36,7 @@ MAX_TOKEN_DAYS = 3650
 API_TOKEN_PREFIX = "gradient_"
 MAX_EXAM_EXERCISES = 100
 MAX_ANONYMOUS_CODES = 500
+MAX_EXAM_MINUTES = 1440
 DEFAULT_POINTS = (Decimal(1), Decimal(0), Decimal(0))
 
 
@@ -638,13 +639,25 @@ class Store:
         except CellError as error:
             raise InputError(field, str(error)) from None
 
-    async def update_exam(self, exam_id: str, title: str, points_correct: str, points_wrong: str, points_blank: str) -> ExamData:
+    async def update_exam(self, exam_id: str, title: str, points_correct: str, points_wrong: str, points_blank: str,
+                          header: str | None = None, date: DateValue | None = None, clear_date: bool = False,
+                          duration: int | None = None, clear_duration: bool = False) -> ExamData:
         title = text(title, "title")
+        if header is not None:
+            header = text(header, "header", MAX_TYPST_TEXT, required=False)
+        if duration is not None and not 1 <= duration <= MAX_EXAM_MINUTES:
+            raise InputError("durationMinutes", f"Il tempo a disposizione deve essere fra 1 e {MAX_EXAM_MINUTES} minuti.")
         values = (self.points(points_correct, "pointsCorrect"), self.points(points_wrong, "pointsWrong"), self.points(points_blank, "pointsBlank"))
         async with self.database.sessions.begin() as session:
             exam = await self.require_exam(session, exam_id, "id")
             exam.title = title
             exam.points_correct, exam.points_wrong, exam.points_blank = values
+            if header is not None:
+                exam.header = header or None
+            if date is not None or clear_date:
+                exam.date = date
+            if duration is not None or clear_duration:
+                exam.duration_minutes = duration
             exam.updated_at = now()
             return await self.load_exam(session, exam)
 
@@ -782,6 +795,15 @@ class Store:
             if duplicate_key(error):
                 raise InputError("examId", "Codici generati contemporaneamente da un'altra richiesta: riprovare.", "CONFLICT") from None
             raise
+
+    async def exam_print(self, exam_id: str) -> tuple[Course, ExamData]:
+        """Dati per la stampa: il compito con tutti i suoi codici e il corso."""
+        async with self.database.sessions() as session:
+            exam = await self.require_exam(session, exam_id, "id")
+            data = await self.load_exam(session, exam)
+            if not data.codes:
+                raise InputError("id", "Il compito non ha codici: generarli prima di stampare.", "NO_CODES")
+            return await session.get(Course, exam.course_id), data
 
     async def delete_exam_codes(self, exam_id: str) -> ExamData:
         async with self.database.sessions.begin() as session:

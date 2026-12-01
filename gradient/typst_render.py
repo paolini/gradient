@@ -18,6 +18,10 @@ MAX_PAGES = 5
 LETTERS = "ABCDEFGHIJ"
 
 TIMEOUT_SECONDS = 20
+# La stampa compila tutti i fogli del compito in un solo documento.
+PRINT_TIMEOUT_SECONDS = 180
+EXAM_TEMPLATE = Path(__file__).parent / "exam_template.typ"
+FILE_PATTERN = re.compile(r"(\w+)\.typ:(\d+):(\d+)")
 # Il processo occupa 50-90 MB: si chiude dopo un periodo di inattività e si ricrea quando serve.
 IDLE_SECONDS = 300
 # Proxy inesistente nel solo processo di compilazione: anche gli import costruiti
@@ -148,15 +152,16 @@ class TypstWorker:
         self._idle_timer.daemon = True
         self._idle_timer.start()
 
-    def run(self, function, *args):
+    def run(self, function, *args, timeout: float | None = None):
+        timeout = timeout or self.timeout
         with self._lock:
             self._schedule_idle_close()
             future = self._get_executor().submit(function, *args)
             try:
-                return future.result(timeout=self.timeout)
+                return future.result(timeout=timeout)
             except FutureTimeout:
                 self._reset()
-                raise TypstRenderError([TypstIssue("text", f"La compilazione ha superato {self.timeout:g} secondi ed è stata interrotta.")]) from None
+                raise TypstRenderError([TypstIssue("text", f"La compilazione ha superato {timeout:g} secondi ed è stata interrotta.")]) from None
             except BrokenProcessPool:
                 self._reset()
                 raise TypstRenderError([TypstIssue("text", "La compilazione Typst è terminata in modo anomalo.")]) from None
@@ -186,6 +191,49 @@ def render_variant(text: str, options: list[str], correct: int | None) -> list[s
     if issues:
         raise TypstRenderError(issues)
     status, result = worker.run(_compile_variant, text, options, correct)
+    if status == "error":
+        raise TypstRenderError([TypstIssue(**issue) for issue in result])
+    return result
+
+
+def _compile_exam(data: str, files: dict[str, str]) -> tuple[str, object]:
+    """Compila il PDF del compito e restituisce anche le pagine occupate da ogni codice."""
+    import json
+    import typst
+
+    with tempfile.TemporaryDirectory(prefix="gradient-exam-") as directory:
+        root = Path(directory)
+        for name, content in files.items():
+            (root / f"{name}.typ").write_text(content, encoding="utf-8")
+        (root / "data.json").write_text(data, encoding="utf-8")
+        main = root / "main.typ"
+        main.write_text(EXAM_TEMPLATE.read_text(encoding="utf-8"), encoding="utf-8")
+        local = root / "local-packages"
+        local.mkdir()
+        try:
+            compiler = typst.Compiler(str(main), root=str(root), ignore_system_fonts=True,
+                                      package_path=str(local), package_cache_path=str(PACKAGES))
+            pdf = compiler.compile(format="pdf")
+            summary = json.loads(compiler.query("<summary>", field="value", one=True))
+        except typst.TypstError as error:
+            diagnostic = str(getattr(error, "diagnostic", "") or "")
+            message = str(getattr(error, "message", "") or error).strip() or "Errore di compilazione Typst."
+            locations = [match for match in FILE_PATTERN.findall(diagnostic) if match[0] in files]
+            if "download package" in message:
+                message = "Pacchetto non disponibile."
+            if locations:
+                name, line, column = locations[0]
+                return "error", [asdict(TypstIssue(name, message, int(line), int(column)))]
+            return "error", [asdict(TypstIssue("", message))]
+    return "ok", (pdf, summary)
+
+
+def render_exam_pdf(data: str, files: dict[str, str]) -> tuple[bytes, list[dict]]:
+    """files associa a ogni nome di frammento il testo Typst; i nomi tornano nel campo degli errori."""
+    issues = [issue for name, content in files.items() for issue in check_imports(content, name)]
+    if issues:
+        raise TypstRenderError(issues)
+    status, result = worker.run(_compile_exam, data, files, timeout=PRINT_TIMEOUT_SECONDS)
     if status == "error":
         raise TypstRenderError([TypstIssue(**issue) for issue in result])
     return result

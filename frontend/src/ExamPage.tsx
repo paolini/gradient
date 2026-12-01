@@ -4,7 +4,7 @@ import { graphql, operations, requireSuccess } from './api';
 import type { Course, CourseTable, Exam, ExamCode, ExamExercise, ExerciseSummary, MutationResult } from './api';
 import Dialog from './Dialog';
 import { Preview } from './Exercises';
-import { LoadError, NotFound, courseDetails, courseHref, message, useList } from './common';
+import { LoadError, NotFound, courseDetails, courseHref, formatDate, message, useList } from './common';
 
 type ExamMutation = MutationResult<{ exam: Exam | null }>;
 
@@ -24,18 +24,21 @@ function SettingsForm({ exam, onSaved }: { exam: Exam; onSaved: (exam: Exam) => 
   const [correct, setCorrect] = useState(exam.pointsCorrect);
   const [wrong, setWrong] = useState(exam.pointsWrong);
   const [blank, setBlank] = useState(exam.pointsBlank);
+  const [header, setHeader] = useState(exam.header);
+  const [date, setDate] = useState(exam.date ?? '');
+  const [duration, setDuration] = useState(exam.durationMinutes?.toString() ?? '');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const dirty = title !== exam.title || correct !== exam.pointsCorrect || wrong !== exam.pointsWrong || blank !== exam.pointsBlank;
+  const dirty = title !== exam.title || correct !== exam.pointsCorrect || wrong !== exam.pointsWrong || blank !== exam.pointsBlank || header !== exam.header || date !== (exam.date ?? '') || duration !== (exam.durationMinutes?.toString() ?? '');
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     setPending(true); setError(''); setNotice('');
     try {
-      const saved = await mutateExam(operations.updateExam, { input: { id: exam.id, title, pointsCorrect: correct, pointsWrong: wrong, pointsBlank: blank } }, 'updateExam');
+      const saved = await mutateExam(operations.updateExam, { input: { id: exam.id, title, pointsCorrect: correct, pointsWrong: wrong, pointsBlank: blank, header, date: date || null, durationMinutes: duration ? Number(duration) : null } }, 'updateExam');
       // Il server normalizza i numeri (per esempio 0.50 diventa 0,5).
-      setTitle(saved.title); setCorrect(saved.pointsCorrect); setWrong(saved.pointsWrong); setBlank(saved.pointsBlank);
+      setTitle(saved.title); setCorrect(saved.pointsCorrect); setWrong(saved.pointsWrong); setBlank(saved.pointsBlank); setHeader(saved.header); setDate(saved.date ?? ''); setDuration(saved.durationMinutes?.toString() ?? '');
       onSaved(saved);
       setNotice('Impostazioni salvate.');
     } catch (failure) { setError(message(failure, 'Salvataggio non riuscito.')); }
@@ -47,13 +50,20 @@ function SettingsForm({ exam, onSaved }: { exam: Exam; onSaved: (exam: Exam) => 
     <form onSubmit={submit}>
       {error && <p role="alert" className="error">{error}</p>}
       <fieldset disabled={pending}>
-        <label>Titolo<input value={title} onChange={event => setTitle(event.target.value)} required maxLength={200} /></label>
+        <div className="title-row">
+          <label>Titolo<input value={title} onChange={event => setTitle(event.target.value)} required maxLength={200} /></label>
+          <label>Data (facoltativa)<input type="date" value={date} onChange={event => setDate(event.target.value)} min="1000-01-01" max="9999-12-31" /></label>
+          <label>Tempo a disposizione, in minuti (facoltativo)<input type="number" value={duration} onChange={event => setDuration(event.target.value)} min={1} max={1440} step={1} placeholder="90" /></label>
+        </div>
         <div className="points-row">
           <label>Punteggio risposta giusta<input value={correct} onChange={event => setCorrect(event.target.value)} required inputMode="decimal" /></label>
           <label>Punteggio risposta sbagliata<input value={wrong} onChange={event => setWrong(event.target.value)} required inputMode="decimal" /></label>
           <label>Punteggio risposta vuota<input value={blank} onChange={event => setBlank(event.target.value)} required inputMode="decimal" /></label>
         </div>
-        <p className="hint">Punteggio uguale per tutti gli esercizi del compito. Sono ammessi decimali e valori negativi, per esempio <code>-0,25</code>.</p>
+        <p className="hint">Tempo e punteggi sono stampati in ogni foglio, prima della griglia delle risposte. Il punteggio è uguale per tutti gli esercizi del compito. Sono ammessi decimali e valori negativi, per esempio <code>-0,25</code>.</p>
+        <label className="header-field">Intestazione (facoltativa)<textarea className="typst" rows={3} value={header} onChange={event => setHeader(event.target.value)}
+          spellCheck={false} placeholder="Non sono ammessi appunti né calcolatrici." /></label>
+        <p className="hint">Testo Typst stampato in ogni foglio prima delle domande, per esempio le istruzioni. Corso, data, titolo, codice, tempo e punteggi sono già inclusi.</p>
         <div className="form-actions"><span role="status" className="notice">{notice}</span>
           <button disabled={!dirty}>Salva impostazioni</button></div>
       </fieldset>
@@ -187,6 +197,31 @@ function ExercisesSection({ exam, onChange }: { exam: Exam; onChange: (exam: Exa
   </section>;
 }
 
+/** Scarica il PDF di stampa: un foglio A4, solo fronte, per ogni codice. */
+async function downloadPdf(exam: Exam) {
+  let response: Response;
+  try {
+    response = await fetch(`/exams/${encodeURIComponent(exam.id)}/pdf`, { headers: { 'X-Gradient-Request': '1' } });
+  } catch {
+    throw new Error('Backend non raggiungibile. Verifica che sia avviato.');
+  }
+  if (response.status === 401) {
+    window.dispatchEvent(new Event('gradient-session-expired'));
+    throw new Error('Sessione scaduta. Accedi nuovamente.');
+  }
+  if (!response.ok) {
+    const body = await response.json().catch(() => null) as { detail?: string } | null;
+    throw new Error(body?.detail ?? `Il backend ha risposto con errore HTTP ${response.status}.`);
+  }
+  const disposition = response.headers.get('Content-Disposition') ?? '';
+  const name = /filename="([^"]+)"/.exec(disposition)?.[1] ?? 'compito.pdf';
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement('a');
+  link.href = url; link.download = name;
+  document.body.append(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
 function CodesSection({ exam, tables, onChange }: { exam: Exam; tables: CourseTable[]; onChange: (exam: Exam) => void }) {
   const [mode, setMode] = useState<'personal' | 'anonymous'>(tables.length ? 'personal' : 'anonymous');
   const [tableId, setTableId] = useState(tables[0]?.id ?? '');
@@ -194,6 +229,7 @@ function CodesSection({ exam, tables, onChange }: { exam: Exam; tables: CourseTa
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState<string[]>([]);
+  const [printing, setPrinting] = useState(false);
   const positions = new Map(exam.exercises.map((item, index) => [item.id, index + 1]));
   const variantCounts = new Map(exam.exercises.map(item => [item.id, item.variants.length]));
 
@@ -213,6 +249,13 @@ function CodesSection({ exam, tables, onChange }: { exam: Exam; tables: CourseTa
     finally { setPending(false); }
   }
 
+  async function print() {
+    setPrinting(true); setError(''); setNotice([]);
+    try { await downloadPdf(exam); }
+    catch (failure) { setError(message(failure, 'Stampa non riuscita.')); }
+    finally { setPrinting(false); }
+  }
+
   async function removeAll() {
     if (!window.confirm(`Eliminare tutti i ${exam.codes.length} codici del compito? I fogli già stampati non saranno più correggibili.`)) return;
     setPending(true); setError(''); setNotice([]);
@@ -229,7 +272,10 @@ function CodesSection({ exam, tables, onChange }: { exam: Exam; tables: CourseTa
 
   return <section className="exam-section">
     <div className="section-heading"><h2>Codici compito</h2>
-      {exam.codes.length > 0 && <button type="button" className="secondary danger" disabled={pending} onClick={() => void removeAll()}>Elimina tutti i codici</button>}</div>
+      {exam.codes.length > 0 && <div className="actions">
+        <button type="button" className="secondary danger" disabled={pending || printing} onClick={() => void removeAll()}>Elimina tutti i codici</button>
+        <button type="button" disabled={pending || printing} onClick={() => void print()}>{printing ? 'Preparazione PDF…' : 'Scarica PDF'}</button>
+      </div>}</div>
     {!exam.exercises.length ? <p className="muted-text">Aggiungi almeno un esercizio per generare i codici.</p>
       : <form onSubmit={generate} className="generate-form">
         <fieldset disabled={pending}>
@@ -297,7 +343,7 @@ export default function ExamPage({ courseId, examId }: { courseId: string; examI
   return <>
     {back}
     <div className="page-heading"><div><h1>{exam.title}</h1>
-      <p>Compito a risposta multipla{course ? ` · ${courseDetails(course)}` : ''} · {exam.exercises.length} esercizi · {exam.codes.length} codici</p></div>
+      <p>Compito a risposta multipla{course ? ` · ${courseDetails(course)}` : ''}{exam.date ? ` · ${formatDate(exam.date)}` : ''} · {exam.exercises.length} esercizi · {exam.codes.length} codici</p></div>
       <button type="button" className="secondary danger" onClick={() => void remove()}>Elimina compito</button></div>
     {error && <p role="alert" className="error">{error}</p>}
     <div className="exam-layout">
