@@ -1,0 +1,309 @@
+import { useEffect, useState } from 'react';
+import type { FormEvent } from 'react';
+import { graphql, operations, requireSuccess } from './api';
+import type { Course, CourseTable, Exam, ExamCode, ExamExercise, ExerciseSummary, MutationResult } from './api';
+import Dialog from './Dialog';
+import { Preview } from './Exercises';
+import { LoadError, NotFound, courseDetails, courseHref, message, useList } from './common';
+
+type ExamMutation = MutationResult<{ exam: Exam | null }>;
+
+const variantsLabel = (count: number) => count === 1 ? '1 variante' : `${count} varianti`;
+const studentName = (code: ExamCode) => [code.lastName, code.firstName].filter(Boolean).join(' ') || '—';
+
+/** Esegue una mutation che restituisce il compito aggiornato. */
+async function mutateExam(operation: string, variables: Record<string, unknown>, field: string): Promise<Exam> {
+  const data = await graphql<Record<string, ExamMutation>>(operation, variables);
+  const result = requireSuccess(data[field]);
+  if (!result.exam) throw new Error('Compito non restituito dal server.');
+  return result.exam;
+}
+
+function SettingsForm({ exam, onSaved }: { exam: Exam; onSaved: (exam: Exam) => void }) {
+  const [title, setTitle] = useState(exam.title);
+  const [correct, setCorrect] = useState(exam.pointsCorrect);
+  const [wrong, setWrong] = useState(exam.pointsWrong);
+  const [blank, setBlank] = useState(exam.pointsBlank);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const dirty = title !== exam.title || correct !== exam.pointsCorrect || wrong !== exam.pointsWrong || blank !== exam.pointsBlank;
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setPending(true); setError(''); setNotice('');
+    try {
+      const saved = await mutateExam(operations.updateExam, { input: { id: exam.id, title, pointsCorrect: correct, pointsWrong: wrong, pointsBlank: blank } }, 'updateExam');
+      // Il server normalizza i numeri (per esempio 0.50 diventa 0,5).
+      setTitle(saved.title); setCorrect(saved.pointsCorrect); setWrong(saved.pointsWrong); setBlank(saved.pointsBlank);
+      onSaved(saved);
+      setNotice('Impostazioni salvate.');
+    } catch (failure) { setError(message(failure, 'Salvataggio non riuscito.')); }
+    finally { setPending(false); }
+  }
+
+  return <section className="exam-section">
+    <h2>Impostazioni</h2>
+    <form onSubmit={submit}>
+      {error && <p role="alert" className="error">{error}</p>}
+      <fieldset disabled={pending}>
+        <label>Titolo<input value={title} onChange={event => setTitle(event.target.value)} required maxLength={200} /></label>
+        <div className="points-row">
+          <label>Punteggio risposta giusta<input value={correct} onChange={event => setCorrect(event.target.value)} required inputMode="decimal" /></label>
+          <label>Punteggio risposta sbagliata<input value={wrong} onChange={event => setWrong(event.target.value)} required inputMode="decimal" /></label>
+          <label>Punteggio risposta vuota<input value={blank} onChange={event => setBlank(event.target.value)} required inputMode="decimal" /></label>
+        </div>
+        <p className="hint">Punteggio uguale per tutti gli esercizi del compito. Sono ammessi decimali e valori negativi, per esempio <code>-0,25</code>.</p>
+        <div className="form-actions"><span role="status" className="notice">{notice}</span>
+          <button disabled={!dirty}>Salva impostazioni</button></div>
+      </fieldset>
+    </form>
+  </section>;
+}
+
+function AddExercisesDialog({ exam, onAdded, onClose }: { exam: Exam; onAdded: (exam: Exam) => void; onClose: () => void }) {
+  const [search, setSearch] = useState('');
+  const [query, setQuery] = useState('');
+  const [items, setItems] = useState<ExerciseSummary[] | null>(null);
+  const [loadError, setLoadError] = useState('');
+  const [chosen, setChosen] = useState<string[]>([]);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  const present = new Set(exam.exercises.map(item => item.sourceId));
+
+  useEffect(() => {
+    const timer = setTimeout(() => setQuery(search.trim()), 250);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  useEffect(() => {
+    let active = true;
+    graphql<{ exercises: ExerciseSummary[] }>(operations.exercises, { search: query || null }).then(
+      data => { if (active) { setItems(data.exercises); setLoadError(''); } },
+      failure => { if (active) setLoadError(message(failure, 'Caricamento non riuscito.')); },
+    );
+    return () => { active = false; };
+  }, [query]);
+
+  const toggle = (id: string) => setChosen(current => current.includes(id) ? current.filter(item => item !== id) : [...current, id]);
+
+  async function add() {
+    setPending(true); setError('');
+    try {
+      onAdded(await mutateExam(operations.addExamExercises, { input: { examId: exam.id, exerciseIds: chosen } }, 'addExamExercises'));
+      onClose();
+    } catch (failure) { setError(message(failure, 'Aggiunta non riuscita.')); setPending(false); }
+  }
+
+  return <Dialog title="Aggiungi esercizi dall'archivio" wide onClose={() => { if (!pending) onClose(); }}>
+    <label className="search">Cerca<input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Titolo, testo o risposte" autoFocus /></label>
+    {loadError && <p role="alert" className="error">{loadError}</p>}
+    {error && <p role="alert" className="error">{error}</p>}
+    {items === null ? <p role="status">Caricamento…</p> : !items.length
+      ? <p className="muted-text">{query ? 'Nessun esercizio corrisponde alla ricerca.' : 'L\'archivio è vuoto: scrivi prima qualche esercizio nella sezione Esercizi.'}</p>
+      : <ul className="pick-list">{items.map(item => {
+          const already = present.has(item.id);
+          return <li key={item.id}><label className="check">
+            <input type="checkbox" checked={already || chosen.includes(item.id)} disabled={already || pending} onChange={() => toggle(item.id)} />
+            <span><strong>{item.title}</strong> <small>{variantsLabel(item.variantCount)}{already ? ' · già nel compito' : ''}</small></span>
+          </label></li>;
+        })}</ul>}
+    <div className="dialog-actions">
+      <span className="notice">{chosen.length ? `${chosen.length} selezionati` : ''}</span>
+      <button type="button" disabled={!chosen.length || pending} onClick={() => void add()}>Aggiungi al compito</button>
+    </div>
+  </Dialog>;
+}
+
+function ExerciseItem({ item, index, count, locked, busy, onAction }: {
+  item: ExamExercise; index: number; count: number; locked: boolean; busy: boolean;
+  onAction: (action: 'up' | 'down' | 'remove' | 'refresh' | 'fixed') => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const disabled = locked || busy;
+  return <li className="exam-exercise">
+    <div className="exam-exercise-row">
+      <span className="position">{index + 1}</span>
+      <div className="exam-exercise-title"><strong>{item.title}</strong>
+        <small>{variantsLabel(item.variants.length)}{item.sourceId ? '' : ' · non più presente nell\'archivio'}</small></div>
+      <label className="check" title="Le risposte vengono stampate nell'ordine scritto, per esempio con «nessuna delle precedenti».">
+        <input type="checkbox" checked={item.fixedOptions} disabled={disabled} onChange={() => onAction('fixed')} />Risposte in ordine fisso</label>
+      <div className="actions">
+        <button type="button" className="secondary small" onClick={() => setOpen(value => !value)} aria-expanded={open}>{open ? 'Nascondi' : 'Anteprima'}</button>
+        <div className="order-buttons">
+          <button type="button" className="secondary small" aria-label="Sposta su" disabled={disabled || index === 0} onClick={() => onAction('up')}>↑</button>
+          <button type="button" className="secondary small" aria-label="Sposta giù" disabled={disabled || index === count - 1} onClick={() => onAction('down')}>↓</button>
+        </div>
+        {item.sourceId && <button type="button" className="secondary small" disabled={disabled} title="Ricopia titolo e varianti dalla versione attuale dell'archivio" onClick={() => onAction('refresh')}>Aggiorna</button>}
+        <button type="button" className="secondary small danger" disabled={disabled} onClick={() => onAction('remove')}>Rimuovi</button>
+      </div>
+    </div>
+    {open && <div className="exam-previews">{item.variants.map((variant, position) => <div key={position}>
+      {item.variants.length > 1 && <h3>Variante {position + 1}</h3>}
+      <Preview variant={variant} onIssues={() => {}} />
+    </div>)}</div>}
+  </li>;
+}
+
+function ExercisesSection({ exam, onChange }: { exam: Exam; onChange: (exam: Exam) => void }) {
+  const [adding, setAdding] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const locked = exam.codes.length > 0;
+
+  async function act(item: ExamExercise, index: number, action: 'up' | 'down' | 'remove' | 'refresh' | 'fixed') {
+    if (action === 'remove' && !window.confirm(`Rimuovere «${item.title}» dal compito? L'esercizio resta nell'archivio.`)) return;
+    if (action === 'refresh' && !window.confirm(`Sostituire la copia di «${item.title}» con la versione attuale dell'archivio?`)) return;
+    setBusy(true); setError('');
+    try {
+      if (action === 'up' || action === 'down') {
+        const ids = exam.exercises.map(exercise => exercise.id);
+        const target = action === 'up' ? index - 1 : index + 1;
+        [ids[index], ids[target]] = [ids[target], ids[index]];
+        onChange(await mutateExam(operations.reorderExamExercises, { input: { examId: exam.id, exerciseIds: ids } }, 'reorderExamExercises'));
+      } else if (action === 'remove') {
+        onChange(await mutateExam(operations.removeExamExercise, { id: item.id }, 'removeExamExercise'));
+      } else {
+        const input = action === 'fixed' ? { id: item.id, fixedOptions: !item.fixedOptions } : { id: item.id, refresh: true };
+        onChange(await mutateExam(operations.updateExamExercise, { input }, 'updateExamExercise'));
+      }
+    } catch (failure) { setError(message(failure, 'Modifica non riuscita.')); }
+    finally { setBusy(false); }
+  }
+
+  return <section className="exam-section">
+    <div className="section-heading"><h2>Esercizi</h2>
+      <button type="button" disabled={locked || busy} onClick={() => setAdding(true)}>+ Aggiungi dall'archivio</button></div>
+    {locked && <p className="locked-note">Il compito ha già dei codici: per modificare gli esercizi elimina prima i codici.</p>}
+    {error && <p role="alert" className="error">{error}</p>}
+    {!exam.exercises.length
+      ? <p className="muted-text">Nessun esercizio. Aggiungili dall'archivio: nel compito ne viene salvata una copia, che non cambia se modifichi l'archivio.</p>
+      : <>
+        <ol className="exam-exercises">{exam.exercises.map((item, index) => <ExerciseItem key={item.id} item={item} index={index} count={exam.exercises.length}
+          locked={locked} busy={busy} onAction={action => void act(item, index, action)} />)}</ol>
+        <p className="hint">Nei fogli l'ordine degli esercizi e delle risposte viene permutato per ogni codice; questo è l'ordine di riferimento.</p>
+      </>}
+    {adding && <AddExercisesDialog exam={exam} onAdded={onChange} onClose={() => setAdding(false)} />}
+  </section>;
+}
+
+function CodesSection({ exam, tables, onChange }: { exam: Exam; tables: CourseTable[]; onChange: (exam: Exam) => void }) {
+  const [mode, setMode] = useState<'personal' | 'anonymous'>(tables.length ? 'personal' : 'anonymous');
+  const [tableId, setTableId] = useState(tables[0]?.id ?? '');
+  const [count, setCount] = useState('30');
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState<string[]>([]);
+  const positions = new Map(exam.exercises.map((item, index) => [item.id, index + 1]));
+  const variantCounts = new Map(exam.exercises.map(item => [item.id, item.variants.length]));
+
+  useEffect(() => { if (!tableId && tables[0]) setTableId(tables[0].id); }, [tables, tableId]);
+
+  async function generate(event: FormEvent) {
+    event.preventDefault();
+    setPending(true); setError(''); setNotice([]);
+    try {
+      const input = mode === 'personal' ? { examId: exam.id, tableId } : { examId: exam.id, count: Number(count) };
+      const data = await graphql<{ generateExamCodes: ExamMutation & { createdCount: number; warnings: string[] } }>(operations.generateExamCodes, { input });
+      const result = requireSuccess(data.generateExamCodes);
+      if (!result.exam) throw new Error('Compito non restituito dal server.');
+      onChange(result.exam);
+      setNotice([result.createdCount === 1 ? 'Generato 1 codice.' : `Generati ${result.createdCount} codici.`, ...result.warnings]);
+    } catch (failure) { setError(message(failure, 'Generazione non riuscita.')); }
+    finally { setPending(false); }
+  }
+
+  async function removeAll() {
+    if (!window.confirm(`Eliminare tutti i ${exam.codes.length} codici del compito? I fogli già stampati non saranno più correggibili.`)) return;
+    setPending(true); setError(''); setNotice([]);
+    try { onChange(await mutateExam(operations.deleteExamCodes, { examId: exam.id }, 'deleteExamCodes')); }
+    catch (failure) { setError(message(failure, 'Eliminazione non riuscita.')); }
+    finally { setPending(false); }
+  }
+
+  // Composizione: numero dell'esercizio nell'ordine di riferimento e, se ne ha più d'una, la variante.
+  const composition = (code: ExamCode) => code.layout.map(item => {
+    const position = positions.get(item.exerciseId) ?? '?';
+    return (variantCounts.get(item.exerciseId) ?? 1) > 1 ? `${position}.${item.variant + 1}` : String(position);
+  }).join(' ');
+
+  return <section className="exam-section">
+    <div className="section-heading"><h2>Codici compito</h2>
+      {exam.codes.length > 0 && <button type="button" className="secondary danger" disabled={pending} onClick={() => void removeAll()}>Elimina tutti i codici</button>}</div>
+    {!exam.exercises.length ? <p className="muted-text">Aggiungi almeno un esercizio per generare i codici.</p>
+      : <form onSubmit={generate} className="generate-form">
+        <fieldset disabled={pending}>
+          <div className="generate-options">
+            <label className="check"><input type="radio" name="mode" checked={mode === 'personal'} disabled={!tables.length} onChange={() => setMode('personal')} />Personali, per gli studenti della tabella</label>
+            <select aria-label="Tabella" value={tableId} disabled={mode !== 'personal' || !tables.length} onChange={event => setTableId(event.target.value)}>
+              {tables.length ? tables.map(table => <option key={table.id} value={table.id}>{table.name}</option>) : <option value="">Nessuna tabella nel corso</option>}
+            </select>
+            <label className="check"><input type="radio" name="mode" checked={mode === 'anonymous'} onChange={() => setMode('anonymous')} />Anonimi, in numero di</label>
+            <input aria-label="Numero di compiti anonimi" type="number" min={1} max={500} value={count} disabled={mode !== 'anonymous'} onChange={event => setCount(event.target.value)} required />
+          </div>
+          <p className="hint">Gli studenti che hanno già un codice in questo compito non ne ricevono un altro. I nuovi codici proseguono la numerazione.</p>
+          <div className="form-actions"><button>Genera codici</button></div>
+        </fieldset>
+      </form>}
+    {error && <p role="alert" className="error">{error}</p>}
+    {notice.length > 0 && <ul role="status" className="generate-notice">{notice.map((line, index) => <li key={index}>{line}</li>)}</ul>}
+    {exam.codes.length > 0 && <div className="table-scroll"><table className="sheet codes-table">
+      <thead><tr><th>Codice</th><th>Studente</th><th>Matricola</th><th>Chiave</th><th title="Esercizio nell'ordine di riferimento e variante, per ogni posizione del foglio">Composizione</th></tr></thead>
+      <tbody>{exam.codes.map(code => <tr key={code.id}>
+        <td className="code">{code.code}</td>
+        <td>{code.personal ? studentName(code) : <span className="muted">anonimo</span>}</td>
+        <td>{code.matricola ?? (code.personal ? <span className="muted">mancante</span> : '')}</td>
+        <td className="key">{code.key}</td>
+        <td className="composition">{composition(code)}</td>
+      </tr>)}</tbody>
+    </table></div>}
+  </section>;
+}
+
+export default function ExamPage({ courseId, examId }: { courseId: string; examId: string }) {
+  const [revision, setRevision] = useState(0);
+  const courses = useList<Course>(operations.courses, 'courses', null, revision);
+  const tables = useList<CourseTable>(operations.tables, 'courseTables', courseId, revision);
+  const [exam, setExam] = useState<Exam | null>(null);
+  const [loadError, setLoadError] = useState('');
+  const [notFound, setNotFound] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    setLoadError(''); setNotFound(false);
+    graphql<{ exam: Exam }>(operations.exam, { id: examId }).then(
+      data => { if (active) setExam(data.exam); },
+      failure => { if (!active) return; const text = message(failure, 'Caricamento non riuscito.'); if (/non trovato/i.test(text)) setNotFound(true); else setLoadError(text); },
+    );
+    return () => { active = false; };
+  }, [examId, revision]);
+
+  async function remove() {
+    if (!exam || !window.confirm(`Eliminare il compito «${exam.title}» con i suoi ${exam.codes.length} codici? Gli esercizi dell'archivio non vengono modificati.`)) return;
+    setError('');
+    try {
+      requireSuccess((await graphql<{ deleteExam: MutationResult<object> }>(operations.deleteExam, { id: exam.id })).deleteExam);
+      window.location.hash = courseHref(courseId);
+    } catch (failure) { setError(message(failure, 'Eliminazione non riuscita.')); }
+  }
+
+  const course = courses.items.find(item => item.id === courseId);
+  const back = <a className="back" href={courseHref(courseId)}>‹ {course?.name ?? 'Corso'}</a>;
+  if (notFound || (exam && exam.courseId !== courseId)) return <NotFound text="Compito non trovato." />;
+  if (loadError || courses.error || tables.error) return <>{back}<LoadError text={loadError || courses.error || tables.error} onRetry={() => setRevision(value => value + 1)} /></>;
+  if (!exam || courses.loading || tables.loading) return <p role="status">Caricamento…</p>;
+
+  return <>
+    {back}
+    <div className="page-heading"><div><h1>{exam.title}</h1>
+      <p>Compito a risposta multipla{course ? ` · ${courseDetails(course)}` : ''} · {exam.exercises.length} esercizi · {exam.codes.length} codici</p></div>
+      <button type="button" className="secondary danger" onClick={() => void remove()}>Elimina compito</button></div>
+    {error && <p role="alert" className="error">{error}</p>}
+    <div className="exam-layout">
+      <SettingsForm key={exam.id} exam={exam} onSaved={setExam} />
+      <ExercisesSection exam={exam} onChange={setExam} />
+      <CodesSection exam={exam} tables={tables.items} onChange={setExam} />
+    </div>
+  </>;
+}

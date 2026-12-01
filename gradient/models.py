@@ -158,3 +158,52 @@ class ExerciseVariant(Base):
     text: Mapped[str] = mapped_column(Text)
     options: Mapped[list] = mapped_column(JSON)
     correct: Mapped[int] = mapped_column(Integer)
+
+
+class Exam(Base):
+    """Compito a risposta multipla del corso, indipendente dalle tabelle delle prove."""
+    __tablename__ = "exams"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    course_id: Mapped[str] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(200))
+    # Schema di punteggio unico per tutti gli esercizi del compito.
+    points_correct: Mapped[Decimal] = mapped_column(Numeric(10, 4))
+    points_wrong: Mapped[Decimal] = mapped_column(Numeric(10, 4))
+    points_blank: Mapped[Decimal] = mapped_column(Numeric(10, 4))
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+    updated_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class ExamExercise(Base):
+    """Copia fissa di un esercizio dell'archivio: le modifiche all'archivio non la alterano."""
+    __tablename__ = "exam_exercises"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    exam_id: Mapped[str] = mapped_column(ForeignKey("exams.id", ondelete="CASCADE"), index=True)
+    position: Mapped[int] = mapped_column(Integer)
+    # Esercizio d'origine, se esiste ancora; serve soltanto per ricopiarlo.
+    source_id: Mapped[str | None] = mapped_column(ForeignKey("exercises.id", ondelete="SET NULL"), index=True)
+    title: Mapped[str] = mapped_column(String(200))
+    # Varianti copiate: [{"text": ..., "options": [...], "correct": n}].
+    variants: Mapped[list] = mapped_column(JSON)
+    # Le risposte restano nell'ordine scritto, per esempio con «nessuna delle precedenti».
+    fixed_options: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+
+
+class ExamCode(Base):
+    """Codice compito: composizione esplicita del foglio, personale o anonima."""
+    __tablename__ = "exam_codes"
+    __table_args__ = (UniqueConstraint("exam_id", "code", name="uq_exam_codes_exam_code"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    exam_id: Mapped[str] = mapped_column(ForeignKey("exams.id", ondelete="CASCADE"), index=True)
+    code: Mapped[int] = mapped_column(Integer)
+    # Riga della tabella da cui è stato generato il compito personale; dati anagrafici copiati.
+    row_id: Mapped[str | None] = mapped_column(ForeignKey("student_rows.id", ondelete="SET NULL"), index=True)
+    matricola: Mapped[str | None] = mapped_column(String(64, collation="utf8mb4_bin"))
+    first_name: Mapped[str | None] = mapped_column(String(200))
+    last_name: Mapped[str | None] = mapped_column(String(200))
+    # Per ogni posizione del foglio: {"exercise": id, "variant": n, "options": [indici originali]}.
+    layout: Mapped[list] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime)

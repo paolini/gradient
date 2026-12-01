@@ -13,6 +13,7 @@ from strawberry.types.graphql import OperationType
 
 from gradient.cells import GradeScale as GradeScaleData, format_decimal, format_flag, format_grade
 from gradient.database import database_error_details
+from gradient.exams import ExerciseCopy, answer_key
 from gradient.csv_import import FIELDS, Mapping, preview_csv
 from gradient.services import InputError
 from gradient.typst_render import TypstRenderError, render_variant
@@ -507,6 +508,142 @@ async def preview_variant(variant: ExerciseVariantInput) -> TypstPreview:
 
 
 @strawberry.type
+class ExamVariant:
+    text: str
+    options: list[str]
+    correct: int = strawberry.field(description="Indice della risposta corretta nell'ordine scritto, da 0.")
+
+
+@strawberry.type
+class ExamExercise:
+    id: strawberry.ID
+    source_id: strawberry.ID | None = strawberry.field(description="Esercizio d'archivio da cui è stata fatta la copia, se esiste ancora.")
+    title: str
+    fixed_options: bool = strawberry.field(description="Risposte stampate nell'ordine scritto, senza permutazione.")
+    variants: list[ExamVariant]
+
+
+@strawberry.type
+class ExamSheetItem:
+    exercise_id: strawberry.ID
+    variant: int = strawberry.field(description="Indice della variante, da 0.")
+    options: list[int] = strawberry.field(description="Per ogni lettera stampata, l'indice della risposta nell'ordine scritto.")
+
+
+@strawberry.type
+class ExamCode:
+    id: strawberry.ID
+    code: int
+    personal: bool
+    matricola: str | None
+    first_name: str | None
+    last_name: str | None
+    layout: list[ExamSheetItem] = strawberry.field(description="Composizione del foglio, una voce per posizione.")
+    key: str = strawberry.field(description="Lettere corrette nell'ordine del foglio.")
+
+
+@strawberry.type
+class Exam:
+    id: strawberry.ID
+    course_id: strawberry.ID
+    title: str
+    points_correct: str
+    points_wrong: str
+    points_blank: str
+    created_at: datetime
+    updated_at: datetime
+    exercises: list[ExamExercise]
+    codes: list[ExamCode]
+
+
+@strawberry.type
+class ExamSummary:
+    id: strawberry.ID
+    title: str
+    updated_at: datetime
+    exercise_count: int
+    code_count: int
+
+
+@strawberry.type
+class ExamResult:
+    exam: Exam | None = None
+    errors: list[FieldError] = strawberry.field(default_factory=list)
+
+
+@strawberry.type
+class GenerateExamCodesResult:
+    exam: Exam | None = None
+    created_count: int = 0
+    warnings: list[str] = strawberry.field(default_factory=list)
+    errors: list[FieldError] = strawberry.field(default_factory=list)
+
+
+@strawberry.input
+class CreateExamInput:
+    course_id: strawberry.ID
+    title: str
+
+
+@strawberry.input
+class UpdateExamInput:
+    id: strawberry.ID
+    title: str
+    points_correct: str
+    points_wrong: str
+    points_blank: str
+
+
+@strawberry.input
+class AddExamExercisesInput:
+    exam_id: strawberry.ID
+    exercise_ids: list[strawberry.ID] = strawberry.field(description="Esercizi dell'archivio da copiare in fondo al compito.")
+
+
+@strawberry.input
+class UpdateExamExerciseInput:
+    id: strawberry.ID
+    fixed_options: bool | None = None
+    refresh: bool = strawberry.field(default=False, description="Ricopia titolo e varianti dall'archivio.")
+
+
+@strawberry.input
+class ReorderExamExercisesInput:
+    exam_id: strawberry.ID
+    exercise_ids: list[strawberry.ID] = strawberry.field(description="Tutti gli esercizi del compito nel nuovo ordine.")
+
+
+@strawberry.input
+class GenerateExamCodesInput:
+    exam_id: strawberry.ID
+    table_id: strawberry.ID | None = strawberry.field(default=None, description="Compiti personali per gli studenti della tabella.")
+    count: int | None = strawberry.field(default=None, description="Numero di compiti anonimi.")
+
+
+def exam_type(data):
+    exam = data.exam
+    copies = {item.id: ExerciseCopy(item.id, item.variants, item.fixed_options) for item in data.exercises}
+    return Exam(
+        id=strawberry.ID(exam.id), course_id=strawberry.ID(exam.course_id), title=exam.title,
+        points_correct=format_decimal(exam.points_correct), points_wrong=format_decimal(exam.points_wrong),
+        points_blank=format_decimal(exam.points_blank), created_at=exam.created_at, updated_at=exam.updated_at,
+        exercises=[ExamExercise(
+            id=strawberry.ID(item.id), source_id=strawberry.ID(item.source_id) if item.source_id else None, title=item.title,
+            fixed_options=item.fixed_options, variants=[ExamVariant(text=v["text"], options=list(v["options"]), correct=v["correct"]) for v in item.variants],
+        ) for item in data.exercises],
+        codes=[ExamCode(
+            id=strawberry.ID(code.id), code=code.code, personal=code.first_name is not None, matricola=code.matricola,
+            first_name=code.first_name, last_name=code.last_name, key=answer_key(code.layout, copies),
+            layout=[ExamSheetItem(exercise_id=strawberry.ID(item["exercise"]), variant=item["variant"], options=list(item["options"])) for item in code.layout],
+        ) for code in data.codes],
+    )
+
+
+def generated_type(generated):
+    return GenerateExamCodesResult(exam=exam_type(generated.data), created_count=generated.created, warnings=generated.warnings)
+
+
+@strawberry.type
 class User:
     id: strawberry.ID
     name: str
@@ -595,6 +732,16 @@ class Query:
     async def table_views(self, info: Info, table_id: strawberry.ID) -> list[TableView]:
         return [view_type(view) for view in await execute(info.context["store"].views(str(table_id)))]
 
+
+    @strawberry.field(description="Compiti a risposta multipla del corso, dal più recente.")
+    async def exams(self, info: Info, course_id: strawberry.ID) -> list[ExamSummary]:
+        rows = await execute(info.context["store"].exams(str(course_id)))
+        return [ExamSummary(id=strawberry.ID(exam.id), title=exam.title, updated_at=exam.updated_at, exercise_count=exercises, code_count=codes)
+                for exam, exercises, codes in rows]
+
+    @strawberry.field
+    async def exam(self, info: Info, id: strawberry.ID) -> Exam:
+        return exam_type(await execute(info.context["store"].exam(str(id))))
 
     @strawberry.field(description="Token API personali; disponibile soltanto con il login dal browser.")
     async def api_tokens(self, info: Info) -> list[ApiToken]:
@@ -685,6 +832,48 @@ class Mutation:
     @strawberry.mutation
     async def delete_table_view(self, info: Info, view_id: strawberry.ID) -> ViewsResult:
         return await mutate(info.context["store"].delete_view(str(view_id)), ViewsResult, "views", lambda views: [view_type(view) for view in views])
+
+    @strawberry.mutation
+    async def create_exam(self, info: Info, input: CreateExamInput) -> ExamResult:
+        return await mutate(info.context["store"].create_exam(str(input.course_id), input.title), ExamResult, "exam", exam_type)
+
+    @strawberry.mutation(description="Titolo e schema di punteggio; modificabili anche dopo la generazione dei codici.")
+    async def update_exam(self, info: Info, input: UpdateExamInput) -> ExamResult:
+        operation = info.context["store"].update_exam(str(input.id), input.title, input.points_correct, input.points_wrong, input.points_blank)
+        return await mutate(operation, ExamResult, "exam", exam_type)
+
+    @strawberry.mutation
+    async def delete_exam(self, info: Info, id: strawberry.ID) -> ExamResult:
+        return await mutate(info.context["store"].delete_exam(str(id)), ExamResult, "exam", exam_type)
+
+    @strawberry.mutation(description="Copia esercizi dall'archivio; non consentito se il compito ha già codici.")
+    async def add_exam_exercises(self, info: Info, input: AddExamExercisesInput) -> ExamResult:
+        operation = info.context["store"].add_exam_exercises(str(input.exam_id), [str(item) for item in input.exercise_ids])
+        return await mutate(operation, ExamResult, "exam", exam_type)
+
+    @strawberry.mutation
+    async def update_exam_exercise(self, info: Info, input: UpdateExamExerciseInput) -> ExamResult:
+        operation = info.context["store"].update_exam_exercise(str(input.id), input.fixed_options, input.refresh)
+        return await mutate(operation, ExamResult, "exam", exam_type)
+
+    @strawberry.mutation
+    async def remove_exam_exercise(self, info: Info, id: strawberry.ID) -> ExamResult:
+        return await mutate(info.context["store"].remove_exam_exercise(str(id)), ExamResult, "exam", exam_type)
+
+    @strawberry.mutation
+    async def reorder_exam_exercises(self, info: Info, input: ReorderExamExercisesInput) -> ExamResult:
+        operation = info.context["store"].reorder_exam_exercises(str(input.exam_id), [str(item) for item in input.exercise_ids])
+        return await mutate(operation, ExamResult, "exam", exam_type)
+
+    @strawberry.mutation(description="Genera codici compito personali (da una tabella) o anonimi. Tutto o niente.")
+    async def generate_exam_codes(self, info: Info, input: GenerateExamCodesInput) -> GenerateExamCodesResult:
+        operation = info.context["store"].generate_exam_codes(str(input.exam_id), str(input.table_id) if input.table_id else None, input.count)
+        result = await mutate(operation, GenerateExamCodesResult, "exam", lambda generated: generated)
+        return generated_type(result.exam) if result.exam is not None else result
+
+    @strawberry.mutation(description="Elimina tutti i codici del compito, rendendo di nuovo modificabili gli esercizi.")
+    async def delete_exam_codes(self, info: Info, exam_id: strawberry.ID) -> ExamResult:
+        return await mutate(info.context["store"].delete_exam_codes(str(exam_id)), ExamResult, "exam", exam_type)
 
     @strawberry.mutation(description="Crea un token API; il segreto è restituito una sola volta.")
     async def create_api_token(self, info: Info, input: CreateApiTokenInput) -> CreatedApiToken:

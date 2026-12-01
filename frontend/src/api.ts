@@ -15,6 +15,11 @@ export type TableView = { id: string | null; name: string; active: boolean; colu
 export type CsvMapping = { matricola: number | null; lastName: number | null; firstName: number | null; email: number | null; dsa: number | null; dis: number | null };
 export type CsvIssue = { row: number | null; field: string; message: string };
 export type CsvPreview = { headers: string[]; mapping: CsvMapping; totalRows: number; rows: Omit<StudentRow, 'id' | 'tableId'>[]; errors: CsvIssue[]; warnings: CsvIssue[]; delimiter: string; headerRow: number };
+export type ExamExercise = { id: string; sourceId: string | null; title: string; fixedOptions: boolean; variants: ExerciseVariant[] };
+export type ExamSheetItem = { exerciseId: string; variant: number; options: number[] };
+export type ExamCode = { id: string; code: number; personal: boolean; matricola: string | null; firstName: string | null; lastName: string | null; key: string; layout: ExamSheetItem[] };
+export type Exam = { id: string; courseId: string; title: string; pointsCorrect: string; pointsWrong: string; pointsBlank: string; createdAt: string; updatedAt: string; exercises: ExamExercise[]; codes: ExamCode[] };
+export type ExamSummary = { id: string; title: string; updatedAt: string; exerciseCount: number; codeCount: number };
 export type ApiToken = { id: string; name: string; readOnly: boolean; createdAt: string; expiresAt: string | null; lastUsedAt: string | null };
 type FieldError = { field: string; code: string; message: string };
 export type MutationResult<T> = T & { errors: FieldError[] };
@@ -46,6 +51,7 @@ const COLUMN = 'id tableId kind name grade { maximum allowAboveMaximum allowNega
 const VIEW = 'id name active columnOrder hiddenColumns rowSort { columnId descending }';
 const API_TOKEN = 'id name readOnly createdAt expiresAt lastUsedAt';
 const EXERCISE = 'id title createdAt updatedAt variants { text options correct }';
+const EXAM = 'id courseId title pointsCorrect pointsWrong pointsBlank createdAt updatedAt exercises { id sourceId title fixedOptions variants { text options correct } } codes { id code personal matricola firstName lastName key layout { exerciseId variant options } }';
 
 export const operations = {
   courses: 'query Courses { courses { id name academicYear degreeProgram } }',
@@ -68,6 +74,17 @@ export const operations = {
   saveExercise: `mutation SaveExercise($input: SaveExerciseInput!) { saveExercise(input: $input) { exercise { ${EXERCISE} } errors { field code message } } }`,
   deleteExercise: 'mutation DeleteExercise($id: ID!) { deleteExercise(id: $id) { errors { field code message } } }',
   previewCsv: 'mutation PreviewCsv($input: PreviewCsvInput!) { previewCsv(input: $input) { headers mapping { matricola lastName firstName email dsa dis } totalRows rows { matricola firstName lastName email dsa dis } errors { row field message } warnings { row field message } delimiter headerRow } }',
+  exams: 'query Exams($courseId: ID!) { exams(courseId: $courseId) { id title updatedAt exerciseCount codeCount } }',
+  exam: `query Exam($id: ID!) { exam(id: $id) { ${EXAM} } }`,
+  createExam: `mutation CreateExam($input: CreateExamInput!) { createExam(input: $input) { exam { ${EXAM} } errors { field code message } } }`,
+  updateExam: `mutation UpdateExam($input: UpdateExamInput!) { updateExam(input: $input) { exam { ${EXAM} } errors { field code message } } }`,
+  deleteExam: 'mutation DeleteExam($id: ID!) { deleteExam(id: $id) { errors { field code message } } }',
+  addExamExercises: `mutation AddExamExercises($input: AddExamExercisesInput!) { addExamExercises(input: $input) { exam { ${EXAM} } errors { field code message } } }`,
+  updateExamExercise: `mutation UpdateExamExercise($input: UpdateExamExerciseInput!) { updateExamExercise(input: $input) { exam { ${EXAM} } errors { field code message } } }`,
+  removeExamExercise: `mutation RemoveExamExercise($id: ID!) { removeExamExercise(id: $id) { exam { ${EXAM} } errors { field code message } } }`,
+  reorderExamExercises: `mutation ReorderExamExercises($input: ReorderExamExercisesInput!) { reorderExamExercises(input: $input) { exam { ${EXAM} } errors { field code message } } }`,
+  generateExamCodes: `mutation GenerateExamCodes($input: GenerateExamCodesInput!) { generateExamCodes(input: $input) { createdCount warnings exam { ${EXAM} } errors { field code message } } }`,
+  deleteExamCodes: `mutation DeleteExamCodes($examId: ID!) { deleteExamCodes(examId: $examId) { exam { ${EXAM} } errors { field code message } } }`,
   apiTokens: `query ApiTokens { apiTokens { ${API_TOKEN} } }`,
   createApiToken: `mutation CreateApiToken($input: CreateApiTokenInput!) { createApiToken(input: $input) { token { ${API_TOKEN} } secret errors { field code message } } }`,
   revokeApiToken: 'mutation RevokeApiToken($id: ID!) { revokeApiToken(id: $id) { errors { field code message } } }',

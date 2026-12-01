@@ -56,7 +56,7 @@ function fieldLabel(field: string) {
 }
 
 /** Anteprima Typst di una variante, aggiornata poco dopo l'ultima modifica. */
-function Preview({ variant, onIssues }: { variant: ExerciseVariant; onIssues: (issues: TypstIssue[]) => void }) {
+export function Preview({ variant, onIssues }: { variant: ExerciseVariant; onIssues: (issues: TypstIssue[]) => void }) {
   const [preview, setPreview] = useState<TypstPreview | null>(null);
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState('');

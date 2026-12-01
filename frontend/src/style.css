@@ -193,3 +193,45 @@ button.secondary.danger:hover { background: #fff0ec; }
 .token-example { overflow-x: auto; padding: 12px; margin: 0 0 16px; background: #f3f6f5; border-radius: 8px; font-size: 12px; white-space: pre; }
 .token-expired { color: #a3462b; }
 td.token-actions { text-align: right; }
+
+/* Compiti */
+.course-section { margin-top: 20px; }
+.section-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+.section-heading h2 { margin: 0; }
+.exam-layout { display: flex; flex-direction: column; gap: 20px; }
+.points-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.points-row label { margin-bottom: 0; }
+.form-actions { display: flex; align-items: center; justify-content: flex-end; gap: 12px; margin-top: 14px; }
+.form-actions .notice, .dialog-actions .notice { flex: 1; color: #536770; font-size: 14px; }
+.locked-note { padding: 10px 14px; background: #fdf6e8; border: 1px solid #ead7ad; border-radius: 8px; font-size: 14px; color: #172c35; }
+.exam-exercises { list-style: none; margin: 0; padding: 0; }
+.exam-exercise + .exam-exercise { border-top: 1px solid #e4eae7; }
+.exam-exercise-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 14px; padding: 10px 4px; }
+.exam-exercise-row .position { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: #eef4f2; color: #21634f; font-weight: 700; font-size: 13px; }
+.exam-exercise-title { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.exam-exercise-title small { color: #71817d; }
+.exam-exercise-row label.check { font-size: 13px; white-space: nowrap; }
+.exam-exercise-row .actions { align-items: center; flex-wrap: nowrap; gap: 6px; }
+.exam-previews { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; padding: 4px 4px 16px 46px; }
+.exam-previews h3 { margin: 0 0 6px; font-size: 13px; color: #536770; }
+.exam-previews .preview { position: static; }
+.pick-list { list-style: none; margin: 0 0 16px; padding: 0; max-height: 55vh; overflow-y: auto; border: 1px solid #e4eae7; border-radius: 8px; }
+.pick-list li + li { border-top: 1px solid #e4eae7; }
+.pick-list label.check { padding: 10px 12px; cursor: pointer; }
+.pick-list label.check small { margin-left: 6px; }
+.generate-options { display: grid; grid-template-columns: auto minmax(160px, 320px); align-items: center; gap: 10px 14px; }
+.generate-options label.check { margin: 0; }
+.generate-options input[type="number"] { max-width: 120px; }
+.generate-notice { margin: 14px 0 0; padding: 10px 14px 10px 30px; background: #eef4f2; border: 1px solid #b8c8c2; border-radius: 8px; font-size: 14px; }
+.codes-table { width: 100%; margin-top: 18px; border-collapse: collapse; font-size: 14px; }
+.codes-table th { text-align: left; padding: 10px 12px; font-size: 12px; background: #f3f6f5; border-bottom: 1px solid #dbe3e0; }
+.codes-table td { padding: 8px 12px; border-bottom: 1px solid #e4eae7; }
+.codes-table td.code { font-weight: 700; font-variant-numeric: tabular-nums; }
+.codes-table td.key, .codes-table td.composition { font-family: "DejaVu Sans Mono", ui-monospace, monospace; font-size: 13px; }
+.codes-table td.key { letter-spacing: 2px; }
+@media (max-width: 780px) {
+  .points-row { grid-template-columns: 1fr; }
+  .exam-exercise-row { grid-template-columns: auto minmax(0, 1fr); }
+  .exam-exercise-row label.check, .exam-exercise-row .actions { grid-column: 2; }
+  .generate-options { grid-template-columns: 1fr; }
+}

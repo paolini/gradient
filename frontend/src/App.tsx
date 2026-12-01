@@ -1,21 +1,24 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { graphql, operations, requireSuccess } from './api';
-import type { Course, CourseTable, MutationResult } from './api';
+import type { Course, CourseTable, Exam, ExamSummary, MutationResult } from './api';
 import './style.css';
 import CsvImport from './CsvImport';
 import Dialog from './Dialog';
-import { LoadError, NotFound, courseDetails, courseHref, message, tableDetails, tableHref, useList } from './common';
+import { LoadError, NotFound, courseDetails, courseHref, examHref, formatDateTime, message, tableDetails, tableHref, useList } from './common';
+import ExamPage from './ExamPage';
 import TablePage from './TablePage';
 import { ExerciseEditor, ExercisesPage } from './Exercises';
 import ApiTokensPage from './ApiTokens';
 
 type Route = { page: 'home' } | { page: 'course'; courseId: string } | { page: 'table'; courseId: string; tableId: string }
+  | { page: 'exam'; courseId: string; examId: string }
   | { page: 'exercises' } | { page: 'exercise'; exerciseId: string | null } | { page: 'tokens' };
 
 function parseRoute(hash: string): Route {
   const parts = hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
   if (parts[0] === 'corsi' && parts[1] && parts[2] === 'tabelle' && parts[3]) return { page: 'table', courseId: parts[1], tableId: parts[3] };
+  if (parts[0] === 'corsi' && parts[1] && parts[2] === 'compiti' && parts[3]) return { page: 'exam', courseId: parts[1], examId: parts[3] };
   if (parts[0] === 'corsi' && parts[1]) return { page: 'course', courseId: parts[1] };
   if (parts[0] === 'esercizi' && parts[1]) return { page: 'exercise', exerciseId: parts[1] === 'nuovo' ? null : parts[1] };
   if (parts[0] === 'esercizi') return { page: 'exercises' };
@@ -93,6 +96,30 @@ function TableForm({ courseId, onCreated }: { courseId: string; onCreated: (tabl
   </form>;
 }
 
+function ExamForm({ courseId, onCreated }: { courseId: string; onCreated: (exam: Exam) => void }) {
+  const [title, setTitle] = useState('');
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setPending(true); setError('');
+    try {
+      const data = await graphql<{ createExam: MutationResult<{ exam: Exam | null }> }>(operations.createExam, { input: { courseId, title } });
+      const result = requireSuccess(data.createExam);
+      if (!result.exam) throw new Error('Compito non restituito dal server.');
+      onCreated(result.exam);
+    } catch (failure) { setError(message(failure, 'Salvataggio non riuscito.')); }
+    finally { setPending(false); }
+  }
+  return <form onSubmit={submit}>{error && <p role="alert" className="error">{error}</p>}
+    <fieldset disabled={pending}>
+      <label>Titolo del compito<input value={title} onChange={event => setTitle(event.target.value)} required maxLength={200} autoFocus placeholder="Primo compitino" /></label>
+      <p className="hint">Il compito è indipendente dalle tabelle: puoi prepararlo anche prima di importare gli iscritti.</p>
+      <div className="dialog-actions"><button>Crea compito</button></div>
+    </fieldset>
+  </form>;
+}
+
 function HomePage() {
   const [revision, setRevision] = useState(0);
   const [creating, setCreating] = useState(false);
@@ -113,12 +140,13 @@ function HomePage() {
 
 function CoursePage({ courseId }: { courseId: string }) {
   const [revision, setRevision] = useState(0);
-  const [dialog, setDialog] = useState<'' | 'table' | 'csv'>('');
+  const [dialog, setDialog] = useState<'' | 'table' | 'csv' | 'exam'>('');
   const [busy, setBusy] = useState(false);
   const courses = useList<Course>(operations.courses, 'courses', null, revision);
   const tables = useList<CourseTable>(operations.tables, 'courseTables', courseId, revision);
+  const exams = useList<ExamSummary>(operations.exams, 'exams', courseId, revision);
   const course = courses.items.find(item => item.id === courseId);
-  const loadError = courses.error || tables.error;
+  const loadError = courses.error || tables.error || exams.error;
   if (loadError) return <><a className="back" href="#/">‹ Corsi</a><LoadError text={loadError} onRetry={() => setRevision(value => value + 1)} /></>;
   if (courses.loading) return <p role="status">Caricamento…</p>;
   if (!course) return <NotFound text="Corso non trovato." />;
@@ -134,8 +162,20 @@ function CoursePage({ courseId }: { courseId: string }) {
         : <ul className="link-list">{tables.items.map(table => <li key={table.id}><a href={tableHref(courseId, table.id)}>
             <strong>{table.name}</strong><span>{tableDetails(table)}</span><span aria-hidden="true">›</span></a></li>)}</ul>}
     </section>
+    <section className="course-section">
+      <div className="section-heading"><h2>Compiti a risposta multipla</h2>
+        <button type="button" className="secondary" onClick={() => setDialog('exam')}>+ Nuovo compito</button></div>
+      {exams.loading ? <p role="status">Caricamento…</p> : !exams.items.length
+        ? <p className="muted-text">Nessun compito. Un compito raccoglie esercizi dall'archivio e genera i codici per i fogli.</p>
+        : <ul className="link-list">{exams.items.map(exam => <li key={exam.id}><a href={examHref(courseId, exam.id)}>
+            <strong>{exam.title}</strong>
+            <span>{exam.exerciseCount} esercizi · {exam.codeCount} codici · {formatDateTime(exam.updatedAt)}</span><span aria-hidden="true">›</span></a></li>)}</ul>}
+    </section>
     {dialog === 'table' && <Dialog title="Nuova tabella" onClose={() => setDialog('')}>
       <TableForm courseId={courseId} onCreated={table => { window.location.hash = tableHref(courseId, table.id); }} />
+    </Dialog>}
+    {dialog === 'exam' && <Dialog title="Nuovo compito" onClose={() => setDialog('')}>
+      <ExamForm courseId={courseId} onCreated={exam => { window.location.hash = examHref(courseId, exam.id); }} />
     </Dialog>}
     {dialog === 'csv' && <Dialog title="Nuova tabella da CSV" wide onClose={() => { if (!busy) setDialog(''); }}>
       <CsvImport courseId={courseId} disabled={false} onBusy={setBusy} onCreated={table => { window.location.hash = tableHref(courseId, table.id); }} />
@@ -149,6 +189,7 @@ export default function App() {
     {route.page === 'home' && <HomePage />}
     {route.page === 'course' && <CoursePage key={route.courseId} courseId={route.courseId} />}
     {route.page === 'table' && <TablePage key={route.tableId} courseId={route.courseId} tableId={route.tableId} />}
+    {route.page === 'exam' && <ExamPage key={route.examId} courseId={route.courseId} examId={route.examId} />}
     {route.page === 'exercises' && <ExercisesPage />}
     {route.page === 'tokens' && <ApiTokensPage />}
     {route.page === 'exercise' && <ExerciseEditor key={route.exerciseId ?? 'nuovo'} exerciseId={route.exerciseId} />}
