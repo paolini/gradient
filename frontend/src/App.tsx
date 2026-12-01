@@ -7,17 +7,19 @@ import CsvImport from './CsvImport';
 import Dialog from './Dialog';
 import { LoadError, NotFound, courseDetails, courseHref, examHref, formatDateTime, message, tableDetails, tableHref, useList } from './common';
 import ExamPage from './ExamPage';
+import ScanPage from './ScanPage';
 import TablePage from './TablePage';
 import { ExerciseEditor, ExercisesPage } from './Exercises';
 import ApiTokensPage from './ApiTokens';
 
 type Route = { page: 'home' } | { page: 'course'; courseId: string } | { page: 'table'; courseId: string; tableId: string }
-  | { page: 'exam'; courseId: string; examId: string }
+  | { page: 'exam'; courseId: string; examId: string } | { page: 'scan'; courseId: string; examId: string; scanId: string }
   | { page: 'exercises' } | { page: 'exercise'; exerciseId: string | null } | { page: 'tokens' };
 
 function parseRoute(hash: string): Route {
   const parts = hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
   if (parts[0] === 'corsi' && parts[1] && parts[2] === 'tabelle' && parts[3]) return { page: 'table', courseId: parts[1], tableId: parts[3] };
+  if (parts[0] === 'corsi' && parts[1] && parts[2] === 'compiti' && parts[3] && parts[4] === 'scansioni' && parts[5]) return { page: 'scan', courseId: parts[1], examId: parts[3], scanId: parts[5] };
   if (parts[0] === 'corsi' && parts[1] && parts[2] === 'compiti' && parts[3]) return { page: 'exam', courseId: parts[1], examId: parts[3] };
   if (parts[0] === 'corsi' && parts[1]) return { page: 'course', courseId: parts[1] };
   if (parts[0] === 'esercizi' && parts[1]) return { page: 'exercise', exerciseId: parts[1] === 'nuovo' ? null : parts[1] };
@@ -190,6 +192,7 @@ export default function App() {
     {route.page === 'course' && <CoursePage key={route.courseId} courseId={route.courseId} />}
     {route.page === 'table' && <TablePage key={route.tableId} courseId={route.courseId} tableId={route.tableId} />}
     {route.page === 'exam' && <ExamPage key={route.examId} courseId={route.courseId} examId={route.examId} />}
+    {route.page === 'scan' && <ScanPage key={route.scanId} courseId={route.courseId} examId={route.examId} scanId={route.scanId} />}
     {route.page === 'exercises' && <ExercisesPage />}
     {route.page === 'tokens' && <ApiTokensPage />}
     {route.page === 'exercise' && <ExerciseEditor key={route.exerciseId ?? 'nuovo'} exerciseId={route.exerciseId} />}

@@ -297,3 +297,72 @@ def read_sheet(ink: np.ndarray, bubbles: dict[int, list[dict]], dpi: int = DPI, 
     if fit > GOOD_FIT_MM:
         warnings.append("Le caselle non coincidono bene con quelle stampate: verificare la lettura.")
     return SheetReading(code, questions, rotated, warnings, round(min(fit, 99.0), 3))
+
+
+# Elaborazione in un processo separato: funzioni con argomenti e risultati serializzabili.
+
+CROP_MARGIN_MM = 5.0
+CROP_DPI = 150
+THUMBNAIL_DPI = 50
+
+
+def _jpeg(ink: np.ndarray, scale: float) -> bytes:
+    import io
+    from PIL import Image
+
+    image = Image.fromarray(np.clip((1.0 - ink) * 255, 0, 255).astype(np.uint8))
+    if scale != 1:
+        image = image.resize((max(1, round(image.width * scale)), max(1, round(image.height * scale))), Image.LANCZOS)
+    buffer = io.BytesIO()
+    image.save(buffer, "JPEG", quality=80, optimize=True)
+    return buffer.getvalue()
+
+
+def count_pages(path: str) -> int:
+    import pypdfium2
+
+    document = pypdfium2.PdfDocument(path)
+    try:
+        return len(document)
+    finally:
+        document.close()
+
+
+def _render_page(path: str, index: int, dpi: int = DPI) -> np.ndarray:
+    import pypdfium2
+
+    document = pypdfium2.PdfDocument(path)
+    try:
+        page = document[index]
+        image = page.render(scale=dpi / 72, grayscale=True).to_pil().convert("L")
+        page.close()
+    finally:
+        document.close()
+    return 1.0 - np.asarray(image, dtype=np.float32) / 255.0
+
+
+def read_page(path: str, index: int, bubbles: dict[int, list[dict]], complement: bool) -> dict:
+    """Legge la pagina index del PDF: codice, risposte, dettagli e ritaglio della griglia per la revisione."""
+    try:
+        ink = _render_page(path, index)
+    except Exception:  # PDF danneggiato o pagina non convertibile: si segnala la sola pagina
+        return {"status": "error", "error": "Pagina non leggibile come immagine.", "image": None}
+    try:
+        reading = read_sheet(ink, bubbles, complement=complement)
+    except OmrError as error:
+        return {"status": "error", "error": str(error), "image": _jpeg(ink, THUMBNAIL_DPI / DPI)}
+    page = Page(ink[::-1, ::-1] if reading.rotated else ink)
+    page.refine([(bubble["x"], bubble["y"]) for bubble in bubbles[reading.code]])
+    corners = [project(page.transform, bubble["x"], bubble["y"]) for bubble in bubbles[reading.code]]
+    margin = CROP_MARGIN_MM * page.px_per_mm
+    xs, ys = [u for u, _ in corners], [v for _, v in corners]
+    top, bottom = max(0, int(min(ys) - margin)), min(page.ink.shape[0], int(max(ys) + margin))
+    left, right = max(0, int(min(xs) - margin)), min(page.ink.shape[1], int(max(xs) + margin))
+    return {
+        "status": "review" if reading.needs_review else "ok",
+        "code": reading.code,
+        "answers": reading.answers,
+        "details": [{"status": question.status, "levels": question.levels} for question in reading.questions],
+        "warnings": reading.warnings,
+        "image": _jpeg(page.ink[top:bottom, left:right], CROP_DPI / DPI),
+    }

@@ -4,6 +4,7 @@ import type { Course, CourseTable } from './api';
 
 export const courseHref = (courseId: string) => `#/corsi/${encodeURIComponent(courseId)}`;
 export const examHref = (courseId: string, examId: string) => `${courseHref(courseId)}/compiti/${encodeURIComponent(examId)}`;
+export const scanHref = (courseId: string, examId: string, scanId: string) => `${examHref(courseId, examId)}/scansioni/${encodeURIComponent(scanId)}`;
 export const tableHref = (courseId: string, tableId: string) => `${courseHref(courseId)}/tabelle/${encodeURIComponent(tableId)}`;
 
 export function useList<T>(query: string, field: string, parent: string | null, revision: number) {

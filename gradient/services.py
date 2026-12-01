@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import delete, exists, func, or_, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import aliased, defer
 
 from gradient.cells import (
     BUILTIN_KINDS, BUILTIN_NAMES, CUSTOM_KINDS, CellError, GradeScale,
@@ -18,11 +18,11 @@ from gradient.cells import (
 )
 from gradient.database import Database
 from gradient.models import (
-    ApiToken, Cell, Course, CourseTable, Exam, ExamCode, ExamExercise, ExamPrint, Exercise, ExerciseVariant,
+    ApiToken, Cell, Course, CourseTable, Exam, ExamCode, ExamExercise, ExamPrint, ExamScan, ExamScanSheet, Exercise, ExerciseVariant,
     StudentRow, TableColumn, TableView, new_id,
 )
 from gradient.csv_import import Preview
-from gradient.exams import FIRST_CODE, MAX_CODES_PER_EXAM, ExerciseCopy, generate_layouts
+from gradient.exams import FIRST_CODE, LETTERS, MAX_CODES_PER_EXAM, ExerciseCopy, answer_key, generate_layouts
 
 DEFAULT_SORT = [{"column": "last_name", "descending": False}, {"column": "first_name", "descending": False}]
 
@@ -52,6 +52,16 @@ class GeneratedCodes:
     data: ExamData
     created: int
     warnings: list[str]
+
+
+@dataclass
+class ScanData:
+    """Elaborazione con i suoi fogli e i dati del compito per chiavi, punteggi e studenti."""
+    scan: ExamScan
+    sheets: list[ExamScanSheet]
+    exam: Exam
+    codes: dict[int, ExamCode]
+    copies: dict[str, ExerciseCopy]
 
 
 @dataclass
@@ -841,3 +851,107 @@ class Store:
             await session.execute(delete(ExamCode).where(ExamCode.exam_id == exam.id))
             exam.updated_at = now()
             return await self.load_exam(session, exam)
+
+    # Lettura ottica delle scansioni
+
+    async def require_scan(self, session, scan_id: str) -> tuple[Exam, ExamScan]:
+        scan = await session.get(ExamScan, identifier(scan_id, "id"))
+        if scan is None:
+            raise InputError("id", "Scansione non trovata.", "NOT_FOUND")
+        return await self.require_exam(session, scan.exam_id, "id"), scan
+
+    async def create_exam_scan(self, exam_id: str, filename: str) -> tuple[ExamScan, dict[int, list[dict]], bool]:
+        """Registra una scansione da elaborare con le coordinate dell'ultima stampa del compito."""
+        filename = (filename.strip() or "scansione.pdf")[:255]
+        async with self.database.sessions.begin() as session:
+            exam = await self.require_exam(session, exam_id, "id")
+            record = await session.scalar(select(ExamPrint).where(ExamPrint.exam_id == exam.id).order_by(ExamPrint.created_at.desc()).limit(1))
+            if record is None:
+                raise InputError("id", "Il compito non è mai stato stampato: scaricare il PDF prima di leggere le scansioni.", "NOT_PRINTED")
+            scan = ExamScan(id=new_id(), exam_id=exam.id, print_id=record.id, filename=filename, status="queued", pages_done=0, created_at=now())
+            session.add(scan)
+        layout = {int(code): [{"code": int(code), **bubble} for bubble in items] for code, items in record.layout.items()}
+        return scan, layout, exam.complement_correction
+
+    async def exam_scans(self, exam_id: str) -> list[tuple[ExamScan, int, int, int]]:
+        """Scansioni del compito, dalla più recente, con il numero di fogli, da rivedere e illeggibili."""
+        async with self.database.sessions() as session:
+            exam = await self.require_exam(session, exam_id)
+            scans = list(await session.scalars(select(ExamScan).where(ExamScan.exam_id == exam.id).order_by(ExamScan.created_at.desc())))
+            counts = {}
+            for scan_id, status, reviewed in await session.execute(
+                    select(ExamScanSheet.scan_id, ExamScanSheet.status, ExamScanSheet.reviewed_answers.is_not(None))
+                    .where(ExamScanSheet.scan_id.in_([scan.id for scan in scans]))):
+                total, review, errors = counts.get(scan_id, (0, 0, 0))
+                counts[scan_id] = (total + 1, review + (status == "review" and not reviewed), errors + (status == "error"))
+        return [(scan, *counts.get(scan.id, (0, 0, 0))) for scan in scans]
+
+    async def load_scan(self, session, exam: Exam, scan: ExamScan) -> ScanData:
+        sheets = list(await session.scalars(select(ExamScanSheet).where(ExamScanSheet.scan_id == scan.id)
+                                            .order_by(ExamScanSheet.page).options(defer(ExamScanSheet.image))))
+        codes = {code.code: code for code in await session.scalars(select(ExamCode).where(ExamCode.exam_id == exam.id))}
+        exercises = await session.scalars(select(ExamExercise).where(ExamExercise.exam_id == exam.id))
+        copies = {item.id: ExerciseCopy(item.id, item.variants, item.fixed_options) for item in exercises}
+        return ScanData(scan, sheets, exam, codes, copies)
+
+    async def exam_scan(self, scan_id: str) -> ScanData:
+        async with self.database.sessions() as session:
+            exam, scan = await self.require_scan(session, scan_id)
+            return await self.load_scan(session, exam, scan)
+
+    async def scan_sheet_image(self, sheet_id: str) -> bytes | None:
+        async with self.database.sessions() as session:
+            sheet = await session.get(ExamScanSheet, identifier(sheet_id, "id"))
+            if sheet is None:
+                raise InputError("id", "Foglio non trovato.", "NOT_FOUND")
+            await self.require_scan(session, sheet.scan_id)
+            return sheet.image
+
+    async def review_scan_sheet(self, sheet_id: str, answers: str | None) -> ScanData:
+        """Conferma a mano le risposte di un foglio (una lettera per domanda, '-' per la vuota);
+        None annulla la revisione e torna alla lettura ottica."""
+        async with self.database.sessions.begin() as session:
+            sheet = await session.get(ExamScanSheet, identifier(sheet_id, "id"))
+            if sheet is None:
+                raise InputError("id", "Foglio non trovato.", "NOT_FOUND")
+            exam, scan = await self.require_scan(session, sheet.scan_id)
+            if answers is not None:
+                code = await session.scalar(select(ExamCode).where(ExamCode.exam_id == exam.id, ExamCode.code == sheet.code))
+                if code is None:
+                    raise InputError("id", "Il foglio non ha un codice del compito: non si può correggere.", "NOT_FOUND")
+                items = {item.id: item for item in await session.scalars(select(ExamExercise).where(ExamExercise.exam_id == exam.id))}
+                answers = answers.strip().upper()
+                if len(answers) != len(code.layout):
+                    raise InputError("answers", f"Indicare {len(code.layout)} risposte, una per domanda ('-' per la vuota).")
+                for position, (letter, item) in enumerate(zip(answers, code.layout), start=1):
+                    options = len(items[item["exercise"]].variants[item["variant"]]["options"])
+                    if letter != "-" and letter not in LETTERS[:options]:
+                        raise InputError("answers", f"Domanda {position}: risposta «{letter}» non valida (da A a {LETTERS[options - 1]}, oppure -).")
+            sheet.reviewed_answers = answers
+            await session.flush()
+            return await self.load_scan(session, exam, scan)
+
+    async def delete_exam_scan(self, scan_id: str) -> ScanData:
+        async with self.database.sessions.begin() as session:
+            exam, scan = await self.require_scan(session, scan_id)
+            if scan.status in ("queued", "running"):
+                raise InputError("id", "La scansione è in elaborazione: attendere la fine.", "BUSY")
+            data = await self.load_scan(session, exam, scan)
+            await session.delete(scan)
+        return data
+
+
+def sheet_score(data: ScanData, sheet: ExamScanSheet) -> tuple[str | None, str | None, Decimal | None]:
+    """Risposte finali, chiave e punteggio di un foglio secondo lo schema del compito; il punteggio
+    manca se restano risposte multiple o incerte, o se il codice non appartiene più al compito."""
+    answers = sheet.reviewed_answers or sheet.read_answers
+    code = data.codes.get(sheet.code) if sheet.code is not None else None
+    if code is None or answers is None:
+        return answers, None, None
+    key = answer_key(code.layout, data.copies)
+    if len(answers) != len(key) or any(letter in "*?" for letter in answers):
+        return answers, key, None
+    exam = data.exam
+    score = sum((exam.points_blank if given == "-" else exam.points_correct if given == right else exam.points_wrong
+                 for given, right in zip(answers, key)), Decimal(0))
+    return answers, key, score

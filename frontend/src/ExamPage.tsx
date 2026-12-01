@@ -1,10 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { graphql, operations, requireSuccess } from './api';
-import type { Course, CourseTable, Exam, ExamCode, ExamExercise, ExerciseSummary, MutationResult } from './api';
+import type { Course, CourseTable, Exam, ExamCode, ExamExercise, ExamScan, ExerciseSummary, MutationResult } from './api';
 import Dialog from './Dialog';
 import { Preview } from './Exercises';
-import { LoadError, NotFound, courseDetails, courseHref, formatDate, message, useList } from './common';
+import { LoadError, NotFound, courseDetails, courseHref, formatDate, formatDateTime, message, scanHref, useList } from './common';
 
 type ExamMutation = MutationResult<{ exam: Exam | null }>;
 
@@ -309,6 +309,81 @@ function CodesSection({ exam, tables, onChange }: { exam: Exam; tables: CourseTa
   </section>;
 }
 
+/** Invia il PDF scansionato; l'elaborazione prosegue in background sul server. */
+async function uploadScan(exam: Exam, file: File): Promise<string> {
+  let response: Response;
+  try {
+    response = await fetch(`/exams/${encodeURIComponent(exam.id)}/scans`, {
+      method: 'POST', body: file,
+      headers: { 'X-Gradient-Request': '1', 'Content-Type': 'application/pdf', 'X-Filename': encodeURIComponent(file.name) },
+    });
+  } catch {
+    throw new Error('Backend non raggiungibile. Verifica che sia avviato.');
+  }
+  if (response.status === 401) {
+    window.dispatchEvent(new Event('gradient-session-expired'));
+    throw new Error('Sessione scaduta. Accedi nuovamente.');
+  }
+  const body = await response.json().catch(() => null) as { id?: string; detail?: string } | null;
+  if (!response.ok || !body?.id) throw new Error(body?.detail ?? `Il backend ha risposto con errore HTTP ${response.status}.`);
+  return body.id;
+}
+
+export function scanStatusText(scan: ExamScan) {
+  switch (scan.status) {
+    case 'queued': return 'In coda';
+    case 'running': return `Lettura in corso: ${scan.pagesDone}${scan.pagesTotal ? `/${scan.pagesTotal}` : ''} pagine`;
+    case 'failed': return `Non riuscita: ${scan.error ?? 'errore'}`;
+    case 'interrupted': return scan.error ?? 'Interrotta';
+    default: return [`${scan.sheetCount} fogli`, scan.reviewCount && `${scan.reviewCount} da rivedere`, scan.errorCount && `${scan.errorCount} illeggibili`].filter(Boolean).join(' · ');
+  }
+}
+
+function ScansSection({ exam, courseId }: { exam: Exam; courseId: string }) {
+  const [scans, setScans] = useState<ExamScan[] | null>(null);
+  const [revision, setRevision] = useState(0);
+  const [error, setError] = useState('');
+  const [uploading, setUploading] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const active = scans?.some(scan => scan.status === 'queued' || scan.status === 'running') ?? false;
+
+  useEffect(() => {
+    let current = true;
+    graphql<{ examScans: ExamScan[] }>(operations.examScans, { examId: exam.id }).then(
+      data => { if (current) { setScans(data.examScans); setError(''); } },
+      failure => { if (current) setError(message(failure, 'Caricamento non riuscito.')); },
+    );
+    return () => { current = false; };
+  }, [exam.id, revision]);
+
+  // Durante l'elaborazione l'elenco si aggiorna da solo.
+  useEffect(() => {
+    if (!active) return;
+    const timer = setTimeout(() => setRevision(value => value + 1), 1500);
+    return () => clearTimeout(timer);
+  }, [active, scans]);
+
+  async function upload(file: File) {
+    setUploading(true); setError('');
+    try { await uploadScan(exam, file); setRevision(value => value + 1); }
+    catch (failure) { setError(message(failure, 'Caricamento non riuscito.')); }
+    finally { setUploading(false); if (input.current) input.current.value = ''; }
+  }
+
+  return <section className="exam-section">
+    <div className="section-heading"><h2>Lettura ottica</h2>
+      <button type="button" disabled={uploading || !exam.codes.length} onClick={() => input.current?.click()}>{uploading ? 'Caricamento…' : 'Carica scansione (PDF)'}</button>
+      <input ref={input} type="file" accept="application/pdf,.pdf" hidden onChange={event => { const file = event.target.files?.[0]; if (file) void upload(file); }} />
+    </div>
+    <p className="hint">Scansione dei fogli compilati in un unico PDF, a 300 dpi in scala di grigi, con il foglio intero. Si usano le posizioni delle caselle dell'ultimo PDF scaricato: i fogli devono provenire da quella stampa.</p>
+    {error && <p role="alert" className="error">{error}</p>}
+    {scans === null ? <p role="status">Caricamento…</p> : !scans.length
+      ? <p className="muted-text">Nessuna scansione caricata.</p>
+      : <ul className="link-list">{scans.map(scan => <li key={scan.id}><a href={scanHref(courseId, exam.id, scan.id)}>
+          <strong>{scan.filename}</strong><span>{formatDateTime(scan.createdAt)} · {scanStatusText(scan)}</span><span aria-hidden="true">›</span></a></li>)}</ul>}
+  </section>;
+}
+
 export default function ExamPage({ courseId, examId }: { courseId: string; examId: string }) {
   const [revision, setRevision] = useState(0);
   const courses = useList<Course>(operations.courses, 'courses', null, revision);
@@ -353,6 +428,7 @@ export default function ExamPage({ courseId, examId }: { courseId: string; examI
       <SettingsForm key={exam.id} exam={exam} onSaved={setExam} />
       <ExercisesSection exam={exam} onChange={setExam} />
       <CodesSection exam={exam} tables={tables.items} onChange={setExam} />
+      <ScansSection exam={exam} courseId={courseId} />
     </div>
   </>;
 }

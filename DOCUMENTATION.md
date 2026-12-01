@@ -21,7 +21,7 @@ Sono implementati:
 - preparazione dei compiti a risposta multipla nel corso, con esercizi copiati dall'archivio, schema di punteggio e generazione dei codici compito, personali o anonimi, con chiave di correzione, e stampa in PDF con un foglio per codice;
 - token API personali per l'accesso programmatico a GraphQL, con permessi completi o in sola lettura.
 
-Non sono ancora implementati condivisione dei corsi, collegamento account, pannello amministrativo, reimportazioni, correzione della risposta multipla, importazione ed esportazione dei compiti, formule, riepilogo del corso e collegamenti tra tabelle.
+Non sono ancora implementati condivisione dei corsi, collegamento account, pannello amministrativo, reimportazioni, collegamento della correzione alle tabelle, importazione ed esportazione dei compiti, formule, riepilogo del corso e collegamenti tra tabelle.
 
 ## Accesso
 
@@ -189,7 +189,7 @@ Restano da definire per i passi successivi il collegamento tra codici personali 
 
 Decisione concordata il 1° dicembre 2026, che sostituisce la precedente («la lettura ottica resta esterna»): Gradient legge direttamente il PDF della scansione dei fogli che ha stampato. Il docente carica il PDF, l'elaborazione avviene in background con l'avanzamento visibile, e i fogli con risposte doppie o incerte vanno a una revisione manuale con il ritaglio della griglia; il lettore non decide da solo nei casi dubbi. L'importazione del CSV `codice;matricola;risposte` da lettori esterni resta prevista.
 
-È implementato, non ancora collegato all'interfaccia, il lettore (`gradient/omr.py`): individua i quattro segni agli angoli, corregge rotazione, spostamento e riduzione della stampa, riconosce i fogli capovolti, legge il codice dalle caselle annerite in stampa, che fanno anche da calibrazione del foglio, e classifica ogni domanda. Le coordinate delle caselle vengono dal modello di stampa.
+Il lettore (`gradient/omr.py`) individua i quattro segni agli angoli, corregge rotazione, spostamento e riduzione della stampa, riconosce i fogli capovolti, legge il codice dalle caselle annerite in stampa, che fanno anche da calibrazione del foglio, e classifica ogni domanda. Le coordinate delle caselle vengono dal modello di stampa.
 
 Correzione con caselle complementari, attivabile per ogni compito con un'opzione (attiva per impostazione predefinita) e spiegata sul foglio quando è attiva: annerire tutte le caselle di una domanda tranne una indica la risposta rimasta bianca, annerirle tutte annulla la risposta. Interpretazione di ogni domanda:
 
@@ -201,9 +201,16 @@ Verificato su 10 fogli compilati a mano e scansionati (Xerox VersaLink, 200 dpi 
 
 A ogni stampa («Scarica PDF») Gradient memorizza nel compito le coordinate delle caselle di ogni codice, ricavate dalla stessa compilazione del PDF: la posizione della griglia dipende dal compito (titolo, tempo, istruzioni) e dal modello di stampa, e cambiare un'impostazione dopo la stampa la sposterebbe rispetto alla carta. Per ora la lettura usa l'ultima stampa, assumendo che i fogli scansionati provengano da quella; le stampe precedenti restano memorizzate per un uso futuro. Il riconoscimento automatico della stampa confrontando le caselle trovate con quelle previste è stato provato e scartato: con una griglia periodica una stampa sbagliata può coincidere spostata di una riga. Eliminare i codici elimina anche le stampe, che si riferiscono a fogli non più correggibili. La scansione consigliata è a 300 dpi in scala di grigi, con il foglio intero.
 
-Restano da progettare il caricamento con elaborazione in background, la revisione e il collegamento con le colonne della tabella.
+È implementata la lettura dall'interfaccia (sezione «Lettura ottica» della pagina del compito):
 
-Ordine di lavoro concordato: archivio degli esercizi con testi (implementato); preparazione del compito e generazione dei codici (implementato); stampa (implementata); correzione con colonne codice, risposte e punteggio; importazione ed esportazione.
+- si carica il PDF della scansione (fino a 200 MB e 1000 pagine); l'elaborazione avviene in background, una scansione alla volta, con l'avanzamento visibile, e usa le posizioni delle caselle dell'ultima stampa;
+- per ogni pagina la scansione mostra codice, studente (nei compiti personali), risposte, chiave e punteggio secondo lo schema del compito; le risposte sono colorate in giuste, sbagliate e da rivedere. Lo stato è «letto», «da rivedere» (risposte multiple o incerte, caselle che non coincidono bene con la stampa, codice letto in più pagine), «rivisto» o «illeggibile» (segni o codice non trovati);
+- la revisione di un foglio mostra il ritaglio della griglia scansionata e l'annerimento di ogni casella, e permette di confermare o correggere le risposte (una lettera per domanda, «-» per la vuota) oppure di tornare alla lettura ottica. Il punteggio manca finché restano risposte multiple o incerte;
+- il PDF caricato non viene conservato: restano letture, revisioni e ritagli, eliminati insieme alla scansione. Se il server si riavvia durante l'elaborazione, la scansione risulta interrotta e il file va ricaricato.
+
+Non sono ancora implementati il collegamento dei risultati alle colonne della tabella della prova (codice, risposte, punteggio) e la lettura della matricola scritta a mano nei compiti anonimi.
+
+Ordine di lavoro concordato: archivio degli esercizi con testi (implementato); preparazione del compito e generazione dei codici (implementato); stampa (implementata); lettura ottica (implementata, senza collegamento alla tabella); correzione con colonne codice, risposte e punteggio; importazione ed esportazione.
 
 ### Altre proposte sulle colonne
 

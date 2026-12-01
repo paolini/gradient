@@ -242,6 +242,30 @@ type ExamResult {
   errors: [FieldError!]!
 }
 
+type ExamScan {
+  id: ID!
+  examId: ID!
+  filename: String!
+
+  """queued, running, done, failed, interrupted."""
+  status: String!
+  pagesTotal: Int
+  pagesDone: Int!
+  error: String
+  createdAt: DateTime!
+  sheetCount: Int!
+  reviewCount: Int!
+  errorCount: Int!
+
+  """Presente soltanto in examScan."""
+  sheets: [ScanSheet!]
+}
+
+type ExamScanResult {
+  scan: ExamScan
+  errors: [FieldError!]!
+}
+
 type ExamSheetItem {
   exerciseId: ID!
 
@@ -405,6 +429,14 @@ type Mutation {
   """
   deleteExamCodes(examId: ID!): ExamResult!
 
+  """
+  Conferma a mano le risposte di un foglio scansionato, o torna alla lettura ottica.
+  """
+  reviewScanSheet(input: ReviewScanSheetInput!): ExamScanResult!
+
+  """Elimina una scansione con i fogli letti; non durante l'elaborazione."""
+  deleteExamScan(id: ID!): ExamScanResult!
+
   """Crea un token API; il segreto è restituito una sola volta."""
   createApiToken(input: CreateApiTokenInput!): CreatedApiToken!
   revokeApiToken(id: ID!): ApiTokenResult!
@@ -440,6 +472,17 @@ type Query {
   exams(courseId: ID!): [ExamSummary!]!
   exam(id: ID!): Exam!
 
+  """Scansioni dei fogli compilati del compito, dalla più recente."""
+  examScans(examId: ID!): [ExamScan!]!
+
+  """Scansione con i fogli letti, le chiavi e i punteggi."""
+  examScan(id: ID!): ExamScan!
+
+  """
+  Ritaglio JPEG della griglia del foglio, in base64; assente se non disponibile.
+  """
+  scanSheetImage(id: ID!): String
+
   """Token API personali; disponibile soltanto con il login dal browser."""
   apiTokens: [ApiToken!]!
 }
@@ -449,6 +492,15 @@ input ReorderExamExercisesInput {
 
   """Tutti gli esercizi del compito nel nuovo ordine."""
   exerciseIds: [ID!]!
+}
+
+input ReviewScanSheetInput {
+  id: ID!
+
+  """
+  Una lettera per domanda, '-' per la vuota; null torna alla lettura ottica.
+  """
+  answers: String
 }
 
 type RowSort {
@@ -477,6 +529,49 @@ input SaveViewInput {
   columnOrder: [ID!]!
   hiddenColumns: [ID!]!
   rowSort: [RowSortInput!]!
+}
+
+type ScanQuestion {
+  """answered, corrected, cancelled, blank, multiple, uncertain."""
+  status: String!
+
+  """
+  Annerimento normalizzato di ogni casella: 0 vuota, 1 come le caselle stampate piene.
+  """
+  levels: [Float!]!
+}
+
+type ScanSheet {
+  id: ID!
+  page: Int!
+  code: Int
+
+  """
+  ok, review (da rivedere), reviewed (confermato a mano), error (pagina non leggibile).
+  """
+  status: String!
+
+  """
+  Una lettera per domanda; '-' vuota o annullata, '*' multipla, '?' incerta.
+  """
+  readAnswers: String
+  reviewedAnswers: String
+
+  """Risposte finali: quelle confermate a mano, altrimenti quelle lette."""
+  answers: String
+  key: String
+
+  """
+  Punteggio secondo lo schema del compito; assente se restano risposte multiple o incerte.
+  """
+  score: String
+  lastName: String
+  firstName: String
+  matricola: String
+  personal: Boolean!
+  warnings: [String!]!
+  error: String
+  questions: [ScanQuestion!]!
 }
 
 input SetCellInput {
