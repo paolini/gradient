@@ -2,8 +2,8 @@ from datetime import date as DateValue, datetime
 from decimal import Decimal
 from uuid import uuid4
 
-from sqlalchemy import JSON, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Integer, MetaData, Numeric, String, Text, UniqueConstraint
-from sqlalchemy.dialects.mysql import DATETIME
+from sqlalchemy import JSON, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Integer, LargeBinary, MetaData, Numeric, String, Text, UniqueConstraint
+from sqlalchemy.dialects.mysql import DATETIME, MEDIUMBLOB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -230,3 +230,44 @@ class ExamCode(Base):
     # Per ogni posizione del foglio: {"exercise": id, "variant": n, "options": [indici originali]}.
     layout: Mapped[list] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class ExamScan(Base):
+    """Elaborazione di un PDF scansionato con i fogli compilati di un compito.
+
+    Il PDF serve soltanto durante l'elaborazione, in background: restano i fogli letti."""
+    __tablename__ = "exam_scans"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    exam_id: Mapped[str] = mapped_column(ForeignKey("exams.id", ondelete="CASCADE"), index=True)
+    # Stampa le cui coordinate sono state usate per leggere i fogli.
+    print_id: Mapped[str | None] = mapped_column(ForeignKey("exam_prints.id", ondelete="SET NULL"))
+    filename: Mapped[str] = mapped_column(String(255))
+    # queued, running, done, failed, interrupted
+    status: Mapped[str] = mapped_column(String(16))
+    pages_total: Mapped[int | None] = mapped_column(Integer)
+    pages_done: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    error: Mapped[str | None] = mapped_column(String(500))
+    created_at: Mapped[datetime] = mapped_column(DateTime().with_variant(DATETIME(fsp=6), "mysql", "mariadb"))
+
+
+class ExamScanSheet(Base):
+    """Foglio letto da una scansione: risposte lette, eventuale revisione manuale e ritaglio della griglia."""
+    __tablename__ = "exam_scan_sheets"
+    __table_args__ = (UniqueConstraint("scan_id", "page", name="uq_exam_scan_sheets_scan_page"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    scan_id: Mapped[str] = mapped_column(ForeignKey("exam_scans.id", ondelete="CASCADE"), index=True)
+    page: Mapped[int] = mapped_column(Integer)
+    code: Mapped[int | None] = mapped_column(Integer)
+    # ok, review (da rivedere), reviewed (risposte confermate a mano), error (pagina non leggibile)
+    status: Mapped[str] = mapped_column(String(16))
+    # Una lettera per domanda, '-' vuota o annullata, '*' multipla, '?' incerta.
+    read_answers: Mapped[str | None] = mapped_column(String(200))
+    reviewed_answers: Mapped[str | None] = mapped_column(String(200))
+    # Per domanda: stato e livelli di annerimento normalizzati.
+    details: Mapped[list | None] = mapped_column(JSON)
+    warnings: Mapped[list] = mapped_column(JSON)
+    error: Mapped[str | None] = mapped_column(String(500))
+    # Ritaglio JPEG della zona con griglia e codice (o della pagina, se illeggibile).
+    image: Mapped[bytes | None] = mapped_column(LargeBinary().with_variant(MEDIUMBLOB(), "mysql", "mariadb"))

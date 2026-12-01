@@ -1,3 +1,4 @@
+import base64
 import logging
 from datetime import date as Date, datetime
 from enum import Enum
@@ -15,7 +16,7 @@ from gradient.cells import GradeScale as GradeScaleData, format_decimal, format_
 from gradient.database import database_error_details
 from gradient.exams import ExerciseCopy, answer_key
 from gradient.csv_import import FIELDS, Mapping, preview_csv
-from gradient.services import InputError
+from gradient.services import InputError, sheet_score
 from gradient.typst_render import TypstRenderError, render_variant
 
 logger = logging.getLogger(__name__)
@@ -657,6 +658,88 @@ def generated_type(generated):
 
 
 @strawberry.type
+class ScanQuestion:
+    status: str = strawberry.field(description="answered, corrected, cancelled, blank, multiple, uncertain.")
+    levels: list[float] = strawberry.field(description="Annerimento normalizzato di ogni casella: 0 vuota, 1 come le caselle stampate piene.")
+
+
+@strawberry.type
+class ScanSheet:
+    id: strawberry.ID
+    page: int
+    code: int | None
+    status: str = strawberry.field(description="ok, review (da rivedere), reviewed (confermato a mano), error (pagina non leggibile).")
+    read_answers: str | None = strawberry.field(description="Una lettera per domanda; '-' vuota o annullata, '*' multipla, '?' incerta.")
+    reviewed_answers: str | None
+    answers: str | None = strawberry.field(description="Risposte finali: quelle confermate a mano, altrimenti quelle lette.")
+    key: str | None
+    score: str | None = strawberry.field(description="Punteggio secondo lo schema del compito; assente se restano risposte multiple o incerte.")
+    last_name: str | None
+    first_name: str | None
+    matricola: str | None
+    personal: bool
+    warnings: list[str]
+    error: str | None
+    questions: list[ScanQuestion]
+
+
+@strawberry.type
+class ExamScan:
+    id: strawberry.ID
+    exam_id: strawberry.ID
+    filename: str
+    status: str = strawberry.field(description="queued, running, done, failed, interrupted.")
+    pages_total: int | None
+    pages_done: int
+    error: str | None
+    created_at: datetime
+    sheet_count: int
+    review_count: int
+    error_count: int
+    sheets: list[ScanSheet] | None = strawberry.field(default=None, description="Presente soltanto in examScan.")
+
+
+@strawberry.type
+class ExamScanResult:
+    scan: ExamScan | None = None
+    errors: list[FieldError] = strawberry.field(default_factory=list)
+
+
+@strawberry.input
+class ReviewScanSheetInput:
+    id: strawberry.ID
+    answers: str | None = strawberry.field(description="Una lettera per domanda, '-' per la vuota; null torna alla lettura ottica.")
+
+
+def scan_summary_type(scan, total, review, errors, sheets=None):
+    return ExamScan(
+        id=strawberry.ID(scan.id), exam_id=strawberry.ID(scan.exam_id), filename=scan.filename, status=scan.status,
+        pages_total=scan.pages_total, pages_done=scan.pages_done, error=scan.error, created_at=scan.created_at,
+        sheet_count=total, review_count=review, error_count=errors, sheets=sheets,
+    )
+
+
+def scan_type(data):
+    sheets = []
+    for sheet in data.sheets:
+        answers, key, score = sheet_score(data, sheet)
+        code = data.codes.get(sheet.code) if sheet.code is not None else None
+        status = "error" if sheet.status == "error" else "reviewed" if sheet.reviewed_answers else sheet.status
+        sheets.append(ScanSheet(
+            id=strawberry.ID(sheet.id), page=sheet.page, code=sheet.code, status=status,
+            read_answers=sheet.read_answers, reviewed_answers=sheet.reviewed_answers, answers=answers, key=key,
+            score=None if score is None else format_decimal(score),
+            last_name=code.last_name if code else None, first_name=code.first_name if code else None,
+            matricola=code.matricola if code else None, personal=bool(code and code.first_name is not None),
+            warnings=list(sheet.warnings or []), error=sheet.error,
+            questions=[ScanQuestion(status=item["status"], levels=list(item["levels"])) for item in sheet.details or []],
+        ))
+    review = sum(1 for sheet in sheets if sheet.status == "review")
+    errors = sum(1 for sheet in sheets if sheet.status == "error")
+    return scan_summary_type(data.scan, len(sheets), review, errors, sheets)
+
+
+@strawberry.type
 class User:
     id: strawberry.ID
     name: str
@@ -755,6 +838,19 @@ class Query:
     @strawberry.field
     async def exam(self, info: Info, id: strawberry.ID) -> Exam:
         return exam_type(await execute(info.context["store"].exam(str(id))))
+
+    @strawberry.field(description="Scansioni dei fogli compilati del compito, dalla più recente.")
+    async def exam_scans(self, info: Info, exam_id: strawberry.ID) -> list[ExamScan]:
+        return [scan_summary_type(*row) for row in await execute(info.context["store"].exam_scans(str(exam_id)))]
+
+    @strawberry.field(description="Scansione con i fogli letti, le chiavi e i punteggi.")
+    async def exam_scan(self, info: Info, id: strawberry.ID) -> ExamScan:
+        return scan_type(await execute(info.context["store"].exam_scan(str(id))))
+
+    @strawberry.field(description="Ritaglio JPEG della griglia del foglio, in base64; assente se non disponibile.")
+    async def scan_sheet_image(self, info: Info, id: strawberry.ID) -> str | None:
+        image = await execute(info.context["store"].scan_sheet_image(str(id)))
+        return base64.b64encode(image).decode() if image else None
 
     @strawberry.field(description="Token API personali; disponibile soltanto con il login dal browser.")
     async def api_tokens(self, info: Info) -> list[ApiToken]:
@@ -890,6 +986,14 @@ class Mutation:
     @strawberry.mutation(description="Elimina tutti i codici del compito, rendendo di nuovo modificabili gli esercizi.")
     async def delete_exam_codes(self, info: Info, exam_id: strawberry.ID) -> ExamResult:
         return await mutate(info.context["store"].delete_exam_codes(str(exam_id)), ExamResult, "exam", exam_type)
+
+    @strawberry.mutation(description="Conferma a mano le risposte di un foglio scansionato, o torna alla lettura ottica.")
+    async def review_scan_sheet(self, info: Info, input: ReviewScanSheetInput) -> ExamScanResult:
+        return await mutate(info.context["store"].review_scan_sheet(str(input.id), input.answers), ExamScanResult, "scan", scan_type)
+
+    @strawberry.mutation(description="Elimina una scansione con i fogli letti; non durante l'elaborazione.")
+    async def delete_exam_scan(self, info: Info, id: strawberry.ID) -> ExamScanResult:
+        return await mutate(info.context["store"].delete_exam_scan(str(id)), ExamScanResult, "scan", scan_type)
 
     @strawberry.mutation(description="Crea un token API; il segreto è restituito una sola volta.")
     async def create_api_token(self, info: Info, input: CreateApiTokenInput) -> CreatedApiToken:

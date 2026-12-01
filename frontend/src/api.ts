@@ -20,6 +20,10 @@ export type ExamSheetItem = { exerciseId: string; variant: number; options: numb
 export type ExamCode = { id: string; code: number; personal: boolean; matricola: string | null; firstName: string | null; lastName: string | null; key: string; layout: ExamSheetItem[] };
 export type Exam = { id: string; courseId: string; title: string; pointsCorrect: string; pointsWrong: string; pointsBlank: string; header: string; date: string | null; durationMinutes: number | null; complementCorrection: boolean; createdAt: string; updatedAt: string; exercises: ExamExercise[]; codes: ExamCode[] };
 export type ExamSummary = { id: string; title: string; updatedAt: string; exerciseCount: number; codeCount: number };
+export type ScanStatus = 'queued' | 'running' | 'done' | 'failed' | 'interrupted';
+export type ScanQuestion = { status: string; levels: number[] };
+export type ScanSheet = { id: string; page: number; code: number | null; status: 'ok' | 'review' | 'reviewed' | 'error'; readAnswers: string | null; reviewedAnswers: string | null; answers: string | null; key: string | null; score: string | null; lastName: string | null; firstName: string | null; matricola: string | null; personal: boolean; warnings: string[]; error: string | null; questions: ScanQuestion[] };
+export type ExamScan = { id: string; examId: string; filename: string; status: ScanStatus; pagesTotal: number | null; pagesDone: number; error: string | null; createdAt: string; sheetCount: number; reviewCount: number; errorCount: number; sheets: ScanSheet[] | null };
 export type ApiToken = { id: string; name: string; readOnly: boolean; createdAt: string; expiresAt: string | null; lastUsedAt: string | null };
 type FieldError = { field: string; code: string; message: string };
 export type MutationResult<T> = T & { errors: FieldError[] };
@@ -50,6 +54,8 @@ const ROW = 'id tableId matricola firstName lastName email dsa dis cells { colum
 const COLUMN = 'id tableId kind name grade { maximum allowAboveMaximum allowNegative passThreshold modifiers }';
 const VIEW = 'id name active columnOrder hiddenColumns rowSort { columnId descending }';
 const API_TOKEN = 'id name readOnly createdAt expiresAt lastUsedAt';
+const SCAN = 'id examId filename status pagesTotal pagesDone error createdAt sheetCount reviewCount errorCount';
+const SCAN_SHEET = 'id page code status readAnswers reviewedAnswers answers key score lastName firstName matricola personal warnings error questions { status levels }';
 const EXERCISE = 'id title createdAt updatedAt variants { text options correct }';
 const EXAM = 'id courseId title pointsCorrect pointsWrong pointsBlank header date durationMinutes complementCorrection createdAt updatedAt exercises { id sourceId title fixedOptions variants { text options correct } } codes { id code personal matricola firstName lastName key layout { exerciseId variant options } }';
 
@@ -85,6 +91,11 @@ export const operations = {
   reorderExamExercises: `mutation ReorderExamExercises($input: ReorderExamExercisesInput!) { reorderExamExercises(input: $input) { exam { ${EXAM} } errors { field code message } } }`,
   generateExamCodes: `mutation GenerateExamCodes($input: GenerateExamCodesInput!) { generateExamCodes(input: $input) { createdCount warnings exam { ${EXAM} } errors { field code message } } }`,
   deleteExamCodes: `mutation DeleteExamCodes($examId: ID!) { deleteExamCodes(examId: $examId) { exam { ${EXAM} } errors { field code message } } }`,
+  examScans: `query ExamScans($examId: ID!) { examScans(examId: $examId) { ${SCAN} } }`,
+  examScan: `query ExamScan($id: ID!) { examScan(id: $id) { ${SCAN} sheets { ${SCAN_SHEET} } } }`,
+  scanSheetImage: 'query ScanSheetImage($id: ID!) { scanSheetImage(id: $id) }',
+  reviewScanSheet: `mutation ReviewScanSheet($input: ReviewScanSheetInput!) { reviewScanSheet(input: $input) { scan { ${SCAN} sheets { ${SCAN_SHEET} } } errors { field code message } } }`,
+  deleteExamScan: 'mutation DeleteExamScan($id: ID!) { deleteExamScan(id: $id) { errors { field code message } } }',
   apiTokens: `query ApiTokens { apiTokens { ${API_TOKEN} } }`,
   createApiToken: `mutation CreateApiToken($input: CreateApiTokenInput!) { createApiToken(input: $input) { token { ${API_TOKEN} } secret errors { field code message } } }`,
   revokeApiToken: 'mutation RevokeApiToken($id: ID!) { revokeApiToken(id: $id) { errors { field code message } } }',

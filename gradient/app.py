@@ -1,3 +1,4 @@
+import logging
 from contextlib import asynccontextmanager
 
 from anyio import to_thread
@@ -16,6 +17,7 @@ from strawberry.fastapi import GraphQLRouter
 from gradient.config import Settings
 from gradient.database import Database
 from gradient.printing import router as printing_router
+from gradient import scanning
 from gradient.schema import schema
 from gradient.services import Store
 from gradient.typst_render import worker as typst_worker
@@ -40,8 +42,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.settings = settings
         app.state.store = Store(database)
         try:
+            await scanning.interrupt_pending(database)
+        except SQLAlchemyError:
+            # Il backend parte anche senza database; le scansioni rimaste a metà si segnalano al prossimo avvio.
+            logging.getLogger(__name__).warning("Impossibile verificare le scansioni interrotte: database non raggiungibile.")
+        try:
             yield
         finally:
+            await scanning.cancel_running()
             await database.close()
             await to_thread.run_sync(typst_worker.close)
 
@@ -66,6 +74,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"status": "ok"}
 
     application.include_router(printing_router)
+    application.include_router(scanning.router)
     application.include_router(GradientGraphQLRouter(schema, context_getter=context, allow_queries_via_get=False), prefix="/graphql")
     frontend = Path(__file__).resolve().parents[1] / "frontend" / "dist"
     if frontend.is_dir():
