@@ -2,7 +2,7 @@ from datetime import date as DateValue, datetime
 from decimal import Decimal
 from uuid import uuid4
 
-from sqlalchemy import JSON, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Integer, LargeBinary, MetaData, Numeric, String, Text, UniqueConstraint
+from sqlalchemy import JSON, BigInteger, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Integer, LargeBinary, MetaData, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.dialects.mysql import DATETIME, MEDIUMBLOB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -271,3 +271,25 @@ class ExamScanSheet(Base):
     error: Mapped[str | None] = mapped_column(String(500))
     # Ritaglio JPEG della zona con griglia e codice (o della pagina, se illeggibile).
     image: Mapped[bytes | None] = mapped_column(LargeBinary().with_variant(MEDIUMBLOB(), "mysql", "mariadb"))
+
+
+class HistoryEntry(Base):
+    """Stato precedente di un record modificato o eliminato nelle tabelle dei corsi.
+
+    Le voci non hanno chiavi esterne: devono sopravvivere ai record, alle tabelle e ai corsi eliminati."""
+    __tablename__ = "history"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime().with_variant(DATETIME(fsp=6), "mysql", "mariadb"), index=True)
+    # Utente autenticato che ha eseguito l'operazione; vuoto per operazioni senza utente.
+    user_id: Mapped[str | None] = mapped_column(String(36), index=True)
+    # update oppure delete
+    action: Mapped[str] = mapped_column(String(16))
+    # Tabella MariaDB del record: courses, course_tables, student_rows, table_columns, cells.
+    source: Mapped[str] = mapped_column(String(64))
+    # Chiave primaria del record; per le celle «row_id:column_id».
+    record_id: Mapped[str] = mapped_column(String(80), index=True)
+    course_id: Mapped[str | None] = mapped_column(String(36), index=True)
+    table_id: Mapped[str | None] = mapped_column(String(36), index=True)
+    # Tutti i campi del record prima della modifica o dell'eliminazione.
+    data: Mapped[dict] = mapped_column(JSON)

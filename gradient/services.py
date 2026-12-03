@@ -122,20 +122,22 @@ class Store:
     def __init__(self, database: Database, user_id: str | None = None):
         self.database = database
         self.user_id = user_id
+        # Sessioni con storico delle modifiche alle tabelle dei corsi, attribuite all'utente.
+        self.sessions = database.sessions_for(user_id)
 
     async def courses(self):
-        async with self.database.sessions() as session:
+        async with self.sessions() as session:
             return list(await session.scalars(select(Course).where(Course.owner_id == self.user_id).order_by(Course.academic_year.desc(), Course.name, Course.id)))
 
     async def tables(self, course_id: str):
         course_id = identifier(course_id, "courseId")
-        async with self.database.sessions() as session:
+        async with self.sessions() as session:
             await self.require(session, Course, course_id, "courseId")
             return list(await session.scalars(select(CourseTable).where(CourseTable.course_id == course_id).order_by(CourseTable.name, CourseTable.id)))
 
     async def rows(self, table_id: str):
         table_id = identifier(table_id, "tableId")
-        async with self.database.sessions() as session:
+        async with self.sessions() as session:
             await self.require(session, CourseTable, table_id, "tableId")
             rows = list(await session.scalars(select(StudentRow).where(StudentRow.table_id == table_id).order_by(StudentRow.last_name, StudentRow.first_name, StudentRow.id)))
             cells = await session.scalars(select(Cell).join(StudentRow, Cell.row_id == StudentRow.id).where(StudentRow.table_id == table_id))
@@ -146,7 +148,7 @@ class Store:
 
     async def columns(self, table_id: str):
         table_id = identifier(table_id, "tableId")
-        async with self.database.sessions() as session:
+        async with self.sessions() as session:
             await self.require(session, CourseTable, table_id, "tableId")
             return await self.load_columns(session, table_id)
 
@@ -177,7 +179,7 @@ class Store:
             owner_id=self.user_id, name=name, academic_year=f"{start}/{start + 1}",
             degree_program=text(degree_program or "", "degreeProgram", required=False) or None,
         )
-        async with self.database.sessions.begin() as session:
+        async with self.sessions.begin() as session:
             session.add(course)
         return course
 
@@ -187,7 +189,7 @@ class Store:
             id=new_id(), course_id=course_id, name=text(name, "name"), date=date,
             location=text(location or "", "location", required=False) or None,
         )
-        async with self.database.sessions.begin() as session:
+        async with self.sessions.begin() as session:
             await self.require(session, Course, course_id, "courseId")
             session.add(table)
             for column in builtin_columns(table.id):
@@ -203,7 +205,7 @@ class Store:
             last_name=text(last_name, "lastName", required=False),
         )
         try:
-            async with self.database.sessions.begin() as session:
+            async with self.sessions.begin() as session:
                 await self.require(session, CourseTable, table_id, "tableId")
                 session.add(row)
         except IntegrityError as error:
@@ -220,7 +222,7 @@ class Store:
             id=new_id(), course_id=course_id, name=text(name, "name"), date=date,
             location=text(location or "", "location", required=False) or None,
         )
-        async with self.database.sessions.begin() as session:
+        async with self.sessions.begin() as session:
             await self.require(session, Course, course_id, "courseId")
             session.add(table)
             await session.flush()
@@ -257,7 +259,7 @@ class Store:
         name = text(name, "name", 100)
         config = self.grade_scale(grade).to_json() if kind == "grade" else None
         try:
-            async with self.database.sessions.begin() as session:
+            async with self.sessions.begin() as session:
                 await self.require(session, CourseTable, table_id, "tableId")
                 last = await session.scalar(select(func.max(TableColumn.position)).where(TableColumn.table_id == table_id))
                 column = TableColumn(id=new_id(), table_id=table_id, position=(last if last is not None else -1) + 1, kind=kind, name=name, config=config)
@@ -271,7 +273,7 @@ class Store:
     async def update_column(self, column_id: str, name: str | None = None, grade: dict | None = None):
         column_id = identifier(column_id, "columnId")
         try:
-            async with self.database.sessions.begin() as session:
+            async with self.sessions.begin() as session:
                 column = await self.require(session, TableColumn, column_id, "columnId")
                 if name is not None:
                     column.name = text(name, "name", 100)
@@ -292,13 +294,39 @@ class Store:
 
     async def delete_column(self, column_id: str):
         column_id = identifier(column_id, "columnId")
-        async with self.database.sessions.begin() as session:
+        async with self.sessions.begin() as session:
             column = await self.require(session, TableColumn, column_id, "columnId")
             if column.kind in BUILTIN_KINDS:
                 raise InputError("columnId", "Le colonne anagrafiche non possono essere eliminate; è possibile nasconderle.")
-            await session.execute(delete(Cell).where(Cell.column_id == column_id))
+            # Righe già in memoria: lo storico vi trova la tabella di ogni cella senza altre letture.
+            rows = list(await session.scalars(select(StudentRow).where(StudentRow.table_id == column.table_id)))
+            await self.delete_all(session, await session.scalars(select(Cell).where(Cell.column_id == column_id)))
             await session.delete(column)
         return column
+
+    async def delete_table(self, table_id: str):
+        """Elimina la tabella con righe, celle, colonne e viste; le altre tabelle non cambiano.
+
+        I codici compito personali generati dalla tabella restano, con i dati anagrafici copiati."""
+        table_id = identifier(table_id, "id")
+        async with self.sessions.begin() as session:
+            table = await self.require(session, CourseTable, table_id, "id")
+            rows = list(await session.scalars(select(StudentRow).where(StudentRow.table_id == table_id)))
+            await self.delete_all(session, await session.scalars(select(Cell).join(StudentRow, Cell.row_id == StudentRow.id).where(StudentRow.table_id == table_id)))
+            await self.delete_all(session, rows)
+            await self.delete_all(session, await session.scalars(select(TableColumn).where(TableColumn.table_id == table_id)))
+            # Le viste sono preferenze personali e non entrano nello storico.
+            await session.execute(delete(TableView).where(TableView.table_id == table_id))
+            await session.delete(table)
+        return table
+
+    @staticmethod
+    async def delete_all(session, records):
+        """Elimina tramite l'ORM, così lo storico registra ogni record, e scrive subito:
+        le eliminazioni successive dipendono da queste per le chiavi esterne."""
+        for record in list(records):
+            await session.delete(record)
+        await session.flush()
 
     # Rimozione di studenti
 
@@ -309,15 +337,16 @@ class Store:
         Una lista vuota non ha effetti, ma la tabella deve comunque essere accessibile."""
         table_id = identifier(table_id, "tableId")
         ids = list(dict.fromkeys(identifier(row_id, "rowIds") for row_id in row_ids))
-        async with self.database.sessions.begin() as session:
+        async with self.sessions.begin() as session:
             await self.require(session, CourseTable, table_id, "tableId")
             if not ids:
                 return []
             found = set(await session.scalars(select(StudentRow.id).where(StudentRow.table_id == table_id, StudentRow.id.in_(ids))))
             if len(found) != len(ids):
                 raise InputError("rowIds", "Alcuni studenti non sono più presenti nella tabella. Ricaricare la pagina.", "NOT_FOUND")
-            await session.execute(delete(Cell).where(Cell.row_id.in_(ids)))
-            await session.execute(delete(StudentRow).where(StudentRow.id.in_(ids)))
+            rows = list(await session.scalars(select(StudentRow).where(StudentRow.id.in_(ids))))
+            await self.delete_all(session, await session.scalars(select(Cell).where(Cell.row_id.in_(ids))))
+            await self.delete_all(session, rows)
         return ids
 
     # Celle
@@ -326,7 +355,7 @@ class Store:
         row_id = identifier(row_id, "rowId")
         column_id = identifier(column_id, "columnId")
         try:
-            async with self.database.sessions.begin() as session:
+            async with self.sessions.begin() as session:
                 row = await self.require(session, StudentRow, row_id, "rowId")
                 column = await self.require(session, TableColumn, column_id, "columnId")
                 if column.table_id != row.table_id:
@@ -388,7 +417,7 @@ class Store:
     async def views(self, table_id: str) -> list[View]:
         """Viste dell'utente; senza viste salvate ne restituisce una predefinita non memorizzata."""
         table_id = identifier(table_id, "tableId")
-        async with self.database.sessions() as session:
+        async with self.sessions() as session:
             await self.require(session, CourseTable, table_id, "tableId")
             columns = await self.load_columns(session, table_id)
             saved = await self.saved_views(session, table_id)
@@ -430,7 +459,7 @@ class Store:
         hidden_columns = [identifier(item, "hiddenColumns") for item in hidden_columns]
         row_sort = [{"column": identifier(item["column"], "rowSort"), "descending": bool(item["descending"])} for item in row_sort]
         try:
-            async with self.database.sessions.begin() as session:
+            async with self.sessions.begin() as session:
                 await self.require(session, CourseTable, table_id, "tableId")
                 columns = await self.load_columns(session, table_id)
                 known = {column.id for column in columns}
@@ -460,14 +489,14 @@ class Store:
         return view
 
     async def select_view(self, view_id: str) -> View:
-        async with self.database.sessions.begin() as session:
+        async with self.sessions.begin() as session:
             view = await self.require_view(session, view_id)
             view.last_used = now()
             columns = await self.load_columns(session, view.table_id)
             return self.effective_view(columns, view, True)
 
     async def delete_view(self, view_id: str) -> list[View]:
-        async with self.database.sessions.begin() as session:
+        async with self.sessions.begin() as session:
             view = await self.require_view(session, view_id)
             table_id = view.table_id
             await session.delete(view)
@@ -501,11 +530,11 @@ class Store:
             in_variants = exists().where(searched.exercise_id == Exercise.id, or_(
                 searched.text.like(pattern), func.json_unquote(searched.options).like(pattern)))
             query = query.where(or_(Exercise.title.like(pattern), in_variants))
-        async with self.database.sessions() as session:
+        async with self.sessions() as session:
             return [(exercise, count) for exercise, count in await session.execute(query)]
 
     async def exercise(self, exercise_id: str):
-        async with self.database.sessions() as session:
+        async with self.sessions() as session:
             exercise = await self.require_exercise(session, exercise_id)
             return exercise, await self.load_variants(session, exercise.id)
 
@@ -545,7 +574,7 @@ class Store:
         self.require_user()
         title = text(title, "title")
         cleaned = self.validate_variants(variants)
-        async with self.database.sessions.begin() as session:
+        async with self.sessions.begin() as session:
             if exercise_id is None:
                 exercise = Exercise(id=new_id(), owner_id=self.user_id, created_at=now())
                 session.add(exercise)
@@ -562,7 +591,7 @@ class Store:
 
     async def api_tokens(self):
         self.require_user()
-        async with self.database.sessions() as session:
+        async with self.sessions() as session:
             return list(await session.scalars(select(ApiToken).where(ApiToken.user_id == self.user_id).order_by(ApiToken.created_at.desc(), ApiToken.id)))
 
     async def create_api_token(self, name: str, read_only: bool, expires_in_days: int | None):
@@ -576,13 +605,13 @@ class Store:
         token = ApiToken(id=new_id(), user_id=self.user_id, name=name, read_only=read_only, created_at=created,
                          token_hash=digest(secret),
                          expires_at=created + timedelta(days=expires_in_days) if expires_in_days else None)
-        async with self.database.sessions.begin() as session:
+        async with self.sessions.begin() as session:
             session.add(token)
         return token, secret
 
     async def revoke_api_token(self, token_id: str):
         self.require_user()
-        async with self.database.sessions.begin() as session:
+        async with self.sessions.begin() as session:
             token = await session.get(ApiToken, identifier(token_id, "id"))
             if token is None or token.user_id != self.user_id:
                 raise InputError("id", "Token non trovato.", "NOT_FOUND")
@@ -590,7 +619,7 @@ class Store:
         return token
 
     async def delete_exercise(self, exercise_id: str):
-        async with self.database.sessions.begin() as session:
+        async with self.sessions.begin() as session:
             exercise = await self.require_exercise(session, exercise_id)
             await session.delete(exercise)
         return exercise, []
@@ -622,13 +651,13 @@ class Store:
         course_id = identifier(course_id, "courseId")
         exercises = select(func.count()).where(ExamExercise.exam_id == Exam.id).correlate(Exam).scalar_subquery()
         codes = select(func.count()).where(ExamCode.exam_id == Exam.id).correlate(Exam).scalar_subquery()
-        async with self.database.sessions() as session:
+        async with self.sessions() as session:
             await self.require(session, Course, course_id, "courseId")
             query = select(Exam, exercises, codes).where(Exam.course_id == course_id).order_by(Exam.created_at.desc(), Exam.id)
             return [tuple(row) for row in await session.execute(query)]
 
     async def exam(self, exam_id: str) -> ExamData:
-        async with self.database.sessions() as session:
+        async with self.sessions() as session:
             return await self.load_exam(session, await self.require_exam(session, exam_id, "id"))
 
     async def create_exam(self, course_id: str, title: str) -> ExamData:
@@ -637,7 +666,7 @@ class Store:
         correct, wrong, blank = DEFAULT_POINTS
         exam = Exam(id=new_id(), course_id=course_id, title=text(title, "title"), points_correct=correct,
                     points_wrong=wrong, points_blank=blank, complement_correction=True, created_at=created, updated_at=created)
-        async with self.database.sessions.begin() as session:
+        async with self.sessions.begin() as session:
             await self.require(session, Course, course_id, "courseId")
             session.add(exam)
         return ExamData(exam, [], [])
@@ -659,7 +688,7 @@ class Store:
         if duration is not None and not 1 <= duration <= MAX_EXAM_MINUTES:
             raise InputError("durationMinutes", f"Il tempo a disposizione deve essere fra 1 e {MAX_EXAM_MINUTES} minuti.")
         values = (self.points(points_correct, "pointsCorrect"), self.points(points_wrong, "pointsWrong"), self.points(points_blank, "pointsBlank"))
-        async with self.database.sessions.begin() as session:
+        async with self.sessions.begin() as session:
             exam = await self.require_exam(session, exam_id, "id")
             exam.title = title
             exam.points_correct, exam.points_wrong, exam.points_blank = values
@@ -675,7 +704,7 @@ class Store:
             return await self.load_exam(session, exam)
 
     async def delete_exam(self, exam_id: str) -> ExamData:
-        async with self.database.sessions.begin() as session:
+        async with self.sessions.begin() as session:
             exam = await self.require_exam(session, exam_id, "id")
             data = await self.load_exam(session, exam)
             await session.delete(exam)
@@ -693,7 +722,7 @@ class Store:
             raise InputError("exerciseIds", "Scegliere almeno un esercizio.")
         if len(set(ids)) != len(ids):
             raise InputError("exerciseIds", "Esercizi ripetuti nella scelta.")
-        async with self.database.sessions.begin() as session:
+        async with self.sessions.begin() as session:
             exam = await self.require_exam(session, exam_id)
             await self.ensure_without_codes(session, exam)
             present = list(await session.scalars(select(ExamExercise).where(ExamExercise.exam_id == exam.id)))
@@ -716,7 +745,7 @@ class Store:
 
     async def update_exam_exercise(self, item_id: str, fixed_options: bool | None = None, refresh: bool = False) -> ExamData:
         """Cambia l'ordine fisso delle risposte o ricopia l'esercizio dall'archivio."""
-        async with self.database.sessions.begin() as session:
+        async with self.sessions.begin() as session:
             exam, item = await self.require_exam_exercise(session, item_id)
             await self.ensure_without_codes(session, exam)
             if fixed_options is not None:
@@ -731,7 +760,7 @@ class Store:
             return await self.load_exam(session, exam)
 
     async def remove_exam_exercise(self, item_id: str) -> ExamData:
-        async with self.database.sessions.begin() as session:
+        async with self.sessions.begin() as session:
             exam, item = await self.require_exam_exercise(session, item_id)
             await self.ensure_without_codes(session, exam)
             await session.delete(item)
@@ -742,7 +771,7 @@ class Store:
     async def reorder_exam_exercises(self, exam_id: str, item_ids: list[str]) -> ExamData:
         """Ordine di presentazione nel compito; nei fogli gli esercizi vengono comunque permutati."""
         ids = [identifier(item, "exerciseIds") for item in item_ids]
-        async with self.database.sessions.begin() as session:
+        async with self.sessions.begin() as session:
             exam = await self.require_exam(session, exam_id)
             await self.ensure_without_codes(session, exam)
             items = {item.id: item for item in await session.scalars(select(ExamExercise).where(ExamExercise.exam_id == exam.id))}
@@ -764,7 +793,7 @@ class Store:
             raise InputError("count", f"Il numero di compiti deve essere fra 1 e {MAX_ANONYMOUS_CODES}.")
         warnings: list[str] = []
         try:
-            async with self.database.sessions.begin() as session:
+            async with self.sessions.begin() as session:
                 exam = await self.require_exam(session, exam_id)
                 exercises = list(await session.scalars(select(ExamExercise).where(ExamExercise.exam_id == exam.id)))
                 if not exercises:
@@ -811,7 +840,7 @@ class Store:
 
     async def exam_print(self, exam_id: str) -> tuple[Course, ExamData]:
         """Dati per la stampa: il compito con tutti i suoi codici e il corso."""
-        async with self.database.sessions() as session:
+        async with self.sessions() as session:
             exam = await self.require_exam(session, exam_id, "id")
             data = await self.load_exam(session, exam)
             if not data.codes:
@@ -825,7 +854,7 @@ class Store:
         layout: dict[str, list[dict]] = {}
         for bubble in bubbles:
             layout.setdefault(str(bubble["code"]), []).append({key: value for key, value in bubble.items() if key != "code"})
-        async with self.database.sessions.begin() as session:
+        async with self.sessions.begin() as session:
             exam = await self.require_exam(session, exam_id, "id")
             current = set(await session.scalars(select(ExamCode.id).where(ExamCode.exam_id == exam.id)))
             if current != set(code_ids):
@@ -836,7 +865,7 @@ class Store:
 
     async def latest_exam_print(self, exam_id: str) -> dict[int, list[dict]] | None:
         """Coordinate dell'ultima stampa, nel formato di omr.read_sheet; None se mai stampato."""
-        async with self.database.sessions() as session:
+        async with self.sessions() as session:
             exam = await self.require_exam(session, exam_id, "id")
             record = await session.scalar(select(ExamPrint).where(ExamPrint.exam_id == exam.id).order_by(ExamPrint.created_at.desc()).limit(1))
         if record is None:
@@ -844,7 +873,7 @@ class Store:
         return {int(code): [{"code": int(code), **bubble} for bubble in items] for code, items in record.layout.items()}
 
     async def delete_exam_codes(self, exam_id: str) -> ExamData:
-        async with self.database.sessions.begin() as session:
+        async with self.sessions.begin() as session:
             exam = await self.require_exam(session, exam_id)
             # Le stampe si riferiscono ai codici eliminati: i loro fogli non sono più correggibili.
             await session.execute(delete(ExamPrint).where(ExamPrint.exam_id == exam.id))
@@ -863,7 +892,7 @@ class Store:
     async def create_exam_scan(self, exam_id: str, filename: str) -> tuple[ExamScan, dict[int, list[dict]], bool]:
         """Registra una scansione da elaborare con le coordinate dell'ultima stampa del compito."""
         filename = (filename.strip() or "scansione.pdf")[:255]
-        async with self.database.sessions.begin() as session:
+        async with self.sessions.begin() as session:
             exam = await self.require_exam(session, exam_id, "id")
             record = await session.scalar(select(ExamPrint).where(ExamPrint.exam_id == exam.id).order_by(ExamPrint.created_at.desc()).limit(1))
             if record is None:
@@ -875,7 +904,7 @@ class Store:
 
     async def exam_scans(self, exam_id: str) -> list[tuple[ExamScan, int, int, int]]:
         """Scansioni del compito, dalla più recente, con il numero di fogli, da rivedere e illeggibili."""
-        async with self.database.sessions() as session:
+        async with self.sessions() as session:
             exam = await self.require_exam(session, exam_id)
             scans = list(await session.scalars(select(ExamScan).where(ExamScan.exam_id == exam.id).order_by(ExamScan.created_at.desc())))
             counts = {}
@@ -895,12 +924,12 @@ class Store:
         return ScanData(scan, sheets, exam, codes, copies)
 
     async def exam_scan(self, scan_id: str) -> ScanData:
-        async with self.database.sessions() as session:
+        async with self.sessions() as session:
             exam, scan = await self.require_scan(session, scan_id)
             return await self.load_scan(session, exam, scan)
 
     async def scan_sheet_image(self, sheet_id: str) -> bytes | None:
-        async with self.database.sessions() as session:
+        async with self.sessions() as session:
             sheet = await session.get(ExamScanSheet, identifier(sheet_id, "id"))
             if sheet is None:
                 raise InputError("id", "Foglio non trovato.", "NOT_FOUND")
@@ -910,7 +939,7 @@ class Store:
     async def review_scan_sheet(self, sheet_id: str, answers: str | None) -> ScanData:
         """Conferma a mano le risposte di un foglio (una lettera per domanda, '-' per la vuota);
         None annulla la revisione e torna alla lettura ottica."""
-        async with self.database.sessions.begin() as session:
+        async with self.sessions.begin() as session:
             sheet = await session.get(ExamScanSheet, identifier(sheet_id, "id"))
             if sheet is None:
                 raise InputError("id", "Foglio non trovato.", "NOT_FOUND")
@@ -932,7 +961,7 @@ class Store:
             return await self.load_scan(session, exam, scan)
 
     async def delete_exam_scan(self, scan_id: str) -> ScanData:
-        async with self.database.sessions.begin() as session:
+        async with self.sessions.begin() as session:
             exam, scan = await self.require_scan(session, scan_id)
             if scan.status in ("queued", "running"):
                 raise InputError("id", "La scansione è in elaborazione: attendere la fine.", "BUSY")

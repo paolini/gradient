@@ -5,6 +5,7 @@ from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from gradient.config import Settings
+from gradient.history import HistorySession
 
 
 def database_error_details(error: SQLAlchemyError) -> tuple[str, str]:
@@ -50,7 +51,12 @@ class Database:
             # JSON leggibile e ricercabile: le lettere accentate non diventano sequenze \uXXXX.
             json_serializer=lambda value: json.dumps(value, ensure_ascii=False),
         )
-        self.sessions = async_sessionmaker(self.engine, expire_on_commit=False)
+        self.sessions = async_sessionmaker(self.engine, expire_on_commit=False, sync_session_class=HistorySession)
+
+    def sessions_for(self, user_id: str | None):
+        """Sessioni delle operazioni di un utente: lo storico registra l'utente e vieta le modifiche in blocco."""
+        return async_sessionmaker(self.engine, expire_on_commit=False, sync_session_class=HistorySession,
+                                  info={"user_id": user_id, "history": True})
 
     async def close(self):
         await self.engine.dispose()

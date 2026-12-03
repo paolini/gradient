@@ -7,7 +7,7 @@ from sqlalchemy import delete, func, select
 
 from gradient.app import create_app
 from gradient.auth import COOKIE, save_login
-from gradient.models import Course, CourseTable, ExamPrint, LoginSession, StudentRow, User
+from gradient.models import Course, CourseTable, ExamPrint, LoginSession, StudentRow, User, HistoryEntry
 from gradient.services import Store, digest
 
 pytestmark = [
@@ -48,6 +48,7 @@ def users():
                 await session.execute(delete(StudentRow).where(StudentRow.table_id.in_(tables)))
                 await session.execute(delete(CourseTable).where(CourseTable.course_id.in_(courses)))
                 # Compiti, esercizi copiati e codici sono eliminati in cascata con il corso.
+                await session.execute(delete(HistoryEntry).where(HistoryEntry.course_id.in_(courses)))
                 await session.execute(delete(Course).where(Course.owner_id.in_(ids)))
                 await session.execute(delete(LoginSession).where(LoginSession.user_id.in_(ids)))
                 await session.execute(delete(User).where(User.subject == subject))
@@ -298,3 +299,20 @@ def test_print_pdf(users):
     assert client.get(url).status_code == 404
     client.cookies.clear()
     assert client.get(url).status_code == 401
+
+
+def test_deleting_table_keeps_personal_codes(users):
+    client, owner, _ = users
+    client.cookies.set(COOKIE, owner)
+    course_id = create_course(client)
+    table_id = create_table(client, course_id, [("100", "Rossi"), ("200", "Bianchi")])
+    exercise = save_exercise(client, "Limiti", [variant("$lim$", ["$0$", "$1$"], 1)])
+    exam = create_exam(client, course_id)["exam"]
+    add_exercises(client, exam["id"], [exercise])
+    assert generate(client, exam["id"], table_id)["createdCount"] == 2
+
+    result = gql(client, "mutation($id: ID!) { deleteTable(id: $id) { errors { code } } }", id=table_id)["deleteTable"]
+    assert result["errors"] == []
+    # I codici personali conservano i dati anagrafici copiati alla generazione.
+    codes = read_exam(client, exam["id"])["codes"]
+    assert sorted((code["matricola"], code["lastName"], code["personal"]) for code in codes) == [("100", "Rossi", True), ("200", "Bianchi", True)]

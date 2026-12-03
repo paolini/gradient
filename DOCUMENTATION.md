@@ -19,7 +19,8 @@ Sono implementati:
 - viste personali con nome: ordine e visibilità delle colonne, ordinamento delle righe;
 - archivio personale degli esercizi a risposta multipla, con varianti, testi Typst, risposta corretta, ricerca e anteprima;
 - preparazione dei compiti a risposta multipla nel corso, con esercizi copiati dall'archivio, schema di punteggio e generazione dei codici compito, personali o anonimi, con chiave di correzione, e stampa in PDF con un foglio per codice;
-- token API personali per l'accesso programmatico a GraphQL, con permessi completi o in sola lettura.
+- token API personali per l'accesso programmatico a GraphQL, con permessi completi o in sola lettura;
+- storico delle modifiche e delle eliminazioni nelle tabelle dei corsi, memorizzato nel database e non ancora consultabile dall'interfaccia.
 
 Non sono ancora implementati condivisione dei corsi, collegamento account, pannello amministrativo, reimportazioni, collegamento della correzione alle tabelle, importazione ed esportazione dei compiti, formule, riepilogo del corso e collegamenti tra tabelle.
 
@@ -92,6 +93,8 @@ Selezione e rimozione delle righe (implementate):
 - la rimozione elimina le righe e tutte le loro celle soltanto dalla tabella corrente: le righe con la stessa matricola nelle altre tabelle del corso non cambiano. È tutto o niente: se una riga non appartiene più alla tabella non si rimuove nulla. Non è prevista una funzione di annullamento;
 - altre azioni sulla selezione (copia, impostazione di un valore su più righe) e la selezione di intervalli di celle restano proposte da concordare.
 
+Eliminazione di una tabella (implementata): il pulsante «Elimina tabella» nella pagina della tabella, con conferma, elimina la tabella con tutte le righe, le colonne, le celle e le viste di tutti gli utenti, poi torna alla pagina del corso. Le altre tabelle del corso non cambiano. I compiti non cambiano: i codici personali generati dalla tabella perdono il collegamento alla riga ma conservano matricola, cognome e nome copiati alla generazione. Non è prevista una funzione di annullamento.
+
 ## Tabelle delle prove
 
 Ogni prova può avere una propria tabella, con studenti sulle righe e colonne personalizzabili. Le prove possono avere strutture differenti e informazioni specifiche dell'esame.
@@ -101,6 +104,19 @@ Le colonne possono rappresentare voti e punteggi dei singoli esercizi, risposte,
 Per le prove a risposta multipla, un codice compito identifica la variante e permette di determinare le risposte corrette e calcolare il risultato. I dettagli delle regole di correzione restano da definire.
 
 L'interfaccia deve favorire l'inserimento rapido da tastiera e il lavoro su una griglia simile a un foglio di calcolo. Le interazioni precise saranno definite durante la progettazione.
+
+### Storico delle modifiche
+
+Implementato (decisione del 3 dicembre 2026): ogni record modificato o eliminato di corsi, tabelle, righe studente, definizioni delle colonne e celle viene copiato in una tabella di storico del database con:
+
+- tutti i suoi dati prima della modifica o dell'eliminazione;
+- data e ora;
+- l'utente che ha eseguito l'operazione;
+- la tabella del database di provenienza e la chiave del record;
+- il corso e la tabella del corso a cui apparteneva;
+- l'azione: modifica o eliminazione.
+
+Gli inserimenti non entrano nello storico: il valore attuale è nel record stesso, quello precedente nella voce di storico. Svuotare una cella la elimina, quindi compare come eliminazione; riscrivere lo stesso valore non produce voci. Eliminare una tabella registra tutte le sue celle, righe e colonne e la tabella stessa. Le viste personali non entrano nello storico. Le voci non vengono cancellate quando si eliminano i record, le tabelle o i corsi. La consultazione dall'interfaccia, il ripristino e i tempi di conservazione restano da concordare.
 
 ### Tipi di colonna
 

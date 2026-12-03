@@ -26,6 +26,8 @@ legend { padding: 0; font-weight: 650; font-size: 14px; margin-bottom: 14px; }
 .page-heading p { margin: 0; }
 .actions { display: flex; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
 .count { color: #536770; font-size: 14px; white-space: nowrap; padding-top: 10px; }
+.heading-actions { display: flex; align-items: center; gap: 16px; }
+.heading-actions .count { padding-top: 0; }
 .empty-state { padding: 48px 24px; text-align: center; background: white; border: 1px dashed #b8c8c2; border-radius: 12px; }
 .muted-text { margin: 0; }
 

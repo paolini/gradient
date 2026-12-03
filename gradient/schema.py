@@ -893,6 +893,10 @@ class Mutation:
     async def create_table(self, info: Info, input: CreateTableInput) -> TableResult:
         return await mutate(info.context["store"].create_table(str(input.course_id), input.name, input.date, input.location), TableResult, "table", table_type)
 
+    @strawberry.mutation(description="Elimina la tabella con studenti, colonne, celle e viste; le altre tabelle e i compiti non cambiano.")
+    async def delete_table(self, info: Info, id: strawberry.ID) -> TableResult:
+        return await mutate(info.context["store"].delete_table(str(id)), TableResult, "table", table_type)
+
     @strawberry.mutation
     async def add_student(self, info: Info, input: AddStudentInput) -> StudentResult:
         return await mutate(info.context["store"].add_student(str(input.table_id), input.matricola, input.first_name, input.last_name), StudentResult, "row", student_type)

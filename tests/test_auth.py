@@ -13,7 +13,7 @@ from sqlalchemy import delete, select, update
 from gradient.app import create_app
 from gradient.auth import COOKIE, digest, now, profile_data, save_login
 from gradient.config import Settings
-from gradient.models import Course, CourseTable, LoginSession, StudentRow, User
+from gradient.models import Course, CourseTable, LoginSession, StudentRow, User, HistoryEntry
 from gradient.services import InputError, Store
 from test_details import MemoryDatabase
 
@@ -134,6 +134,7 @@ def test_real_sessions_ownership_logout_and_expiry():
                 tables = select(CourseTable.id).where(CourseTable.course_id.in_(courses))
                 await session.execute(delete(StudentRow).where(StudentRow.table_id.in_(tables)))
                 await session.execute(delete(CourseTable).where(CourseTable.course_id.in_(courses)))
+                await session.execute(delete(HistoryEntry).where(HistoryEntry.course_id.in_(courses)))
                 await session.execute(delete(Course).where(Course.owner_id.in_(ids)))
                 await session.execute(delete(LoginSession).where(LoginSession.user_id.in_(ids)))
                 await session.execute(delete(User).where(User.subject == subject))

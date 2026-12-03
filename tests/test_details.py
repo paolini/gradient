@@ -30,6 +30,9 @@ class MemoryDatabase:
     def __init__(self):
         self.sessions = MemorySession()
 
+    def sessions_for(self, user_id):
+        return self.sessions
+
 
 @pytest.mark.parametrize("details, expected", [
     ({}, (None, None, None)),
