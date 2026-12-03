@@ -65,6 +65,7 @@ export const operations = {
   tableData: `query TableData($tableId: ID!) { tableColumns(tableId: $tableId) { ${COLUMN} } studentRows(tableId: $tableId) { ${ROW} } tableViews(tableId: $tableId) { ${VIEW} } }`,
   createCourse: 'mutation CreateCourse($input: CreateCourseInput!) { createCourse(input: $input) { course { id name academicYear degreeProgram } errors { field code message } } }',
   createTable: 'mutation CreateTable($input: CreateTableInput!) { createTable(input: $input) { table { id courseId name date location } errors { field code message } } }',
+  deleteTable: 'mutation DeleteTable($id: ID!) { deleteTable(id: $id) { table { id } errors { field code message } } }',
   addStudent: `mutation AddStudent($input: AddStudentInput!) { addStudent(input: $input) { row { ${ROW} } errors { field code message } } }`,
   deleteStudents: 'mutation DeleteStudents($input: DeleteStudentsInput!) { deleteStudents(input: $input) { deletedIds errors { field code message } } }',
   setCell: `mutation SetCell($input: SetCellInput!) { setCell(input: $input) { row { ${ROW} } errors { field code message } } }`,

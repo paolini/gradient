@@ -251,6 +251,17 @@ export default function TablePage({ courseId, tableId }: { courseId: string; tab
     finally { setDeleting(false); }
   }
 
+  async function deleteTable(table: CourseTable) {
+    const count = data ? ` e i suoi ${data.studentRows.length} studenti` : '';
+    if (!window.confirm(`Eliminare la tabella «${table.name}»${count}, con colonne, valori e viste? Le altre tabelle e i compiti del corso non vengono modificati. L'operazione non può essere annullata.`)) return;
+    setError(''); setDeleting(true);
+    try {
+      requireSuccess((await graphql<{ deleteTable: MutationResult<object> }>(operations.deleteTable, { id: table.id })).deleteTable);
+      window.location.hash = courseHref(courseId);
+    } catch (failure) { setError(message(failure, 'Eliminazione non riuscita.')); }
+    finally { setDeleting(false); }
+  }
+
   function columnSaved(column: TableColumn) {
     setData(current => {
       if (!current) return current;
@@ -286,7 +297,8 @@ export default function TablePage({ courseId, tableId }: { courseId: string; tab
   return <>
     <a className="back" href={courseHref(courseId)}>‹ {course.name} · {course.academicYear}</a>
     <div className="page-heading"><div><h1>{table.name}</h1>{details && <p>{details}</p>}</div>
-      <span className="count">{data ? `${data.studentRows.length} studenti` : ''}</span></div>
+      <div className="heading-actions"><span className="count">{data ? `${data.studentRows.length} studenti` : ''}</span>
+        <button type="button" className="secondary danger" disabled={deleting} onClick={() => void deleteTable(table)}>Elimina tabella</button></div></div>
     {error && <div role="alert" className="error">{error} <button type="button" onClick={() => setError('')}>Chiudi</button></div>}
     {!data || !view ? <p role="status">Caricamento…</p> : <>
       <div className="toolbar">

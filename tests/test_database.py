@@ -11,7 +11,7 @@ from sqlalchemy.exc import OperationalError
 from types import SimpleNamespace
 from gradient.auth import require_user
 from gradient.app import create_app
-from gradient.models import Course, CourseTable, StudentRow
+from gradient.models import Course, CourseTable, StudentRow, HistoryEntry
 
 pytestmark = [
     pytest.mark.database,
@@ -46,6 +46,7 @@ def database():
                     tables = select(CourseTable.id).where(CourseTable.course_id.in_(owned_courses))
                     await session.execute(delete(StudentRow).where(StudentRow.table_id.in_(tables)))
                     await session.execute(delete(CourseTable).where(CourseTable.course_id.in_(owned_courses)))
+                    await session.execute(delete(HistoryEntry).where(HistoryEntry.course_id.in_(owned_courses)))
                     await session.execute(delete(Course).where(Course.id.in_(owned_courses)))
             client.portal.call(cleanup)
 

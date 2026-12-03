@@ -10,7 +10,8 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 
 from gradient.app import create_app
 from gradient.auth import COOKIE, save_login
-from gradient.models import Cell, Course, CourseTable, LoginSession, StudentRow, User
+from gradient.services import digest
+from gradient.models import Cell, Course, CourseTable, LoginSession, StudentRow, TableColumn, TableView, User, HistoryEntry
 
 pytestmark = [
     pytest.mark.database,
@@ -47,6 +48,7 @@ def users():
                 tables = select(CourseTable.id).where(CourseTable.course_id.in_(courses))
                 await session.execute(delete(StudentRow).where(StudentRow.table_id.in_(tables)))
                 await session.execute(delete(CourseTable).where(CourseTable.course_id.in_(courses)))
+                await session.execute(delete(HistoryEntry).where(HistoryEntry.course_id.in_(courses)))
                 await session.execute(delete(Course).where(Course.owner_id.in_(ids)))
                 await session.execute(delete(LoginSession).where(LoginSession.user_id.in_(ids)))
                 await session.execute(delete(User).where(User.subject == subject))
@@ -324,3 +326,102 @@ def test_delete_students_removes_rows_and_cells_only_from_their_table(users):
     assert row_ids(client, second) == {same_student["id"]}
     # La matricola si può aggiungere di nuovo come nuova riga.
     assert add_student(client, table_id, "001")["id"] != first["id"]
+
+
+def delete_table(client, table_id):
+    return gql(client, "mutation($id: ID!) { deleteTable(id: $id) { table { id name } errors { field code message } } }", id=table_id)["deleteTable"]
+
+
+def table_ids(client, course_id):
+    return {table["id"] for table in gql(client, "query($id: ID!) { courseTables(courseId: $id) { id } }", id=course_id)["courseTables"]}
+
+
+def test_delete_table_removes_rows_columns_and_views_only_of_that_table(users):
+    client, owner, other = users
+    client.cookies.set(COOKIE, owner)
+    course_id, table_id = setup_table(client)
+    second = gql(client, "mutation($id: ID!) { createTable(input: {courseId: $id, name: \"Scritto\"}) { table { id } } }", id=course_id)["createTable"]["table"]["id"]
+    grade = add_column(client, table_id, "GRADE", "Voto")["column"]
+    first = add_student(client, table_id, "001")
+    add_student(client, table_id, None)
+    same_student = add_student(client, second, "001")
+    assert set_cell(client, first["id"], grade["id"], "7")["errors"] == []
+    view_input = {"tableId": table_id, "viewId": None, "name": "Mia", "columnOrder": [], "hiddenColumns": [], "rowSort": []}
+    assert gql(client, "mutation($input: SaveViewInput!) { saveTableView(input: $input) { errors { code } } }", input=view_input)["saveTableView"]["errors"] == []
+
+    # Un altro utente non può eliminare tabelle dei corsi altrui; un identificativo inesistente non elimina nulla.
+    client.cookies.set(COOKIE, other)
+    assert delete_table(client, table_id)["errors"][0]["code"] == "NOT_FOUND"
+    client.cookies.set(COOKIE, owner)
+    assert delete_table(client, str(uuid4()))["errors"][0]["code"] == "NOT_FOUND"
+    assert table_ids(client, course_id) == {table_id, second}
+
+    result = delete_table(client, table_id)
+    assert result["errors"] == [] and result["table"] == {"id": table_id, "name": "Compitino"}
+    assert table_ids(client, course_id) == {second}
+    assert count_cells(client, grade["id"]) == 0
+
+    async def leftovers():
+        async with client.app.state.store.database.sessions() as session:
+            return [await session.scalar(select(func.count()).select_from(model).where(model.table_id == table_id)) for model in (StudentRow, TableColumn, TableView)]
+    assert client.portal.call(leftovers) == [0, 0, 0]
+    # Le altre tabelle del corso restano invariate.
+    assert row_ids(client, second) == {same_student["id"]}
+    assert delete_table(client, table_id)["errors"][0]["code"] == "NOT_FOUND"
+
+
+def history(client, course_id):
+    async def run():
+        async with client.app.state.store.database.sessions() as session:
+            entries = await session.scalars(select(HistoryEntry).where(HistoryEntry.course_id == course_id).order_by(HistoryEntry.id))
+            return [(entry.action, entry.source, entry.record_id, entry.table_id, entry.user_id, entry.data) for entry in entries]
+    return client.portal.call(run)
+
+
+def session_user(client, token):
+    async def run():
+        async with client.app.state.store.database.sessions() as session:
+            return await session.scalar(select(LoginSession.user_id).where(LoginSession.token_hash == digest(token)))
+    return client.portal.call(run)
+
+
+def test_history_records_previous_values_of_changes_and_deletions(users):
+    client, owner, _ = users
+    client.cookies.set(COOKIE, owner)
+    user_id = session_user(client, owner)
+    course_id, table_id = setup_table(client)
+    grade = add_column(client, table_id, "GRADE", "Voto", {"modifiers": ["+", "-", "L"]})["column"]
+    matricola = next(column for column in columns(client, table_id) if column["kind"] == "MATRICOLA")
+    row = add_student(client, table_id, "001")
+
+    # Inserimenti e valori invariati non entrano nello storico.
+    assert set_cell(client, row["id"], grade["id"], "7+")["errors"] == []
+    assert set_cell(client, row["id"], grade["id"], "7+")["errors"] == []
+    assert history(client, course_id) == []
+
+    assert set_cell(client, row["id"], grade["id"], "8")["errors"] == []
+    assert set_cell(client, row["id"], matricola["id"], "002")["errors"] == []
+    assert set_cell(client, row["id"], grade["id"], "")["errors"] == []
+    entries = history(client, course_id)
+    cell_key = f"{row['id']}:{grade['id']}"
+    assert [entry[:5] for entry in entries] == [
+        ("update", "cells", cell_key, table_id, user_id),
+        ("update", "student_rows", row["id"], table_id, user_id),
+        ("delete", "cells", cell_key, table_id, user_id),
+    ]
+    assert (entries[0][5]["grade_base"], entries[0][5]["grade_modifier"]) == ("7.0000", "+")
+    assert entries[1][5]["matricola"] == "001" and entries[1][5]["last_name"] == "Rossi"
+    assert entries[2][5]["grade_base"] == "8.0000"
+
+    # Eliminando la tabella si conservano tutti i record, con corso e tabella di provenienza.
+    assert set_cell(client, row["id"], grade["id"], "6")["errors"] == []
+    assert delete_table(client, table_id)["errors"] == []
+    deleted = history(client, course_id)[3:]
+    assert {entry[0] for entry in deleted} == {"delete"}
+    assert all(entry[3] == table_id and entry[4] == user_id for entry in deleted)
+    sources = [entry[1] for entry in deleted]
+    assert sources.count("cells") == 1 and sources.count("student_rows") == 1 and sources[-1] == "course_tables"
+    # Sei colonne anagrafiche e la colonna voto.
+    assert sources.count("table_columns") == 7
+    table_entry = deleted[-1][5]
+    assert table_entry["name"] == "Compitino" and table_entry["course_id"] == course_id

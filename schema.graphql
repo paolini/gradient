@@ -382,6 +382,11 @@ type Mutation {
   importCsvTable(input: ImportCsvInput!): CsvImportResult!
   createCourse(input: CreateCourseInput!): CourseResult!
   createTable(input: CreateTableInput!): TableResult!
+
+  """
+  Elimina la tabella con studenti, colonne, celle e viste; le altre tabelle e i compiti non cambiano.
+  """
+  deleteTable(id: ID!): TableResult!
   addStudent(input: AddStudentInput!): StudentResult!
 
   """
