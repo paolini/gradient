@@ -588,12 +588,13 @@ class TypstPreview:
 
 
 def exercise_type(pair):
-    exercise, variants = pair
+    """Esercizio dell'archivio: l'identificativo è quello del riferimento, il contenuto quello della sua revisione."""
+    ref, revision = pair
     return Exercise(
-        id=strawberry.ID(exercise.id), title=exercise.title, kind=ExerciseKind(exercise.kind), points=optional_decimal(exercise.points),
-        created_at=exercise.created_at, updated_at=exercise.updated_at,
-        variants=[ExerciseVariant(id=strawberry.ID(variant.id), text=variant.text, options=list(variant.options), correct=variant.correct,
-                                  solution=variant.solution) for variant in variants],
+        id=strawberry.ID(ref.id), title=revision.title, kind=ExerciseKind(revision.kind), points=optional_decimal(revision.points),
+        created_at=ref.created_at, updated_at=ref.updated_at,
+        variants=[ExerciseVariant(id=strawberry.ID(f"{revision.id}:{index}"), text=variant["text"], options=list(variant["options"]),
+                                  correct=variant["correct"], solution=variant.get("solution")) for index, variant in enumerate(revision.variants)],
     )
 
 
@@ -924,8 +925,8 @@ class Query:
     @strawberry.field(description="Esercizi dell'archivio personale, dal più recente; la ricerca considera titolo, testi e risposte.")
     async def exercises(self, info: Info, search: str | None = None, kind: ExerciseKind | None = None) -> list[ExerciseSummary]:
         rows = await execute(info.context["store"].exercises(search, kind.value if kind else None))
-        return [ExerciseSummary(id=strawberry.ID(exercise.id), title=exercise.title, kind=ExerciseKind(exercise.kind), points=optional_decimal(exercise.points),
-                                updated_at=exercise.updated_at, variant_count=count) for exercise, count in rows]
+        return [ExerciseSummary(id=strawberry.ID(ref.id), title=revision.title, kind=ExerciseKind(revision.kind), points=optional_decimal(revision.points),
+                                updated_at=ref.updated_at, variant_count=len(revision.variants)) for ref, revision in rows]
 
     @strawberry.field
     async def exercise(self, info: Info, id: strawberry.ID) -> Exercise:

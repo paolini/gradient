@@ -8,6 +8,7 @@ from sqlalchemy import delete, select
 from gradient.app import create_app
 from gradient.auth import COOKIE, save_login
 from gradient.models import LoginSession, User
+from revision_cleanup import delete_user_exercises
 
 pytestmark = [
     pytest.mark.database,
@@ -41,7 +42,7 @@ def users():
             async with db.sessions.begin() as session:
                 ids = select(User.id).where(User.subject == subject)
                 await session.execute(delete(LoginSession).where(LoginSession.user_id.in_(ids)))
-                # Gli esercizi e le loro varianti sono eliminati in cascata con l'utente.
+                await delete_user_exercises(session, ids)
                 await session.execute(delete(User).where(User.subject == subject))
         try:
             yield client, client.portal.call(create, "google"), client.portal.call(create, "unipi")
