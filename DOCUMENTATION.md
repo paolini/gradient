@@ -185,12 +185,12 @@ Proposta approvata nelle linee generali, con dettagli da definire durante l'impl
 - l'anteprima di ogni variante si aggiorna durante la scrittura e indica la risposta corretta; gli errori Typst indicano il campo (testo o risposta) e la riga;
 - l'esercizio si salva anche se l'anteprima contiene errori Typst;
 - la ricerca considera titolo, testi e risposte; più parole devono comparire tutte;
-- salvare un esercizio sostituisce tutte le sue varianti; eliminarlo non modificherà i compiti già preparati, che ne conserveranno una copia.
+- salvare un esercizio con modifiche ne crea una nuova versione, che sostituisce la precedente nell'archivio; «Togli dall'archivio» rimuove l'esercizio dall'archivio senza modificare i compiti che lo usano. La pagina dell'esercizio elenca le versioni visibili, con anteprima, autore, data e compiti che le usano.
 
 È implementata la preparazione del compito (sezione «Compiti» della pagina del corso):
 
 - il compito ha un titolo, una data facoltativa senza orario, un tempo a disposizione facoltativo in minuti e uno schema di punteggio per risposta giusta, sbagliata e vuota, predefinito 1, 0, 0; i punteggi sono decimali esatti, anche negativi, e restano modificabili dopo la generazione dei codici;
-- gli esercizi si aggiungono scegliendoli dall'archivio, che ne copia titolo e tutte le varianti. Un esercizio d'archivio compare al più una volta per compito. La copia non cambia se l'esercizio d'archivio viene modificato o eliminato; finché il compito non ha codici, può essere ricopiata dalla versione attuale («Aggiorna»);
+- gli esercizi si aggiungono scegliendoli dall'archivio: il compito usa la versione attuale, che non cambia se l'esercizio d'archivio viene poi modificato o tolto. Un esercizio compare al più una volta per compito. Se esistono versioni più recenti visibili il compito lo segnala; finché non ha codici, «Versioni» permette di scegliere quale versione usare e «Ritocca» crea una versione modificata soltanto per il compito, senza cambiare l'archivio;
 - gli esercizi del compito hanno un ordine di riferimento, modificabile, e si possono rimuovere senza toccare l'archivio;
 - per ogni esercizio si può scegliere «risposte in ordine fisso»: le risposte non vengono permutate, per esempio quando l'ultima è «nessuna delle precedenti»;
 - i codici compito sono numeri progressivi per compito a partire da 101; nuove generazioni proseguono la numerazione;
@@ -238,7 +238,7 @@ Restano da definire per i passi successivi il collegamento tra codici personali 
 
 ### Revisioni degli esercizi e contenitori
 
-Decisioni concordate il 3 dicembre 2026, non ancora implementate. Rispondono a tre esigenze: riusare un esercizio con piccole modifiche specifiche, sapere se e dove un esercizio è stato usato, e proporre esercizi tra più docenti. Il modello si ispira a git: revisioni immutabili come i commit, riferimenti come i rami.
+Decisioni concordate il 3 dicembre 2026, implementate il 6 dicembre per contenitore personale e del corso. Rispondono a tre esigenze: riusare un esercizio con piccole modifiche specifiche, sapere se e dove un esercizio è stato usato, e proporre esercizi tra più docenti. Il modello si ispira a git: revisioni immutabili come i commit, riferimenti come i rami.
 
 - **revisione** (`revision`): contenuto immutabile dell'esercizio (titolo e varianti, ciascuna con testo, risposte e risposta corretta), autore, data e revisione padre facoltativa, cioè quella da cui è stata ottenuta modificandola. Una revisione senza padre è una radice. Le revisioni formano alberi, con la radice in alto: salire porta agli antenati (versioni precedenti), scendere alle discendenti (versioni ricavate dopo); le foglie sono le revisioni senza figli. Ogni revisione conosce soltanto il proprio padre;
 - **contenitore** (`container`): ha un criterio di accesso per gli utenti e un elenco di **riferimenti**. Un riferimento è un puntatore a una revisione dentro un contenitore, come un ramo di git. Le revisioni non appartengono a nessun contenitore: ogni riferimento di un contenitore è una voce del suo archivio;
@@ -259,13 +259,12 @@ Decisioni del 6 dicembre 2026 per la prima realizzazione:
 - migrazione dei dati esistenti: ogni esercizio d'archivio diventa una revisione radice con un riferimento nel contenitore personale del proprietario. Una copia in un compito identica al suo esercizio d'archivio punta alla stessa revisione; se ne differisce diventa una revisione figlia di quella d'archivio; se l'esercizio d'archivio non esiste più diventa una radice. In ogni caso diventa un riferimento del compito nel contenitore del corso, conservando l'identificativo usato dai codici;
 - il pulsante «Aggiorna» del compito diventa un avviso «disponibile una versione più recente» con la scelta della revisione da usare; «Elimina esercizio» nell'archivio toglie il riferimento: le revisioni restano, i compiti che le usano non cambiano e la storia resta consultabile da lì.
 
-Stato al 6 dicembre 2026: è implementata la parte dati e backend (migrazione `0015`), non ancora l'interfaccia né le nuove operazioni GraphQL.
+Stato al 6 dicembre 2026: sono implementati dati, backend, operazioni GraphQL e interfaccia (migrazione `0015`); il contenitore pubblico no.
 
 - Gli esercizi d'archivio sono riferimenti del contenitore personale, con lo stesso identificativo di prima; gli esercizi dei compiti sono riferimenti a revisioni e conservano il proprio identificativo, quindi i codici già generati restano validi. I dati esistenti sono convertiti come deciso.
 - Salvare un esercizio crea una revisione figlia e sposta il riferimento, ma soltanto se il contenuto cambia; eliminarlo toglie il riferimento. Aggiungere un esercizio a un compito non copia nulla; lo stesso esercizio (lo stesso albero) compare al più una volta per compito.
-- Il backend calcola la storia visibile di un esercizio con i compiti che usano ogni revisione, le versioni più recenti proposte per un esercizio del compito, la scelta di una revisione dello stesso esercizio e il ritocco per il compito.
-- Finché l'interfaccia non cambia, «Aggiorna» porta l'esercizio del compito sulla versione visibile più recente; l'avviso con la scelta arriverà con la nuova interfaccia.
-- Il contratto GraphQL è invariato.
+- La pagina dell'esercizio d'archivio mostra le versioni visibili (antenati e discendenti, comprese quelle ricavate nei propri compiti) con anteprima e compiti che le usano.
+- Nel compito ogni esercizio indica se esistono versioni più recenti visibili; «Versioni» mostra antenati e discendenti visibili della versione in uso e permette di sceglierne una dello stesso esercizio; «Ritocca» crea una revisione figlia usata soltanto dal compito. Entrambi sono bloccati con codici generati.
 
 Questioni aperte:
 

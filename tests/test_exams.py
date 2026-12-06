@@ -429,7 +429,8 @@ def test_revisions_archive_and_exam(users):
     # La modifica dell'archivio non tocca il compito, che propone la versione più recente.
     _, third = call(store.save_exercise, ref.id, "Limite", [choice("Terzo")])
     assert call(store.exam, exam_id).exercises[0].revision_id == second.id
-    assert [revision.id for revision in call(store.exam_exercise_updates, item_id)] == [third.id]
+    assert call(store.exam, exam_id).exercises[0].newer_count == 1
+    assert [node.revision.id for node in call(store.exam_exercise_revisions, item_id)] == [third.id, second.id, root.id]
     # Si può scegliere una revisione dello stesso esercizio, non di un altro.
     assert call(store.update_exam_exercise, item_id, None, False, root.id).exercises[0].revision_id == root.id
     unrelated, _ = call(store.save_exercise, None, "Altro", [choice("Altro")])
@@ -486,7 +487,8 @@ def test_revisions_do_not_leak(users):
     client.cookies.set(COOKIE, other)
     bob_exam = create_exam(client, create_course(client, "Corso di B"))["exam"]["id"]
     bob_item = add_exercises(client, bob_exam, [bob_ref])["exam"]["exercises"][0]["id"]
-    assert call(bob.exam_exercise_updates, bob_item) == []
+    assert [node.revision.id for node in call(bob.exam_exercise_revisions, bob_item)] == [shared.id]
+    assert call(bob.exam, bob_exam).exercises[0].newer_count == 0
     with pytest.raises(InputError):
         call(bob.update_exam_exercise, bob_item, None, True)
     for revision_id in (private.id, call(alice.exam, alice_exam).exercises[0].revision_id):
@@ -500,9 +502,48 @@ def test_revisions_do_not_leak(users):
         assert error.value.code == "NOT_FOUND"
     assert add_exercises(client, bob_exam, [shared_ref.id])["errors"][0]["code"] == "NOT_FOUND"
     with pytest.raises(InputError):
-        call(bob.exam_exercise_updates, alice_item)
+        call(bob.exam_exercise_revisions, alice_item)
     # B modifica la revisione comune dal proprio riferimento: A non vede la figlia di B.
     _, bobs = call(bob.save_exercise, bob_ref, "Condiviso", [choice("Versione di B")])
     _, alice_history = call(alice.exercise_history, shared_ref.id)
     assert bobs.id not in {node.revision.id for node in alice_history}
-    assert call(alice.exam_exercise_updates, alice_item) == []
+    assert bobs.id not in {node.revision.id for node in call(alice.exam_exercise_revisions, alice_item)}
+    assert call(alice.exam, alice_exam).exercises[0].newer_count == 0
+
+
+def test_revisions_graphql(users):
+    client, owner, other = users
+    client.cookies.set(COOKIE, owner)
+    first = gql(client, "mutation($input: SaveExerciseInput!) { saveExercise(input: $input) { exercise { id revisionId } } }",
+                input={"title": "Limite", "variants": [variant("Uno", ["a", "b"], 0)]})["saveExercise"]["exercise"]
+    ref_id = first["id"]
+    exam_id = create_exam(client, create_course(client))["exam"]["id"]
+    item = gql(client, "mutation($input: AddExamExercisesInput!) { addExamExercises(input: $input) { exam { exercises { id revisionId newerCount sourceId } } } }",
+               input={"examId": exam_id, "exerciseIds": [ref_id]})["addExamExercises"]["exam"]["exercises"][0]
+    assert item["revisionId"] == first["revisionId"] and item["newerCount"] == 0 and item["sourceId"] == ref_id
+    second = save_exercise(client, "Limite", [variant("Due", ["a", "b"], 1)], exercise_id=ref_id)
+    assert second == ref_id
+    history = gql(client, "query($id: ID!) { exerciseHistory(id: $id) { id parentId author title variants { text } exams { examId title } } }", id=ref_id)["exerciseHistory"]
+    assert [node["variants"][0]["text"] for node in history] == ["Due", "Uno"]
+    assert history[0]["parentId"] == first["revisionId"] and history[1]["exams"] == [{"examId": exam_id, "title": "Primo scritto"}]
+    assert history[0]["author"]
+    exam = read_exam_revisions(client, exam_id)
+    assert exam["exercises"][0]["newerCount"] == 1
+    choices = gql(client, "query($id: ID!) { examExerciseRevisions(id: $id) { id } }", id=item["id"])["examExerciseRevisions"]
+    assert [choice["id"] for choice in choices] == [history[0]["id"], first["revisionId"]]
+    moved = gql(client, "mutation($input: UpdateExamExerciseInput!) { updateExamExercise(input: $input) { exam { exercises { revisionId newerCount } } errors { code } } }",
+                input={"id": item["id"], "revisionId": history[0]["id"]})["updateExamExercise"]
+    assert moved["exam"]["exercises"][0] == {"revisionId": history[0]["id"], "newerCount": 0}
+    revised = gql(client, "mutation($input: ReviseExamExerciseInput!) { reviseExamExercise(input: $input) { exam { exercises { revisionId title } } errors { field } } }",
+                  input={"id": item["id"], "title": "Limite (compito)", "variants": [variant("Tre", ["a", "b"], 0)]})["reviseExamExercise"]
+    assert revised["exam"]["exercises"][0]["title"] == "Limite (compito)"
+    assert gql(client, "mutation($input: ReviseExamExerciseInput!) { reviseExamExercise(input: $input) { errors { field } } }",
+               input={"id": item["id"], "title": "x", "variants": [variant("x", ["a"], 0)]})["reviseExamExercise"]["errors"][0]["field"] == "variants.0.options"
+    client.cookies.set(COOKIE, other)
+    for query in ("query($id: ID!) { exerciseHistory(id: $id) { id } }", "query($id: ID!) { examExerciseRevisions(id: $id) { id } }"):
+        response = client.post("/graphql", json={"query": query, "variables": {"id": ref_id if "History" in query else item["id"]}}).json()
+        assert response["errors"][0]["extensions"]["code"] == "NOT_FOUND"
+
+
+def read_exam_revisions(client, exam_id):
+    return gql(client, "query($id: ID!) { exam(id: $id) { exercises { id revisionId newerCount } } }", id=exam_id)["exam"]
