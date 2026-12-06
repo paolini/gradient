@@ -149,7 +149,7 @@ Decisioni concordate, non ancora implementate:
 - si possono generare sia compiti personali, uno per studente della tabella con nome e matricola, sia un numero scelto di compiti anonimi; la modalità si sceglie per ciascuna prova;
 - le risposte degli studenti si possono importare dalla lettura ottica di fogli risposte stampati da Gradient e anche inserire o correggere a mano nella griglia;
 - lo schema di punteggio (risposta giusta, sbagliata, vuota) è unico per tutti gli esercizi del compito;
-- gli esercizi, con le loro varianti, stanno in un archivio riutilizzabile; il compito ne conserva una copia fissa, così le modifiche all'archivio non alterano compiti già generati.
+- gli esercizi, con le loro varianti, stanno in un archivio riutilizzabile; il compito ne conserva una copia fissa, così le modifiche all'archivio non alterano compiti già generati. È deciso il passaggio a revisioni immutabili, descritto in «Revisioni degli esercizi e contenitori».
 - ogni variante di esercizio ha esattamente una risposta corretta; lo studente ne indica una sola oppure nessuna.
 - compiti e tabelle sono indipendenti: il compito appartiene al corso e può essere preparato prima che esista la tabella della prova. Una tabella si collega a un compito tramite le colonne risposte e codice compito, e può collegarsi a più compiti, per esempio parti corrette separatamente. I compiti personali si generano per gli studenti di una tabella scelta al momento della generazione, legando il codice alla matricola.
 
@@ -200,6 +200,28 @@ Proposta approvata nelle linee generali, con dettagli da definire durante l'impl
 Il modello di stampa è unico e non ancora personalizzabile; la personalizzazione potrà servire in futuro.
 
 Restano da definire per i passi successivi il collegamento tra codici personali e righe quando la tabella cambia, e l'eventuale posizione fissa di singoli esercizi nel foglio.
+
+### Revisioni degli esercizi e contenitori
+
+Decisioni concordate il 3 dicembre 2026, non ancora implementate. Rispondono a tre esigenze: riusare un esercizio con piccole modifiche specifiche, sapere se e dove un esercizio è stato usato, e proporre esercizi tra più docenti. Il modello si ispira a git: revisioni immutabili come i commit, riferimenti come i rami.
+
+- **revisione** (`revision`): contenuto immutabile dell'esercizio (titolo e varianti, ciascuna con testo, risposte e risposta corretta), autore, data e revisione padre facoltativa, cioè quella da cui è stata ottenuta modificandola. Una revisione senza padre è una radice. Le revisioni formano alberi, con la radice in alto: salire porta agli antenati (versioni precedenti), scendere alle discendenti (versioni ricavate dopo); le foglie sono le revisioni senza figli. Ogni revisione conosce soltanto il proprio padre;
+- **contenitore** (`container`): ha un criterio di accesso per gli utenti e un elenco di **riferimenti**. Un riferimento è un puntatore a una revisione dentro un contenitore, come un ramo di git. Le revisioni non appartengono a nessun contenitore: ogni riferimento di un contenitore è una voce del suo archivio;
+- contenitori previsti: personale (soltanto il suo utente), pubblico (tutti gli utenti) e del corso (i docenti del corso). Chi accede a un contenitore può fare tutto sui suoi riferimenti: aggiungerne, toglierne, modificare gli esercizi, collegarli ad altri contenitori a cui accede. Chi mostra un esercizio ad altri accetta che possano mostrarlo a loro volta;
+- **modificare** un esercizio tramite un riferimento crea una revisione figlia e sposta su di essa quel solo riferimento; gli altri riferimenti alla revisione di partenza non cambiano. Non esiste una clonazione distinta: collegare un esercizio a un altro contenitore non copia nulla, e la copia avviene soltanto alla prima modifica, nel contenitore del riferimento usato;
+- **visibilità**: un utente vede una revisione se è raggiungibile salendo da un riferimento visibile, cioè di un contenitore a cui accede o di un compito che può vedere. Mostrare un esercizio mostra quindi anche tutte le sue versioni precedenti. Togliere un riferimento non elimina revisioni: le rende irraggiungibili da lì. Non c'è eliminazione di revisioni, che restano disponibili ai compiti che le usano;
+- ciò che non è visibile non deve trapelare in nessuna forma: contenuti, conteggi, avvisi, utilizzi e legami si calcolano soltanto sulle revisioni visibili all'utente. Il server filtra sempre prima di rispondere;
+- **compito**: ogni esercizio del compito è un riferimento a una revisione, nel contenitore del corso del compito, con ordine e risposte in ordine fisso. Aggiungere un esercizio al compito non copia niente. Ritoccarlo per il compito crea una revisione figlia visibile soltanto a chi vede il contenitore del corso, non a chi vede l'esercizio di partenza (per esempio nel contenitore pubblico): così non si rivela che un esercizio noto sarà usato. Se l'esercizio di partenza riceve revisioni più recenti visibili, il compito propone di aggiornare il riferimento; con un ritocco proprio, il docente sceglie quale revisione usare, senza fusioni automatiche. Con codici generati i riferimenti del compito sono bloccati, come oggi;
+- non c'è una versione corrente: le foglie visibili sono alla pari, la più recente fa da anteprima. Aprendo un esercizio si vede l'albero visibile: gli antenati della revisione aperta e le discendenti visibili, con autori, date e compiti che le usano;
+- **utilizzo**: un esercizio è usato in un compito se un riferimento del compito punta alla revisione o a una sua discendente. Ognuno vede soltanto gli utilizzi nei compiti che può vedere;
+- le relazioni tra revisioni si ricavano da `parent_id` con query ricorsive (`WITH RECURSIVE`). Un identificativo della radice memorizzato in ogni revisione sarebbe soltanto un'ottimizzazione, ridondante, da valutare in base alle prestazioni.
+
+Questioni aperte:
+
+- membri del contenitore del corso, che dipendono dalla condivisione dei corsi, ancora aperta; contenitori di gruppo e loro gestione;
+- flusso delle proposte di esercizi per un compito da parte di più docenti, tramite il contenitore del corso;
+- utilizzo registrato per esercizio o anche per variante effettivamente stampata;
+- migrazione dei dati esistenti: gli esercizi d'archivio diventano radici con un riferimento nel contenitore personale del proprietario, le copie dei compiti revisioni con un riferimento del compito.
 
 ### Lettura ottica
 

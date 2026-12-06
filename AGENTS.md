@@ -55,6 +55,7 @@ I file di esempio e la documentazione devono rivolgersi a uno sviluppatore gener
 - Non introdurre conferma del voto calcolato o sovrascritture manuali: eventuali correzioni si esprimono tramite colonne e formule, per esempio un bonus.
 - Lasciare la gestione dei tentativi ripetuti fuori dalla prima fase, salvo nuove indicazioni.
 - Gradient prepara anche i compiti a risposta multipla, con testi in Typst e stampa. Il codice compito determina permutazione degli esercizi, permutazione delle risposte e variante di ogni esercizio. Prevedere l'importazione da altri sistemi in un formato definito da Gradient. Il compito appartiene al corso ed è indipendente dalle tabelle, che vi si collegano tramite colonne risposte e codice compito. I dettagli restano da concordare in DOCUMENTATION.md.
+- Deciso il 3 dicembre 2026, non ancora implementato: gli esercizi diventano revisioni immutabili (`revision`) con padre facoltativo, organizzate in alberi. I contenitori (`container`: personale, pubblico, del corso) hanno un criterio di accesso e riferimenti a revisioni; modificare tramite un riferimento crea una figlia e sposta solo quel riferimento (copia alla prima modifica, nessuna clonazione distinta). Si vede ciò che è raggiungibile salendo da riferimenti visibili; nulla di invisibile deve trapelare, nemmeno nei conteggi. Gli esercizi dei compiti sono riferimenti nel contenitore del corso. Dettagli e questioni aperte in «Revisioni degli esercizi e contenitori» di DOCUMENTATION.md.
 
 ## Metodo di lavoro
 
