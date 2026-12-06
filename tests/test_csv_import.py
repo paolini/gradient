@@ -54,8 +54,24 @@ def test_mapping_and_explicit_independent_flags():
     assert result.rows[0].matricola == "0001"
 
 
+def test_irregular_rows_are_imported_with_warnings():
+    result = preview_csv(encoded(
+        "Matricola;Cognome;Nome;Note di sistema;Userid\n"
+        "001;Rossi;Anna;;\n"
+        "002;Verdi;Luca;DSA;;\n"  # cella vuota in più, come nei CSV di ateneo
+        "003;Bianchi;Maria\n"
+        "004;Neri;Marco;;;extra\n"
+    ))
+    assert result.errors == []
+    assert [row.matricola for row in result.rows] == ["001", "002", "003", "004"]
+    assert result.rows[1].dsa
+    assert result.rows[2].first_name == "Maria" and not result.rows[2].dsa
+    assert [(issue.row, issue.field) for issue in result.warnings] == [(4, "file"), (5, "file")]
+    assert "2 celle mancanti" in result.warnings[0].message
+    assert "1 cella in più" in result.warnings[1].message
+
+
 @pytest.mark.parametrize("value, mapping", [
-    (encoded("Matricola;Nome\n1;Anna;extra\n"), None),
     (encoded("Matricola;Nome\n"), None),
     (encoded("Matricola;Nome\n;\n"), None),
     (encoded("Matricola;Nome\n1;" + "x" * 201), None),

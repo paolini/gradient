@@ -56,6 +56,10 @@ class Preview:
     total_rows: int = 0
 
 
+def plural(count: int, singular: str, plural_form: str) -> str:
+    return f"{count} {singular if count == 1 else plural_form}"
+
+
 def parse_flag(value: str, flag: str) -> bool:
     value = normalized(value)
     if value in ("", "0", "false", "no", "off"):
@@ -165,9 +169,17 @@ def preview_csv(content_base64: str, mapping: Mapping | None = None) -> Preview:
         return fail("Sono supportati al massimo 5000 studenti.")
     seen = {}
     for number, row in data:
-        if len(row) != len(result.headers):
-            result.errors.append(Issue(number, "file", "Numero di celle diverso dalle intestazioni."))
-            continue
+        width = len(result.headers)
+        if len(row) > width and not any(cell.strip() for cell in row[width:]):
+            # Il sito di ateneo aggiunge talvolta celle vuote in fondo alla riga.
+            row = row[:width]
+        if len(row) < width:
+            missing = width - len(row)
+            result.warnings.append(Issue(number, "file", f"{plural(missing, 'cella mancante', 'celle mancanti')} rispetto alle intestazioni, considerate vuote: verificare la riga."))
+            row = row + [""] * missing
+        elif len(row) > width:
+            extra = len(row) - width
+            result.warnings.append(Issue(number, "file", f"{plural(extra, 'cella in più', 'celle in più')} rispetto alle intestazioni, ignorate: i valori potrebbero essere spostati, verificare la riga."))
         values = {name: row[index].strip() if (index := getattr(result.mapping, name)) is not None else "" for name in FIELDS}
         for name in ("matricola", "last_name", "first_name", "email"):
             maximum = 64 if name == "matricola" else 320 if name == "email" else 200
