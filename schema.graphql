@@ -117,6 +117,17 @@ type CreatedApiToken {
   errors: [FieldError!]!
 }
 
+type CsvFieldChange {
+  """lastName, firstName, email, dsa o dis."""
+  field: String!
+
+  """Valore attuale; i flag valgono true o false, il vuoto è null."""
+  oldValue: String
+
+  """Valore del CSV, con la stessa codifica."""
+  newValue: String
+}
+
 type CsvImportResult {
   table: CourseTable
   importedCount: Int!
@@ -148,6 +159,35 @@ input CsvMappingInput {
   dis: Int = null
 }
 
+"""Effetto del CSV su una tabella esistente: si confrontano le matricole."""
+type CsvMerge {
+  """Nuove righe: matricole assenti dalla tabella e righe senza matricola."""
+  addedCount: Int!
+
+  """Matricole presenti con anagrafica diversa, che viene aggiornata."""
+  updatedCount: Int!
+  unchangedCount: Int!
+
+  """Righe della tabella assenti dal CSV, che restano invariate."""
+  absentCount: Int!
+
+  """Al massimo 100 aggiornamenti."""
+  updates: [CsvStudentUpdate!]!
+}
+
+type CsvMergePreview {
+  preview: CsvPreview!
+
+  """Assente se il CSV contiene errori."""
+  merge: CsvMerge
+}
+
+type CsvMergeResult {
+  merge: CsvMerge
+  errors: [CsvIssue!]!
+  warnings: [CsvIssue!]!
+}
+
 type CsvPreview {
   headers: [String!]!
   mapping: CsvMapping!
@@ -167,6 +207,17 @@ type CsvStudent {
   email: String
   dsa: Boolean!
   dis: Boolean!
+}
+
+type CsvStudentUpdate {
+  matricola: String!
+
+  """Cognome attuale nella tabella."""
+  lastName: String!
+
+  """Nome attuale nella tabella."""
+  firstName: String!
+  changes: [CsvFieldChange!]!
 }
 
 """Date (isoformat)"""
@@ -377,8 +428,23 @@ input ImportCsvInput {
   file: PreviewCsvInput!
 }
 
+input ImportCsvIntoTableInput {
+  tableId: ID!
+  file: PreviewCsvInput!
+}
+
 type Mutation {
   previewCsv(input: PreviewCsvInput!): CsvPreview!
+
+  """
+  Anteprima del CSV caricato in una tabella esistente, con aggiunte e aggiornamenti; non salva nulla.
+  """
+  previewCsvIntoTable(tableId: ID!, input: PreviewCsvInput!): CsvMergePreview!
+
+  """
+  Aggiunge alla tabella le matricole nuove e le righe senza matricola, aggiorna l'anagrafica delle matricole presenti con i campi associati e lascia invariate le altre righe. Tutto o niente.
+  """
+  importCsvIntoTable(input: ImportCsvIntoTableInput!): CsvMergeResult!
   importCsvTable(input: ImportCsvInput!): CsvImportResult!
   createCourse(input: CreateCourseInput!): CourseResult!
   createTable(input: CreateTableInput!): TableResult!

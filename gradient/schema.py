@@ -1,4 +1,5 @@
 import base64
+from dataclasses import dataclass, field as dataclass_field
 import logging
 from datetime import date as Date, datetime
 from enum import Enum
@@ -398,6 +399,83 @@ class CsvImportResult:
     imported_count: int
     errors: list[CsvIssue]
     warnings: list[CsvIssue]
+
+
+@strawberry.input
+class ImportCsvIntoTableInput:
+    table_id: strawberry.ID
+    file: PreviewCsvInput
+
+
+@strawberry.type
+class CsvFieldChange:
+    field: str = strawberry.field(description="lastName, firstName, email, dsa o dis.")
+    old_value: str | None = strawberry.field(description="Valore attuale; i flag valgono true o false, il vuoto è null.")
+    new_value: str | None = strawberry.field(description="Valore del CSV, con la stessa codifica.")
+
+
+@strawberry.type
+class CsvStudentUpdate:
+    matricola: str
+    last_name: str = strawberry.field(description="Cognome attuale nella tabella.")
+    first_name: str = strawberry.field(description="Nome attuale nella tabella.")
+    changes: list[CsvFieldChange]
+
+
+@strawberry.type(description="Effetto del CSV su una tabella esistente: si confrontano le matricole.")
+class CsvMerge:
+    added_count: int = strawberry.field(description="Nuove righe: matricole assenti dalla tabella e righe senza matricola.")
+    updated_count: int = strawberry.field(description="Matricole presenti con anagrafica diversa, che viene aggiornata.")
+    unchanged_count: int
+    absent_count: int = strawberry.field(description="Righe della tabella assenti dal CSV, che restano invariate.")
+    updates: list[CsvStudentUpdate] = strawberry.field(description="Al massimo 100 aggiornamenti.")
+
+
+@strawberry.type
+class CsvMergePreview:
+    preview: CsvPreview
+    merge: CsvMerge | None = strawberry.field(description="Assente se il CSV contiene errori.")
+
+
+@strawberry.type
+class CsvMergeResult:
+    merge: CsvMerge | None
+    errors: list[CsvIssue]
+    warnings: list[CsvIssue]
+
+
+@dataclass
+class MergeOutcome:
+    merge: CsvMerge | None = None
+    errors: list = dataclass_field(default_factory=list)
+
+
+def camel(name: str) -> str:
+    head, *rest = name.split("_")
+    return head + "".join(part.title() for part in rest)
+
+
+def merge_type(summary) -> CsvMerge | None:
+    if summary is None:
+        return None
+    return CsvMerge(
+        added_count=summary.added_count, updated_count=summary.updated_count,
+        unchanged_count=summary.unchanged_count, absent_count=summary.absent_count,
+        updates=[CsvStudentUpdate(
+            matricola=item.matricola, last_name=item.last_name, first_name=item.first_name,
+            changes=[CsvFieldChange(field=camel(change.field), old_value=change.old_value, new_value=change.new_value) for change in item.changes],
+        ) for item in summary.updates[:100]],
+    )
+
+
+def preview_type(preview) -> CsvPreview:
+    return CsvPreview(
+        headers=preview.headers, mapping=CsvMapping(**vars(preview.mapping)),
+        total_rows=preview.total_rows, rows=[CsvStudent(**vars(row)) for row in preview.rows[:100]],
+        errors=[CsvIssue(**vars(error)) for error in preview.errors],
+        warnings=[CsvIssue(**vars(warning)) for warning in preview.warnings],
+        delimiter=preview.delimiter, header_row=preview.header_row,
+    )
 
 
 async def read_csv(input: PreviewCsvInput):
@@ -862,13 +940,25 @@ class Query:
 class Mutation:
     @strawberry.mutation
     async def preview_csv(self, input: PreviewCsvInput) -> CsvPreview:
+        return preview_type(await read_csv(input))
+
+    @strawberry.mutation(description="Anteprima del CSV caricato in una tabella esistente, con aggiunte e aggiornamenti; non salva nulla.")
+    async def preview_csv_into_table(self, info: Info, table_id: strawberry.ID, input: PreviewCsvInput) -> CsvMergePreview:
         preview = await read_csv(input)
-        return CsvPreview(
-            headers=preview.headers, mapping=CsvMapping(**vars(preview.mapping)),
-            total_rows=preview.total_rows, rows=[CsvStudent(**vars(row)) for row in preview.rows[:100]],
-            errors=[CsvIssue(**vars(error)) for error in preview.errors],
-            warnings=[CsvIssue(**vars(warning)) for warning in preview.warnings],
-            delimiter=preview.delimiter, header_row=preview.header_row,
+        summary = await execute(info.context["store"].preview_merge(str(table_id), preview))
+        return CsvMergePreview(preview=preview_type(preview), merge=merge_type(summary))
+
+    @strawberry.mutation(description="Aggiunge alla tabella le matricole nuove e le righe senza matricola, aggiorna l'anagrafica "
+                                     "delle matricole presenti con i campi associati e lascia invariate le altre righe. Tutto o niente.")
+    async def import_csv_into_table(self, info: Info, input: ImportCsvIntoTableInput) -> CsvMergeResult:
+        preview = await read_csv(input.file)
+        warnings = [CsvIssue(**vars(warning)) for warning in preview.warnings]
+        if preview.errors:
+            return CsvMergeResult(merge=None, errors=[CsvIssue(**vars(error)) for error in preview.errors], warnings=warnings)
+        result = await mutate(info.context["store"].import_into_table(str(input.table_id), preview), MergeOutcome, "merge", merge_type)
+        return CsvMergeResult(
+            merge=result.merge,
+            errors=[CsvIssue(row=None, field=error.field, message=error.message) for error in result.errors], warnings=warnings,
         )
 
     @strawberry.mutation

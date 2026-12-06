@@ -15,6 +15,7 @@ export type TableView = { id: string | null; name: string; active: boolean; colu
 export type CsvMapping = { matricola: number | null; lastName: number | null; firstName: number | null; email: number | null; dsa: number | null; dis: number | null };
 export type CsvIssue = { row: number | null; field: string; message: string };
 export type CsvPreview = { headers: string[]; mapping: CsvMapping; totalRows: number; rows: Omit<StudentRow, 'id' | 'tableId'>[]; errors: CsvIssue[]; warnings: CsvIssue[]; delimiter: string; headerRow: number };
+export type CsvMerge = { addedCount: number; updatedCount: number; unchangedCount: number; absentCount: number; updates: { matricola: string; lastName: string; firstName: string; changes: { field: string; oldValue: string | null; newValue: string | null }[] }[] };
 export type ExamExercise = { id: string; sourceId: string | null; title: string; fixedOptions: boolean; variants: ExerciseVariant[] };
 export type ExamSheetItem = { exerciseId: string; variant: number; options: number[] };
 export type ExamCode = { id: string; code: number; personal: boolean; matricola: string | null; firstName: string | null; lastName: string | null; key: string; layout: ExamSheetItem[] };
@@ -81,6 +82,8 @@ export const operations = {
   saveExercise: `mutation SaveExercise($input: SaveExerciseInput!) { saveExercise(input: $input) { exercise { ${EXERCISE} } errors { field code message } } }`,
   deleteExercise: 'mutation DeleteExercise($id: ID!) { deleteExercise(id: $id) { errors { field code message } } }',
   previewCsv: 'mutation PreviewCsv($input: PreviewCsvInput!) { previewCsv(input: $input) { headers mapping { matricola lastName firstName email dsa dis } totalRows rows { matricola firstName lastName email dsa dis } errors { row field message } warnings { row field message } delimiter headerRow } }',
+  previewCsvIntoTable: 'mutation PreviewCsvIntoTable($tableId: ID!, $input: PreviewCsvInput!) { previewCsvIntoTable(tableId: $tableId, input: $input) { preview { headers mapping { matricola lastName firstName email dsa dis } totalRows rows { matricola firstName lastName email dsa dis } errors { row field message } warnings { row field message } delimiter headerRow } merge { addedCount updatedCount unchangedCount absentCount updates { matricola lastName firstName changes { field oldValue newValue } } } } }',
+  importCsvIntoTable: 'mutation ImportCsvIntoTable($input: ImportCsvIntoTableInput!) { importCsvIntoTable(input: $input) { merge { addedCount updatedCount unchangedCount absentCount updates { matricola lastName firstName changes { field oldValue newValue } } } errors { row field message } warnings { row field message } } }',
   exams: 'query Exams($courseId: ID!) { exams(courseId: $courseId) { id title updatedAt exerciseCount codeCount } }',
   exam: `query Exam($id: ID!) { exam(id: $id) { ${EXAM} } }`,
   createExam: `mutation CreateExam($input: CreateExamInput!) { createExam(input: $input) { exam { ${EXAM} } errors { field code message } } }`,

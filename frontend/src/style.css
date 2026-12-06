@@ -57,6 +57,8 @@ legend { padding: 0; font-weight: 650; font-size: 14px; margin-bottom: 14px; }
 .csv-issues { border-left: 3px solid #bd9149; padding-left: 16px; margin-top: 20px; }
 .csv-issues h3 { font-size: 15px; }
 .csv-issues li { margin-bottom: 6px; font-size: 14px; }
+.csv-merge { border-left: 3px solid #4f8a6a; padding-left: 16px; margin-top: 20px; }
+.csv-merge li { margin-bottom: 6px; font-size: 14px; }
 caption { text-align: left; margin-bottom: 12px; font-weight: 600; }
 
 .table-scroll { overflow-x: auto; }
@@ -75,6 +77,8 @@ td, th { padding: 11px 15px; border-bottom: 1px solid #e4eae7; }
 .muted { color: #71817d; font-style: italic; }
 .error { padding: 15px; margin-bottom: 16px; background: #fff0ec; border: 1px solid #edc5b8; border-radius: 8px; color: #172c35; }
 .error button { margin-left: 12px; padding: 5px 10px; }
+div.notice[role="status"] { padding: 15px; margin-bottom: 16px; background: #eef6f1; border: 1px solid #b9d8c5; border-radius: 8px; color: #172c35; }
+div.notice[role="status"] button { margin-left: 12px; padding: 5px 10px; }
 @media (max-width: 780px) { .app { padding: 18px; } section { padding: 20px; } .page-heading { flex-direction: column; } .actions { justify-content: flex-start; } .link-list a { grid-template-columns: 1fr auto; } .link-list a span:last-child { display: none; } }
 
 .topbar { position: sticky; top: 0; z-index: 10; background: #172c35; color: white; }
