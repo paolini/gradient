@@ -3,6 +3,7 @@ import random
 from dataclasses import dataclass
 
 LETTERS = "ABCDEFGHIJ"
+CHOICE, OPEN = "choice", "open"
 FIRST_CODE = 101
 MAX_CODES_PER_EXAM = 2000
 
@@ -13,6 +14,12 @@ class ExerciseCopy:
     id: str
     variants: list[dict]
     fixed_options: bool
+    kind: str = CHOICE
+
+
+def copy_of(item) -> ExerciseCopy:
+    """ExerciseCopy di un esercizio del compito (ExamExercise)."""
+    return ExerciseCopy(item.id, item.variants, item.fixed_options, item.kind)
 
 
 def balanced_choices(count: int, size: int, rng: random.Random) -> list[int]:
@@ -31,15 +38,17 @@ def balanced_choices(count: int, size: int, rng: random.Random) -> list[int]:
 def generate_layouts(exercises: list[ExerciseCopy], count: int, rng: random.Random | None = None) -> list[list[dict]]:
     """Composizioni di count compiti: ordine degli esercizi, variante e permutazione delle risposte.
 
-    In ogni elemento, options[i] è l'indice originale della risposta stampata in posizione i."""
+    In ogni elemento, options[i] è l'indice originale della risposta stampata in posizione i.
+    Si permutano soltanto gli esercizi a risposta multipla; quelli aperti, senza risposte,
+    seguono nell'ordine del compito."""
     rng = rng or random.SystemRandom()
     variants = {exercise.id: balanced_choices(count, len(exercise.variants), rng) for exercise in exercises}
     layouts = []
     for index in range(count):
-        order = list(exercises)
+        order = [exercise for exercise in exercises if exercise.kind != OPEN]
         rng.shuffle(order)
         layout = []
-        for exercise in order:
+        for exercise in order + [exercise for exercise in exercises if exercise.kind == OPEN]:
             variant = variants[exercise.id][index]
             options = list(range(len(exercise.variants[variant]["options"])))
             if not exercise.fixed_options:
@@ -49,10 +58,15 @@ def generate_layouts(exercises: list[ExerciseCopy], count: int, rng: random.Rand
     return layouts
 
 
+def choice_items(layout: list[dict], exercises: dict[str, ExerciseCopy]) -> list[dict]:
+    """Posizioni del foglio a risposta multipla, le sole considerate dalla lettura ottica."""
+    return [item for item in layout if exercises[item["exercise"]].kind != OPEN]
+
+
 def answer_key(layout: list[dict], exercises: dict[str, ExerciseCopy]) -> str:
-    """Chiave di correzione: la lettera corretta per ogni posizione del foglio."""
+    """Chiave di correzione: la lettera corretta per ogni domanda a risposta multipla del foglio."""
     letters = []
-    for item in layout:
+    for item in choice_items(layout, exercises):
         correct = exercises[item["exercise"]].variants[item["variant"]]["correct"]
         letters.append(LETTERS[item["options"].index(correct)])
     return "".join(letters)
@@ -101,6 +115,42 @@ def print_document(course: str, title: str, date: str, header: str, exercises: l
             "items": [{
                 "text": names[(item["exercise"], item["variant"])][0],
                 "options": [names[(item["exercise"], item["variant"])][1][original] for original in item["options"]],
+            } for item in sheet.layout],
+        } for sheet in sheets],
+    }
+    return json.dumps(data, ensure_ascii=False), files, labels
+
+
+def points_label(value: str) -> str:
+    """«1 punto», «8 punti», «0,5 punti»: per il punteggio degli esercizi aperti."""
+    return f"{value} punto" if value == "1" else f"{value} punti"
+
+
+def open_print_document(course: str, title: str, date: str, header: str, exercises: list[ExerciseCopy], titles: dict[str, str],
+                        points: dict[str, str | None], sheets: list[PrintSheet], duration: int | None = None,
+                        paper: str = "a3") -> tuple[str, dict[str, str], dict[str, str]]:
+    """data.json e frammenti Typst del modello A3 a libretto con due esercizi aperti.
+
+    Senza codici sheets contiene un solo foglio senza codice, con la prima variante di ogni esercizio.
+    paper vale a3 (fogli A3 già imposti: 4|1 e 2|3) oppure a4 (quattro pagine A4 in ordine)."""
+    import json
+
+    files: dict[str, str] = {}
+    labels: dict[str, str] = {}
+    numbers = {exercise.id: number for number, exercise in enumerate(exercises, start=1)}
+    for exercise in exercises:
+        for index, variant in enumerate(exercise.variants):
+            name = f"x{numbers[exercise.id]}v{index + 1}"
+            files[name], labels[name] = variant["text"], f"esercizio «{titles[exercise.id]}», variante {index + 1}, testo"
+    if header.strip():
+        files["header"], labels["header"] = header, "intestazione"
+    data = {
+        "course": course, "title": title, "date": date, "duration": duration or 0, "header": bool(header.strip()), "paper": paper,
+        "sheets": [{
+            "code": sheet.code, "last_name": sheet.last_name or "", "first_name": sheet.first_name or "", "matricola": sheet.matricola or "",
+            "items": [{
+                "text": f"x{numbers[item['exercise']]}v{item['variant'] + 1}",
+                "points": points_label(points[item["exercise"]]) if points.get(item["exercise"]) else "",
             } for item in sheet.layout],
         } for sheet in sheets],
     }

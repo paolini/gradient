@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { graphql, operations, requireSuccess } from './api';
-import type { Course, CourseTable, Exam, ExamSummary, MutationResult } from './api';
+import type { Course, CourseTable, Exam, ExamSummary, ExerciseKind, MutationResult } from './api';
 import './style.css';
 import CsvImport from './CsvImport';
 import Dialog from './Dialog';
@@ -14,7 +14,7 @@ import ApiTokensPage from './ApiTokens';
 
 type Route = { page: 'home' } | { page: 'course'; courseId: string } | { page: 'table'; courseId: string; tableId: string }
   | { page: 'exam'; courseId: string; examId: string } | { page: 'scan'; courseId: string; examId: string; scanId: string }
-  | { page: 'exercises' } | { page: 'exercise'; exerciseId: string | null } | { page: 'tokens' };
+  | { page: 'exercises' } | { page: 'exercise'; exerciseId: string | null; kind: ExerciseKind } | { page: 'tokens' };
 
 function parseRoute(hash: string): Route {
   const parts = hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
@@ -22,7 +22,7 @@ function parseRoute(hash: string): Route {
   if (parts[0] === 'corsi' && parts[1] && parts[2] === 'compiti' && parts[3] && parts[4] === 'scansioni' && parts[5]) return { page: 'scan', courseId: parts[1], examId: parts[3], scanId: parts[5] };
   if (parts[0] === 'corsi' && parts[1] && parts[2] === 'compiti' && parts[3]) return { page: 'exam', courseId: parts[1], examId: parts[3] };
   if (parts[0] === 'corsi' && parts[1]) return { page: 'course', courseId: parts[1] };
-  if (parts[0] === 'esercizi' && parts[1]) return { page: 'exercise', exerciseId: parts[1] === 'nuovo' ? null : parts[1] };
+  if (parts[0] === 'esercizi' && parts[1]) return { page: 'exercise', exerciseId: parts[1].startsWith('nuovo') ? null : parts[1], kind: parts[1] === 'nuovo-aperto' ? 'OPEN' : 'CHOICE' };
   if (parts[0] === 'esercizi') return { page: 'exercises' };
   if (parts[0] === 'token') return { page: 'tokens' };
   return { page: 'home' };
@@ -165,7 +165,7 @@ function CoursePage({ courseId }: { courseId: string }) {
             <strong>{table.name}</strong><span>{tableDetails(table)}</span><span aria-hidden="true">›</span></a></li>)}</ul>}
     </section>
     <section className="course-section">
-      <div className="section-heading"><h2>Compiti a risposta multipla</h2>
+      <div className="section-heading"><h2>Compiti</h2>
         <button type="button" className="secondary" onClick={() => setDialog('exam')}>+ Nuovo compito</button></div>
       {exams.loading ? <p role="status">Caricamento…</p> : !exams.items.length
         ? <p className="muted-text">Nessun compito. Un compito raccoglie esercizi dall'archivio e genera i codici per i fogli.</p>
@@ -195,6 +195,6 @@ export default function App() {
     {route.page === 'scan' && <ScanPage key={route.scanId} courseId={route.courseId} examId={route.examId} scanId={route.scanId} />}
     {route.page === 'exercises' && <ExercisesPage />}
     {route.page === 'tokens' && <ApiTokensPage />}
-    {route.page === 'exercise' && <ExerciseEditor key={route.exerciseId ?? 'nuovo'} exerciseId={route.exerciseId} />}
+    {route.page === 'exercise' && <ExerciseEditor key={route.exerciseId ?? `nuovo-${route.kind}`} exerciseId={route.exerciseId} newKind={route.kind} />}
   </main>;
 }

@@ -22,7 +22,7 @@ from gradient.models import (
     StudentRow, TableColumn, TableView, new_id,
 )
 from gradient.csv_import import ImportedStudent, Preview
-from gradient.exams import FIRST_CODE, LETTERS, MAX_CODES_PER_EXAM, ExerciseCopy, answer_key, generate_layouts
+from gradient.exams import CHOICE, FIRST_CODE, LETTERS, MAX_CODES_PER_EXAM, OPEN, ExerciseCopy, answer_key, choice_items, copy_of, generate_layouts
 
 DEFAULT_SORT = [{"column": "last_name", "descending": False}, {"column": "first_name", "descending": False}]
 
@@ -38,6 +38,14 @@ MAX_EXAM_EXERCISES = 100
 MAX_ANONYMOUS_CODES = 500
 MAX_EXAM_MINUTES = 1440
 DEFAULT_POINTS = (Decimal(1), Decimal(0), Decimal(0))
+# Modelli di stampa: a4 risposta multipla, a3 due esercizi aperti a libretto.
+EXAM_TEMPLATES = ("a4", "a3")
+
+
+def exercise_kind(value: str) -> str:
+    if value not in (CHOICE, OPEN):
+        raise InputError("kind", "Tipo di esercizio non valido: choice oppure open.")
+    return value
 
 
 @dataclass
@@ -614,18 +622,20 @@ class Store:
             raise InputError("id", "Esercizio non trovato.", "NOT_FOUND")
         return exercise
 
-    async def exercises(self, search: str | None = None):
+    async def exercises(self, search: str | None = None, kind: str | None = None):
         self.require_user()
         query = (select(Exercise, func.count(ExerciseVariant.id))
                  .outerjoin(ExerciseVariant, ExerciseVariant.exercise_id == Exercise.id)
                  .where(Exercise.owner_id == self.user_id)
                  .group_by(Exercise.id).order_by(Exercise.updated_at.desc(), Exercise.id))
+        if kind is not None:
+            query = query.where(Exercise.kind == exercise_kind(kind))
         words = (search or "").split()
         for word in words[:10]:
             pattern = "%" + word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
             searched = aliased(ExerciseVariant)
             in_variants = exists().where(searched.exercise_id == Exercise.id, or_(
-                searched.text.like(pattern), func.json_unquote(searched.options).like(pattern)))
+                searched.text.like(pattern), func.json_unquote(searched.options).like(pattern), searched.solution.like(pattern)))
             query = query.where(or_(Exercise.title.like(pattern), in_variants))
         async with self.sessions() as session:
             return [(exercise, count) for exercise, count in await session.execute(query)]
@@ -640,7 +650,7 @@ class Store:
         return list(await session.scalars(select(ExerciseVariant).where(ExerciseVariant.exercise_id == exercise_id).order_by(ExerciseVariant.position)))
 
     @staticmethod
-    def validate_variants(variants: list[dict]) -> list[dict]:
+    def validate_variants(variants: list[dict], kind: str = CHOICE) -> list[dict]:
         if not variants:
             raise InputError("variants", "Un esercizio deve avere almeno una variante.")
         if len(variants) > MAX_VARIANTS:
@@ -653,6 +663,14 @@ class Store:
                 raise InputError(f"{prefix}.text", f"Variante {index + 1}: il testo è obbligatorio.")
             if len(body) > MAX_TYPST_TEXT:
                 raise InputError(f"{prefix}.text", f"Variante {index + 1}: al massimo {MAX_TYPST_TEXT} caratteri.")
+            if kind == OPEN:
+                if variant.get("options"):
+                    raise InputError(f"{prefix}.options", f"Variante {index + 1}: gli esercizi a risposta aperta non hanno risposte da scegliere.")
+                solution = (variant.get("solution") or "").strip()
+                if len(solution) > MAX_TYPST_TEXT:
+                    raise InputError(f"{prefix}.solution", f"Variante {index + 1}: la soluzione supera {MAX_TYPST_TEXT} caratteri.")
+                cleaned.append({"text": body, "options": [], "correct": None, "solution": solution or None})
+                continue
             options = [option.strip() for option in variant["options"]]
             if not MIN_OPTIONS <= len(options) <= MAX_OPTIONS:
                 raise InputError(f"{prefix}.options", f"Variante {index + 1}: servono da {MIN_OPTIONS} a {MAX_OPTIONS} risposte.")
@@ -664,22 +682,36 @@ class Store:
             correct = variant["correct"]
             if not isinstance(correct, int) or not 0 <= correct < len(options):
                 raise InputError(f"{prefix}.correct", f"Variante {index + 1}: indicare la risposta corretta.")
-            cleaned.append({"text": body, "options": options, "correct": correct})
+            cleaned.append({"text": body, "options": options, "correct": correct, "solution": None})
         return cleaned
 
-    async def save_exercise(self, exercise_id: str | None, title: str, variants: list[dict]):
+    async def save_exercise(self, exercise_id: str | None, title: str, variants: list[dict], kind: str | None = None, points: str | None = None):
+        """Crea o sostituisce un esercizio. Il tipo si sceglie alla creazione e poi non cambia;
+        il punteggio massimo è ammesso soltanto negli esercizi a risposta aperta."""
         self.require_user()
         title = text(title, "title")
-        cleaned = self.validate_variants(variants)
+        kind = exercise_kind(kind) if kind is not None else None
         async with self.sessions.begin() as session:
             if exercise_id is None:
-                exercise = Exercise(id=new_id(), owner_id=self.user_id, created_at=now())
-                session.add(exercise)
+                exercise = Exercise(id=new_id(), owner_id=self.user_id, created_at=now(), kind=kind or CHOICE)
             else:
                 exercise = await self.require_exercise(session, exercise_id)
+                if kind is not None and kind != exercise.kind:
+                    raise InputError("kind", "Il tipo di un esercizio non si può cambiare dopo la creazione.")
+            cleaned = self.validate_variants(variants, exercise.kind)
+            value = None
+            if points not in (None, ""):
+                if exercise.kind != OPEN:
+                    raise InputError("points", "Il punteggio massimo si indica soltanto negli esercizi a risposta aperta.")
+                value = self.points(points, "points")
+                if value <= 0:
+                    raise InputError("points", "Il punteggio massimo deve essere maggiore di zero.")
+            if exercise_id is None:
+                session.add(exercise)
+            else:
                 # Le varianti si sostituiscono in blocco: i compiti ne conservano una copia propria.
                 await session.execute(delete(ExerciseVariant).where(ExerciseVariant.exercise_id == exercise.id))
-            exercise.title, exercise.updated_at = title, now()
+            exercise.title, exercise.points, exercise.updated_at = title, value, now()
             saved = [ExerciseVariant(id=new_id(), exercise_id=exercise.id, position=index, **variant) for index, variant in enumerate(cleaned)]
             session.add_all(saved)
         return exercise, saved
@@ -778,8 +810,10 @@ class Store:
     async def update_exam(self, exam_id: str, title: str, points_correct: str, points_wrong: str, points_blank: str,
                           header: str | None = None, date: DateValue | None = None, clear_date: bool = False,
                           duration: int | None = None, clear_duration: bool = False,
-                          complement_correction: bool | None = None) -> ExamData:
+                          complement_correction: bool | None = None, template: str | None = None) -> ExamData:
         title = text(title, "title")
+        if template is not None and template not in EXAM_TEMPLATES:
+            raise InputError("template", "Modello di stampa non valido.")
         if header is not None:
             header = text(header, "header", MAX_TYPST_TEXT, required=False)
         if duration is not None and not 1 <= duration <= MAX_EXAM_MINUTES:
@@ -797,6 +831,8 @@ class Store:
                 exam.duration_minutes = duration
             if complement_correction is not None:
                 exam.complement_correction = complement_correction
+            if template is not None:
+                exam.template = template
             exam.updated_at = now()
             return await self.load_exam(session, exam)
 
@@ -809,7 +845,7 @@ class Store:
 
     @staticmethod
     def copy_variants(variants: list[ExerciseVariant]) -> list[dict]:
-        return [{"text": variant.text, "options": list(variant.options), "correct": variant.correct} for variant in variants]
+        return [{"text": variant.text, "options": list(variant.options), "correct": variant.correct, "solution": variant.solution} for variant in variants]
 
     async def add_exam_exercises(self, exam_id: str, exercise_ids: list[str]) -> ExamData:
         """Copia nel compito gli esercizi scelti dall'archivio, in fondo e nell'ordine dato."""
@@ -834,8 +870,10 @@ class Store:
             position = max((item.position for item in present), default=-1) + 1
             for offset, source_id in enumerate(ids):
                 variants = await self.load_variants(session, source_id)
+                source = sources[source_id]
                 session.add(ExamExercise(id=new_id(), exam_id=exam.id, position=position + offset, source_id=source_id,
-                                         title=sources[source_id].title, variants=self.copy_variants(variants), fixed_options=False))
+                                         title=source.title, kind=source.kind, points=source.points,
+                                         variants=self.copy_variants(variants), fixed_options=False))
             exam.updated_at = now()
             await session.flush()
             return await self.load_exam(session, exam)
@@ -851,7 +889,8 @@ class Store:
                 source = await session.get(Exercise, item.source_id) if item.source_id else None
                 if source is None or source.owner_id != self.user_id:
                     raise InputError("id", "L'esercizio non è più presente nell'archivio.", "NOT_FOUND")
-                item.title, item.variants = source.title, self.copy_variants(await self.load_variants(session, source.id))
+                item.title, item.kind, item.points = source.title, source.kind, source.points
+                item.variants = self.copy_variants(await self.load_variants(session, source.id))
             exam.updated_at = now()
             await session.flush()
             return await self.load_exam(session, exam)
@@ -919,7 +958,7 @@ class Store:
                     raise InputError("count", f"Al massimo {MAX_CODES_PER_EXAM} codici per compito.")
                 last = await session.scalar(select(func.max(ExamCode.code)).where(ExamCode.exam_id == exam.id))
                 first = FIRST_CODE if last is None else last + 1
-                copies = [ExerciseCopy(item.id, item.variants, item.fixed_options) for item in exercises]
+                copies = [copy_of(item) for item in exercises]
                 created = now()
                 for offset, (student, layout) in enumerate(zip(students, generate_layouts(copies, len(students)))):
                     session.add(ExamCode(
@@ -936,12 +975,11 @@ class Store:
             raise
 
     async def exam_print(self, exam_id: str) -> tuple[Course, ExamData]:
-        """Dati per la stampa: il compito con tutti i suoi codici e il corso."""
+        """Dati per la stampa: il compito con tutti i suoi codici e il corso. I controlli che
+        dipendono dal modello di stampa (codici obbligatori, tipi di esercizio) sono in printing."""
         async with self.sessions() as session:
             exam = await self.require_exam(session, exam_id, "id")
             data = await self.load_exam(session, exam)
-            if not data.codes:
-                raise InputError("id", "Il compito non ha codici: generarli prima di stampare.", "NO_CODES")
             return await session.get(Course, exam.course_id), data
 
     async def save_exam_print(self, exam_id: str, code_ids: list[str], bubbles: list[dict]) -> ExamPrint:
@@ -1017,7 +1055,7 @@ class Store:
                                             .order_by(ExamScanSheet.page).options(defer(ExamScanSheet.image))))
         codes = {code.code: code for code in await session.scalars(select(ExamCode).where(ExamCode.exam_id == exam.id))}
         exercises = await session.scalars(select(ExamExercise).where(ExamExercise.exam_id == exam.id))
-        copies = {item.id: ExerciseCopy(item.id, item.variants, item.fixed_options) for item in exercises}
+        copies = {item.id: copy_of(item) for item in exercises}
         return ScanData(scan, sheets, exam, codes, copies)
 
     async def exam_scan(self, scan_id: str) -> ScanData:
@@ -1046,10 +1084,12 @@ class Store:
                 if code is None:
                     raise InputError("id", "Il foglio non ha un codice del compito: non si può correggere.", "NOT_FOUND")
                 items = {item.id: item for item in await session.scalars(select(ExamExercise).where(ExamExercise.exam_id == exam.id))}
+                # Soltanto le domande a risposta multipla: gli esercizi aperti non hanno caselle.
+                questions = choice_items(code.layout, {item_id: copy_of(item) for item_id, item in items.items()})
                 answers = answers.strip().upper()
-                if len(answers) != len(code.layout):
-                    raise InputError("answers", f"Indicare {len(code.layout)} risposte, una per domanda ('-' per la vuota).")
-                for position, (letter, item) in enumerate(zip(answers, code.layout), start=1):
+                if len(answers) != len(questions):
+                    raise InputError("answers", f"Indicare {len(questions)} risposte, una per domanda ('-' per la vuota).")
+                for position, (letter, item) in enumerate(zip(answers, questions), start=1):
                     options = len(items[item["exercise"]].variants[item["variant"]]["options"])
                     if letter != "-" and letter not in LETTERS[:options]:
                         raise InputError("answers", f"Domanda {position}: risposta «{letter}» non valida (da A a {LETTERS[options - 1]}, oppure -).")

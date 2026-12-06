@@ -6,9 +6,11 @@ export type ColumnKind = 'MATRICOLA' | 'LAST_NAME' | 'FIRST_NAME' | 'EMAIL' | 'D
 export type GradeScale = { maximum: string | null; allowAboveMaximum: boolean; allowNegative: boolean; passThreshold: string | null; modifiers: string[] };
 export type TableColumn = { id: string; tableId: string; kind: ColumnKind; name: string; grade: GradeScale | null };
 export type RowSort = { columnId: string; descending: boolean };
-export type ExerciseVariant = { text: string; options: string[]; correct: number };
-export type Exercise = { id: string; title: string; createdAt: string; updatedAt: string; variants: ExerciseVariant[] };
-export type ExerciseSummary = { id: string; title: string; updatedAt: string; variantCount: number };
+export type ExerciseKind = 'CHOICE' | 'OPEN';
+export type ExamTemplate = 'A4' | 'A3';
+export type ExerciseVariant = { text: string; options: string[]; correct: number | null; solution: string | null };
+export type Exercise = { id: string; title: string; kind: ExerciseKind; points: string | null; createdAt: string; updatedAt: string; variants: ExerciseVariant[] };
+export type ExerciseSummary = { id: string; title: string; kind: ExerciseKind; points: string | null; updatedAt: string; variantCount: number };
 export type TypstIssue = { field: string; message: string; line: number | null; column: number | null };
 export type TypstPreview = { pages: string[]; errors: TypstIssue[] };
 export type TableView = { id: string | null; name: string; active: boolean; columnOrder: string[]; hiddenColumns: string[]; rowSort: RowSort[] };
@@ -16,10 +18,10 @@ export type CsvMapping = { matricola: number | null; lastName: number | null; fi
 export type CsvIssue = { row: number | null; field: string; message: string };
 export type CsvPreview = { headers: string[]; mapping: CsvMapping; totalRows: number; rows: Omit<StudentRow, 'id' | 'tableId'>[]; errors: CsvIssue[]; warnings: CsvIssue[]; delimiter: string; headerRow: number };
 export type CsvMerge = { addedCount: number; updatedCount: number; unchangedCount: number; absentCount: number; updates: { matricola: string; lastName: string; firstName: string; changes: { field: string; oldValue: string | null; newValue: string | null }[] }[] };
-export type ExamExercise = { id: string; sourceId: string | null; title: string; fixedOptions: boolean; variants: ExerciseVariant[] };
+export type ExamExercise = { id: string; sourceId: string | null; title: string; kind: ExerciseKind; points: string | null; fixedOptions: boolean; variants: ExerciseVariant[] };
 export type ExamSheetItem = { exerciseId: string; variant: number; options: number[] };
 export type ExamCode = { id: string; code: number; personal: boolean; matricola: string | null; firstName: string | null; lastName: string | null; key: string; layout: ExamSheetItem[] };
-export type Exam = { id: string; courseId: string; title: string; pointsCorrect: string; pointsWrong: string; pointsBlank: string; header: string; date: string | null; durationMinutes: number | null; complementCorrection: boolean; createdAt: string; updatedAt: string; exercises: ExamExercise[]; codes: ExamCode[] };
+export type Exam = { id: string; courseId: string; title: string; pointsCorrect: string; pointsWrong: string; pointsBlank: string; header: string; date: string | null; durationMinutes: number | null; complementCorrection: boolean; template: ExamTemplate; createdAt: string; updatedAt: string; exercises: ExamExercise[]; codes: ExamCode[] };
 export type ExamSummary = { id: string; title: string; updatedAt: string; exerciseCount: number; codeCount: number };
 export type ScanStatus = 'queued' | 'running' | 'done' | 'failed' | 'interrupted';
 export type ScanQuestion = { status: string; levels: number[] };
@@ -57,8 +59,8 @@ const VIEW = 'id name active columnOrder hiddenColumns rowSort { columnId descen
 const API_TOKEN = 'id name readOnly createdAt expiresAt lastUsedAt';
 const SCAN = 'id examId filename status pagesTotal pagesDone error createdAt sheetCount reviewCount errorCount';
 const SCAN_SHEET = 'id page code status readAnswers reviewedAnswers answers key score lastName firstName matricola personal warnings error questions { status levels }';
-const EXERCISE = 'id title createdAt updatedAt variants { text options correct }';
-const EXAM = 'id courseId title pointsCorrect pointsWrong pointsBlank header date durationMinutes complementCorrection createdAt updatedAt exercises { id sourceId title fixedOptions variants { text options correct } } codes { id code personal matricola firstName lastName key layout { exerciseId variant options } }';
+const EXERCISE = 'id title kind points createdAt updatedAt variants { text options correct solution }';
+const EXAM = 'id courseId title pointsCorrect pointsWrong pointsBlank header date durationMinutes complementCorrection template createdAt updatedAt exercises { id sourceId title kind points fixedOptions variants { text options correct solution } } codes { id code personal matricola firstName lastName key layout { exerciseId variant options } }';
 
 export const operations = {
   courses: 'query Courses { courses { id name academicYear degreeProgram } }',
@@ -76,7 +78,7 @@ export const operations = {
   saveTableView: `mutation SaveTableView($input: SaveViewInput!) { saveTableView(input: $input) { view { ${VIEW} } errors { field code message } } }`,
   selectTableView: `mutation SelectTableView($viewId: ID!) { selectTableView(viewId: $viewId) { view { ${VIEW} } errors { field code message } } }`,
   deleteTableView: `mutation DeleteTableView($viewId: ID!) { deleteTableView(viewId: $viewId) { views { ${VIEW} } errors { field code message } } }`,
-  exercises: 'query Exercises($search: String) { exercises(search: $search) { id title updatedAt variantCount } }',
+  exercises: 'query Exercises($search: String, $kind: ExerciseKind) { exercises(search: $search, kind: $kind) { id title kind points updatedAt variantCount } }',
   exercise: `query Exercise($id: ID!) { exercise(id: $id) { ${EXERCISE} } }`,
   exercisePreview: 'query ExercisePreview($variant: ExerciseVariantInput!) { exercisePreview(variant: $variant) { pages errors { field message line column } } }',
   saveExercise: `mutation SaveExercise($input: SaveExerciseInput!) { saveExercise(input: $input) { exercise { ${EXERCISE} } errors { field code message } } }`,

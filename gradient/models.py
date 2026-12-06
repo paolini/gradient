@@ -144,12 +144,17 @@ class Exercise(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     owner_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     title: Mapped[str] = mapped_column(String(200))
+    # choice (risposta multipla) oppure open (risposta aperta); non cambia dopo la creazione.
+    kind: Mapped[str] = mapped_column(String(16), default="choice", server_default="choice")
+    # Punteggio massimo, soltanto per gli esercizi a risposta aperta; facoltativo.
+    points: Mapped[Decimal | None] = mapped_column(Numeric(10, 4))
     created_at: Mapped[datetime] = mapped_column(DateTime)
     updated_at: Mapped[datetime] = mapped_column(DateTime)
 
 
 class ExerciseVariant(Base):
-    """Variante di un esercizio: testo e opzioni in Typst, una sola risposta corretta."""
+    """Variante di un esercizio: testo in Typst; a risposta multipla opzioni e una sola risposta
+    corretta, a risposta aperta nessuna opzione e una soluzione facoltativa."""
     __tablename__ = "exercise_variants"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
@@ -157,11 +162,12 @@ class ExerciseVariant(Base):
     position: Mapped[int] = mapped_column(Integer)
     text: Mapped[str] = mapped_column(Text)
     options: Mapped[list] = mapped_column(JSON)
-    correct: Mapped[int] = mapped_column(Integer)
+    correct: Mapped[int | None] = mapped_column(Integer)
+    solution: Mapped[str | None] = mapped_column(Text)
 
 
 class Exam(Base):
-    """Compito a risposta multipla del corso, indipendente dalle tabelle delle prove."""
+    """Compito del corso, indipendente dalle tabelle delle prove."""
     __tablename__ = "exams"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
@@ -179,6 +185,8 @@ class Exam(Base):
     duration_minutes: Mapped[int | None] = mapped_column(Integer)
     # Lettura ottica: annerire le altre caselle corregge la risposta, annerirle tutte la annulla.
     complement_correction: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    # Modello di stampa: a4 (risposta multipla, un foglio A4) oppure a3 (due esercizi aperti, A3 a libretto).
+    template: Mapped[str] = mapped_column(String(16), default="a4", server_default="a4")
     created_at: Mapped[datetime] = mapped_column(DateTime)
     updated_at: Mapped[datetime] = mapped_column(DateTime)
 
@@ -193,7 +201,10 @@ class ExamExercise(Base):
     # Esercizio d'origine, se esiste ancora; serve soltanto per ricopiarlo.
     source_id: Mapped[str | None] = mapped_column(ForeignKey("exercises.id", ondelete="SET NULL"), index=True)
     title: Mapped[str] = mapped_column(String(200))
-    # Varianti copiate: [{"text": ..., "options": [...], "correct": n}].
+    kind: Mapped[str] = mapped_column(String(16), default="choice", server_default="choice")
+    points: Mapped[Decimal | None] = mapped_column(Numeric(10, 4))
+    # Varianti copiate: [{"text": ..., "options": [...], "correct": n, "solution": ...}];
+    # negli esercizi aperti options è vuoto e correct è null.
     variants: Mapped[list] = mapped_column(JSON)
     # Le risposte restano nell'ordine scritto, per esempio con «nessuna delle precedenti».
     fixed_options: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")

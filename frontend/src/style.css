@@ -278,3 +278,9 @@ td.token-actions { text-align: right; }
 .levels span { display: inline-grid; place-items: center; width: 20px; height: 20px; margin-right: 3px; border-radius: 50%; background: #172c35; color: white; font-size: 11px; font-weight: 700; }
 .answers-input { font-family: "DejaVu Sans Mono", ui-monospace, monospace; font-size: 16px; letter-spacing: 3px; text-transform: uppercase; }
 @media (max-width: 900px) { .sheet-review { grid-template-columns: 1fr; } }
+.search-row { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; }
+.search-row label.search { flex: 1; min-width: 220px; }
+.exercise-editor .title-row { grid-template-columns: minmax(0, 1fr) 220px; }
+@media (max-width: 780px) { .exercise-editor .title-row { grid-template-columns: 1fr; } }
+.kind-label { margin: 0; font-size: 14px; color: #536770; }
+.template-field { margin-bottom: 10px; }
