@@ -3,6 +3,7 @@ import type { FormEvent, ReactNode } from 'react';
 import { graphql, operations, requireSuccess } from './api';
 import type { Course, CourseTable, MutationResult, RowSort, StudentRow, TableColumn, TableView } from './api';
 import ColumnDialog from './ColumnDialog';
+import CsvImport from './CsvImport';
 import { KIND_LABELS, isBuiltin, sortRows } from './columns';
 import { LoadError, NotFound, courseHref, message, tableDetails, useList } from './common';
 import Dialog from './Dialog';
@@ -86,7 +87,9 @@ export default function TablePage({ courseId, tableId }: { courseId: string; tab
   const [loadError, setLoadError] = useState('');
   const [rowOrder, setRowOrder] = useState<string[]>([]);
   const [error, setError] = useState('');
-  const [dialog, setDialog] = useState<null | { type: 'add-column' } | { type: 'edit-column'; column: TableColumn } | { type: 'columns' } | { type: 'new-view' } | { type: 'rename-view' }>(null);
+  const [dialog, setDialog] = useState<null | { type: 'add-column' } | { type: 'edit-column'; column: TableColumn } | { type: 'columns' } | { type: 'new-view' } | { type: 'rename-view' } | { type: 'csv' }>(null);
+  const [importing, setImporting] = useState(false);
+  const [notice, setNotice] = useState('');
   const saveQueue = useRef<Promise<unknown>>(Promise.resolve());
   const viewIdRef = useRef<string | null>(null);
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
@@ -298,7 +301,9 @@ export default function TablePage({ courseId, tableId }: { courseId: string; tab
     <a className="back" href={courseHref(courseId)}>‹ {course.name} · {course.academicYear}</a>
     <div className="page-heading"><div><h1>{table.name}</h1>{details && <p>{details}</p>}</div>
       <div className="heading-actions"><span className="count">{data ? `${data.studentRows.length} studenti` : ''}</span>
+        <button type="button" className="secondary" disabled={!data} onClick={() => { setNotice(''); setDialog({ type: 'csv' }); }}>Carica CSV</button>
         <button type="button" className="secondary danger" disabled={deleting} onClick={() => void deleteTable(table)}>Elimina tabella</button></div></div>
+    {notice && <div role="status" className="notice">{notice} <button type="button" onClick={() => setNotice('')}>Chiudi</button></div>}
     {error && <div role="alert" className="error">{error} <button type="button" onClick={() => setError('')}>Chiudi</button></div>}
     {!data || !view ? <p role="status">Caricamento…</p> : <>
       <div className="toolbar">
@@ -348,6 +353,13 @@ export default function TablePage({ courseId, tableId }: { courseId: string; tab
     {dialog?.type === 'edit-column' && <ColumnDialog tableId={tableId} column={dialog.column} onSaved={columnSaved} onClose={() => setDialog(null)} />}
     {dialog?.type === 'columns' && data && view && <ColumnsDialog columns={data.tableColumns} view={view} onChange={updateView} onClose={() => setDialog(null)} />}
     {dialog?.type === 'new-view' && view && <NameDialog title="Nuova vista" initial={`${view.name} (copia)`} action="Crea vista" onSubmit={createView} onClose={() => setDialog(null)} />}
+    {dialog?.type === 'csv' && <Dialog title={`Carica CSV in «${table.name}»`} wide onClose={() => { if (!importing) setDialog(null); }}>
+      <CsvImport courseId={courseId} tableId={tableId} disabled={false} onBusy={setImporting} onImported={merge => {
+        setDialog(null);
+        setNotice(`Importazione completata: ${merge.addedCount} studenti aggiunti, ${merge.updatedCount} aggiornati.`);
+        setRevision(value => value + 1);
+      }} />
+    </Dialog>}
     {dialog?.type === 'rename-view' && view && <NameDialog title="Rinomina vista" initial={view.name} action="Rinomina" onSubmit={renameView} onClose={() => setDialog(null)} />}
   </>;
 }

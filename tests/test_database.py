@@ -174,3 +174,75 @@ def test_failed_import_rolls_back_table_and_rows(database):
     finally:
         event.remove(engine, "before_cursor_execute", fail_insert)
     assert query(client, "query($id: ID!) { courseTables(courseId: $id) { id } }", id=course_id)["courseTables"] == []
+
+
+MERGE = "addedCount updatedCount unchangedCount absentCount updates { matricola lastName changes { field oldValue newValue } }"
+PREVIEW_INTO = f'''mutation($tableId: ID!, $input: PreviewCsvInput!) {{
+  previewCsvIntoTable(tableId: $tableId, input: $input) {{ preview {{ totalRows errors {{ row }} }} merge {{ {MERGE} }} }}
+}}'''
+IMPORT_INTO = f'''mutation($input: ImportCsvIntoTableInput!) {{
+  importCsvIntoTable(input: $input) {{ merge {{ {MERGE} }} errors {{ row field message }} }}
+}}'''
+
+
+def encoded(text):
+    return base64.b64encode(text.encode()).decode("ascii")
+
+
+def test_csv_into_existing_table_adds_and_updates_students(database):
+    client, _ = database
+    course_id = course(database)["id"]
+    created = query(client, IMPORT, input={
+        "table": {"courseId": course_id, "name": "Appello"},
+        "file": {"contentBase64": encoded("Matricola;Cognome;Nome;Email;DSA\n001;Rossi;Ada;ada@example.invalid;sì\n002;Verdi;Bruno;;\n;Neri;Carla;;\n")},
+    })["importCsvTable"]
+    table_id = created["table"]["id"]
+    assert not student(client, table_id, "003", "Dario", "Gialli")["errors"]
+    rows = query(client, "query($id: ID!) { studentRows(tableId: $id) { id matricola } }", id=table_id)["studentRows"]
+    first_id = next(row["id"] for row in rows if row["matricola"] == "001")
+
+    second = encoded("Matricola;Cognome;Nome;Email;DSA\n001;Rossi Bianchi;Ada;ada@example.invalid;\n002;Verdi;Bruno;;\n004;Blu;Elena;;x\n;Viola;Franca;;\n")
+    preview = query(client, PREVIEW_INTO, tableId=table_id, input={"contentBase64": second})["previewCsvIntoTable"]
+    expected = {
+        "addedCount": 2, "updatedCount": 1, "unchangedCount": 1, "absentCount": 2,
+        "updates": [{"matricola": "001", "lastName": "Rossi", "changes": [
+            {"field": "lastName", "oldValue": "Rossi", "newValue": "Rossi Bianchi"},
+            {"field": "dsa", "oldValue": "true", "newValue": "false"},
+        ]}],
+    }
+    assert preview["merge"] == expected
+    # L'anteprima non salva nulla.
+    assert len(query(client, "query($id: ID!) { studentRows(tableId: $id) { id } }", id=table_id)["studentRows"]) == 4
+
+    result = query(client, IMPORT_INTO, input={"tableId": table_id, "file": {"contentBase64": second}})["importCsvIntoTable"]
+    assert result == {"merge": expected, "errors": []}
+    rows = query(client, "query($id: ID!) { studentRows(tableId: $id) { id matricola lastName email dsa } }", id=table_id)["studentRows"]
+    assert len(rows) == 6
+    by_matricola = {row["matricola"]: row for row in rows if row["matricola"]}
+    assert by_matricola["001"] == {"id": first_id, "matricola": "001", "lastName": "Rossi Bianchi", "email": "ada@example.invalid", "dsa": False}
+    assert by_matricola["003"]["lastName"] == "Gialli" and by_matricola["004"]["dsa"] is True
+    assert sorted(row["lastName"] for row in rows if not row["matricola"]) == ["Neri", "Viola"]
+
+    async def history():
+        async with client.app.state.store.database.sessions() as session:
+            return list(await session.scalars(select(HistoryEntry).where(HistoryEntry.record_id == first_id)))
+    assert [entry.action for entry in client.portal.call(history)] == ["update"]
+
+    # Le colonne non associate restano invariate; reimportare lo stesso file non cambia nulla.
+    without_email = encoded("Matricola;Cognome;Nome\n001;Rossi Bianchi;Ada\n")
+    unchanged = query(client, IMPORT_INTO, input={"tableId": table_id, "file": {"contentBase64": without_email}})["importCsvIntoTable"]
+    assert unchanged["merge"]["unchangedCount"] == 1 and unchanged["merge"]["updatedCount"] == 0
+    email = query(client, "query($id: ID!) { studentRows(tableId: $id) { matricola email } }", id=table_id)["studentRows"]
+    assert {"matricola": "001", "email": "ada@example.invalid"} in email
+
+
+def test_csv_into_table_rejects_errors_and_foreign_tables(database):
+    client, _ = database
+    course_id = course(database)["id"]
+    table_id = table(client, course_id)
+    duplicate = encoded("Matricola;Nome\n001;Ada\n001;Anna\n")
+    result = query(client, IMPORT_INTO, input={"tableId": table_id, "file": {"contentBase64": duplicate}})["importCsvIntoTable"]
+    assert result["merge"] is None and result["errors"][0]["field"] == "matricola"
+    missing = query(client, IMPORT_INTO, input={"tableId": str(uuid4()), "file": {"contentBase64": encoded("Matricola;Nome\n001;Ada\n")}})["importCsvIntoTable"]
+    assert missing["merge"] is None and missing["errors"][0]["field"] == "tableId"
+    assert query(client, "query($id: ID!) { studentRows(tableId: $id) { id } }", id=table_id)["studentRows"] == []

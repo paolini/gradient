@@ -21,7 +21,7 @@ from gradient.models import (
     ApiToken, Cell, Course, CourseTable, Exam, ExamCode, ExamExercise, ExamPrint, ExamScan, ExamScanSheet, Exercise, ExerciseVariant,
     StudentRow, TableColumn, TableView, new_id,
 )
-from gradient.csv_import import Preview
+from gradient.csv_import import ImportedStudent, Preview
 from gradient.exams import FIRST_CODE, LETTERS, MAX_CODES_PER_EXAM, ExerciseCopy, answer_key, generate_layouts
 
 DEFAULT_SORT = [{"column": "last_name", "descending": False}, {"column": "first_name", "descending": False}]
@@ -38,6 +38,41 @@ MAX_EXAM_EXERCISES = 100
 MAX_ANONYMOUS_CODES = 500
 MAX_EXAM_MINUTES = 1440
 DEFAULT_POINTS = (Decimal(1), Decimal(0), Decimal(0))
+
+
+@dataclass
+class FieldChange:
+    field: str
+    old_value: str | None
+    new_value: str | None
+
+
+@dataclass
+class StudentUpdate:
+    matricola: str
+    last_name: str
+    first_name: str
+    changes: list[FieldChange]
+
+
+@dataclass
+class MergeSummary:
+    """Effetto del caricamento di un CSV in una tabella esistente."""
+    added_count: int
+    updated_count: int
+    unchanged_count: int
+    absent_count: int
+    updates: list[StudentUpdate]
+
+
+# Campi anagrafici aggiornati dal CSV per le matricole già presenti, se associati a una colonna.
+MERGE_FIELDS = ("last_name", "first_name", "email", "dsa", "dis")
+
+
+def merge_value(value) -> str | None:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return value or None
 
 
 @dataclass
@@ -235,6 +270,68 @@ class Store:
                 ) for row in preview.rows
             ])
         return table
+
+    async def plan_merge(self, session, table_id: str, preview: Preview) -> tuple[list[ImportedStudent], list[tuple[StudentRow, dict]], MergeSummary]:
+        """Confronta il CSV con le righe della tabella tramite la matricola.
+
+        Le matricole nuove e le righe senza matricola diventano nuove righe; per le matricole
+        già presenti si aggiornano soltanto i campi anagrafici associati a una colonna del CSV.
+        Le righe della tabella assenti dal CSV restano invariate."""
+        rows = list(await session.scalars(select(StudentRow).where(StudentRow.table_id == table_id)))
+        by_matricola = {row.matricola: row for row in rows if row.matricola is not None}
+        mapped = [name for name in MERGE_FIELDS if getattr(preview.mapping, name) is not None]
+        added, updates, matched, summaries = [], [], set(), []
+        unchanged = 0
+        for student in preview.rows:
+            row = by_matricola.get(student.matricola) if student.matricola else None
+            if row is None:
+                added.append(student)
+                continue
+            matched.add(row.id)
+            changes = {name: getattr(student, name) for name in mapped if (getattr(row, name) or None) != (getattr(student, name) or None)}
+            if not changes:
+                unchanged += 1
+                continue
+            updates.append((row, changes))
+            summaries.append(StudentUpdate(row.matricola, row.last_name, row.first_name, [
+                FieldChange(name, merge_value(getattr(row, name)), merge_value(value)) for name, value in changes.items()
+            ]))
+        summary = MergeSummary(len(added), len(updates), unchanged, len(rows) - len(matched), summaries)
+        return added, updates, summary
+
+    async def preview_merge(self, table_id: str, preview: Preview) -> MergeSummary | None:
+        table_id = identifier(table_id, "tableId")
+        async with self.sessions() as session:
+            await self.require(session, CourseTable, table_id, "tableId")
+            if preview.errors:
+                return None
+            return (await self.plan_merge(session, table_id, preview))[2]
+
+    async def import_into_table(self, table_id: str, preview: Preview) -> MergeSummary:
+        """Aggiunge e aggiorna gli studenti del CSV nella tabella in una sola transazione."""
+        if preview.errors or not preview.rows:
+            raise InputError("file", "Il CSV contiene errori o non contiene studenti.")
+        table_id = identifier(table_id, "tableId")
+        try:
+            async with self.sessions.begin() as session:
+                await self.require(session, CourseTable, table_id, "tableId")
+                added, updates, summary = await self.plan_merge(session, table_id, preview)
+                # Modifiche tramite l'ORM, così lo storico registra lo stato precedente di ogni riga.
+                for row, changes in updates:
+                    for name, value in changes.items():
+                        setattr(row, name, value if name in ("dsa", "dis") else value or (None if name == "email" else ""))
+                session.add_all([
+                    StudentRow(
+                        table_id=table_id, matricola=student.matricola,
+                        first_name=student.first_name, last_name=student.last_name,
+                        email=student.email, dsa=student.dsa, dis=student.dis,
+                    ) for student in added
+                ])
+        except IntegrityError as error:
+            if duplicate_key(error):
+                raise InputError("matricola", "La tabella è stata modificata durante l'importazione. Ripetere l'anteprima.", "DUPLICATE_MATRICOLA") from None
+            raise
+        return summary
 
     # Colonne
 

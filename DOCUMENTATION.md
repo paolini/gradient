@@ -15,6 +15,7 @@ Sono implementati:
 - login Google e UniPi, sessioni revocabili e isolamento dei corsi per proprietario;
 - creazione e lettura di corsi, tabelle e righe studente tramite GraphQL e interfaccia React;
 - importazione iniziale CSV con anteprima, associazione delle colonne e salvataggio atomico, con email e flag DSA/DIS;
+- caricamento di un CSV in una tabella esistente, con aggiunta delle matricole nuove e aggiornamento dell'anagrafica di quelle presenti;
 - colonne personalizzate di tipo flag, voto e testo, con modifica delle celle nella griglia da tastiera, comprese le colonne anagrafiche;
 - viste personali con nome: ordine e visibilità delle colonne, ordinamento delle righe;
 - archivio personale degli esercizi a risposta multipla, con varianti, testi Typst, risposta corretta, ricerca e anteprima;
@@ -22,7 +23,7 @@ Sono implementati:
 - token API personali per l'accesso programmatico a GraphQL, con permessi completi o in sola lettura;
 - storico delle modifiche e delle eliminazioni nelle tabelle dei corsi, memorizzato nel database e non ancora consultabile dall'interfaccia.
 
-Non sono ancora implementati condivisione dei corsi, collegamento account, pannello amministrativo, reimportazioni, collegamento della correzione alle tabelle, importazione ed esportazione dei compiti, formule, riepilogo del corso e collegamenti tra tabelle.
+Non sono ancora implementati condivisione dei corsi, collegamento account, pannello amministrativo, collegamento della correzione alle tabelle, importazione ed esportazione dei compiti, formule, riepilogo del corso e collegamenti tra tabelle.
 
 ## Accesso
 
@@ -68,7 +69,7 @@ Una reimmatricolazione con una nuova matricola può essere trattata come uno stu
 
 Nome e cognome sono colonne indipendenti della singola tabella e non costituiscono una chiave di identificazione. Lo stesso studente, identificato dalla stessa matricola, può avere nome o cognome differenti in tabelle e prove diverse. Modificare questi dati in una tabella non li aggiorna nelle altre: non è prevista un'anagrafica condivisa che ne imponga la sincronizzazione.
 
-Non unire automaticamente studenti con matricole differenti sulla base di nome e cognome. Le modalità di aggiornamento di queste colonne durante importazioni successive nella stessa tabella restano da definire.
+Non unire automaticamente studenti con matricole differenti sulla base di nome e cognome. Un CSV caricato in una tabella esistente aggiorna queste colonne soltanto nella tabella stessa, per le matricole già presenti (vedi «Caricamento in una tabella esistente»).
 
 ## Importazione degli iscritti
 
@@ -84,7 +85,18 @@ Sono supportati UTF-8 (anche con BOM) e Windows-1252, separatori punto e virgola
 
 Il [CSV di esempio](examples/unipi-iscritti.csv), con 14 studenti fittizi, è stato controllato e approvato dal committente per il repository e i test. L'originale non è incluso. Il file caricato viene letto in memoria e non viene conservato né scritto nei log. L'anteprima non richiede accesso al database.
 
-L'importazione crea sempre una nuova tabella: reimportazioni e aggiornamenti di tabelle esistenti restano da progettare. È già possibile aggiungere manualmente studenti e rimuoverli; la modifica dei flag dall'interfaccia resta da implementare.
+### Caricamento in una tabella esistente
+
+Implementato, con le regole decise il 6 dicembre 2026. Nella pagina della tabella il pulsante **Carica CSV** apre la stessa anteprima, con lo stesso riconoscimento delle intestazioni, la stessa associazione delle colonne e gli stessi controlli dell'importazione iniziale. Il CSV si confronta con la tabella tramite la matricola:
+
+- le matricole assenti dalla tabella diventano nuove righe;
+- le righe del CSV senza matricola vengono sempre aggiunte come nuove righe, con avviso: caricare due volte lo stesso file le duplica;
+- per le matricole già presenti si aggiornano cognome, nome, email, DSA e DIS, ma solo i campi associati a una colonna del CSV. Un campo associato e vuoto nel CSV svuota il valore nella tabella; per DSA e DIS il vuoto vale no. Le celle delle colonne personalizzate non cambiano;
+- gli studenti della tabella assenti dal CSV restano invariati, e si possono rimuovere a mano dalla griglia.
+
+Prima del salvataggio l'anteprima indica quanti studenti saranno aggiunti, aggiornati, lasciati invariati o non presenti nel CSV, ed elenca i campi che cambiano con valore attuale e nuovo (al massimo 100 studenti). Il salvataggio ricontrolla il file e il confronto con la tabella e avviene in una sola transazione: un errore annulla tutto. Gli aggiornamenti sono registrati nello storico. Le altre tabelle del corso non cambiano.
+
+Oltre al caricamento del CSV è possibile aggiungere manualmente studenti e rimuoverli; la modifica dei flag dall'interfaccia resta da implementare.
 
 Selezione e rimozione delle righe (implementate):
 
@@ -361,7 +373,7 @@ Restano da discutere in particolare:
 - librerie ulteriori, modalità di distribuzione e schema del database MariaDB;
 - condivisione dei corsi, ruoli e collegamento tra identità di accesso;
 - eventuale accesso degli studenti;
-- reimportazioni e aggiornamento dei dati anagrafici nelle tabelle esistenti;
+- eventuali altre politiche di reimportazione, per esempio la scelta di non aggiornare l'anagrafica o la rimozione degli studenti assenti dal CSV;
 - configurazione delle colonne e delle informazioni delle prove;
 - formule, precisione dei calcoli e gestione dei valori mancanti;
 - correzione delle risposte multiple e varianti dei compiti;
