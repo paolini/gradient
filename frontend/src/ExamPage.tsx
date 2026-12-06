@@ -1,14 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { graphql, operations, requireSuccess } from './api';
-import type { Course, CourseTable, Exam, ExamCode, ExamExercise, ExamScan, ExerciseSummary, MutationResult } from './api';
+import type { Course, CourseTable, Exam, ExamCode, ExamExercise, ExamScan, ExamTemplate, ExerciseKind, ExerciseSummary, MutationResult } from './api';
 import Dialog from './Dialog';
-import { Preview } from './Exercises';
+import { KIND_NAMES, Preview } from './Exercises';
 import { LoadError, NotFound, courseDetails, courseHref, formatDate, formatDateTime, message, scanHref, useList } from './common';
 
 type ExamMutation = MutationResult<{ exam: Exam | null }>;
 
 const variantsLabel = (count: number) => count === 1 ? '1 variante' : `${count} varianti`;
+const pointsLabel = (points: string) => points === '1' ? '1 punto' : `${points} punti`;
+const TEMPLATE_NAMES: Record<ExamTemplate, string> = { A4: 'A4 risposta multipla', A3: 'A3 due esercizi aperti' };
+type Paper = 'a3' | 'a4';
 const studentName = (code: ExamCode) => [code.lastName, code.firstName].filter(Boolean).join(' ') || '—';
 
 /** Esegue una mutation che restituisce il compito aggiornato. */
@@ -28,18 +31,19 @@ function SettingsForm({ exam, onSaved }: { exam: Exam; onSaved: (exam: Exam) => 
   const [date, setDate] = useState(exam.date ?? '');
   const [duration, setDuration] = useState(exam.durationMinutes?.toString() ?? '');
   const [complement, setComplement] = useState(exam.complementCorrection);
+  const [template, setTemplate] = useState<ExamTemplate>(exam.template);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const dirty = title !== exam.title || correct !== exam.pointsCorrect || wrong !== exam.pointsWrong || blank !== exam.pointsBlank || header !== exam.header || date !== (exam.date ?? '') || duration !== (exam.durationMinutes?.toString() ?? '') || complement !== exam.complementCorrection;
+  const dirty = title !== exam.title || correct !== exam.pointsCorrect || wrong !== exam.pointsWrong || blank !== exam.pointsBlank || header !== exam.header || date !== (exam.date ?? '') || duration !== (exam.durationMinutes?.toString() ?? '') || complement !== exam.complementCorrection || template !== exam.template;
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     setPending(true); setError(''); setNotice('');
     try {
-      const saved = await mutateExam(operations.updateExam, { input: { id: exam.id, title, pointsCorrect: correct, pointsWrong: wrong, pointsBlank: blank, header, date: date || null, durationMinutes: duration ? Number(duration) : null, complementCorrection: complement } }, 'updateExam');
+      const saved = await mutateExam(operations.updateExam, { input: { id: exam.id, title, pointsCorrect: correct, pointsWrong: wrong, pointsBlank: blank, header, date: date || null, durationMinutes: duration ? Number(duration) : null, complementCorrection: complement, template } }, 'updateExam');
       // Il server normalizza i numeri (per esempio 0.50 diventa 0,5).
-      setTitle(saved.title); setCorrect(saved.pointsCorrect); setWrong(saved.pointsWrong); setBlank(saved.pointsBlank); setHeader(saved.header); setDate(saved.date ?? ''); setDuration(saved.durationMinutes?.toString() ?? ''); setComplement(saved.complementCorrection);
+      setTitle(saved.title); setCorrect(saved.pointsCorrect); setWrong(saved.pointsWrong); setBlank(saved.pointsBlank); setHeader(saved.header); setDate(saved.date ?? ''); setDuration(saved.durationMinutes?.toString() ?? ''); setComplement(saved.complementCorrection); setTemplate(saved.template);
       onSaved(saved);
       setNotice('Impostazioni salvate.');
     } catch (failure) { setError(message(failure, 'Salvataggio non riuscito.')); }
@@ -56,17 +60,24 @@ function SettingsForm({ exam, onSaved }: { exam: Exam; onSaved: (exam: Exam) => 
           <label>Data (facoltativa)<input type="date" value={date} onChange={event => setDate(event.target.value)} min="1000-01-01" max="9999-12-31" /></label>
           <label>Tempo a disposizione, in minuti (facoltativo)<input type="number" value={duration} onChange={event => setDuration(event.target.value)} min={1} max={1440} step={1} placeholder="90" /></label>
         </div>
-        <div className="points-row">
+        <label className="template-field">Modello di stampa<select value={template} onChange={event => setTemplate(event.target.value as ExamTemplate)}>
+          <option value="A4">{TEMPLATE_NAMES.A4}: un foglio solo fronte per codice, con lettura ottica</option>
+          <option value="A3">{TEMPLATE_NAMES.A3}: un A3 fronte-retro piegato a libretto</option>
+        </select></label>
+        {template === 'A3' && <p className="hint">Pagina 1: intestazione e spazio per l'esercizio 2; pagina 2: esercizio 1, che prosegue nella 3; pagina 4: esercizio 2. Servono esattamente due esercizi a risposta aperta.</p>}
+        {template === 'A4' && <><div className="points-row">
           <label>Punteggio risposta giusta<input value={correct} onChange={event => setCorrect(event.target.value)} required inputMode="decimal" /></label>
           <label>Punteggio risposta sbagliata<input value={wrong} onChange={event => setWrong(event.target.value)} required inputMode="decimal" /></label>
           <label>Punteggio risposta vuota<input value={blank} onChange={event => setBlank(event.target.value)} required inputMode="decimal" /></label>
         </div>
         <p className="hint">Tempo e punteggi sono stampati in ogni foglio, prima della griglia delle risposte. Il punteggio è uguale per tutti gli esercizi del compito. Sono ammessi decimali e valori negativi, per esempio <code>-0,25</code>.</p>
         <label className="check complement-field"><input type="checkbox" checked={complement} onChange={event => setComplement(event.target.checked)} />
-          Correzione con caselle complementari <small>annerire tutte le altre caselle corregge la risposta, annerirle tutte la annulla (da 3 risposte in su); la regola è stampata sul foglio</small></label>
+          Correzione con caselle complementari <small>annerire tutte le altre caselle corregge la risposta, annerirle tutte la annulla (da 3 risposte in su); la regola è stampata sul foglio</small></label></>}
         <label className="header-field">Intestazione (facoltativa)<textarea className="typst" rows={3} value={header} onChange={event => setHeader(event.target.value)}
           spellCheck={false} placeholder="Non sono ammessi appunti né calcolatrici." /></label>
-        <p className="hint">Testo Typst stampato in ogni foglio prima delle domande, per esempio le istruzioni. Corso, data, titolo, codice, tempo e punteggi sono già inclusi.</p>
+        <p className="hint">{template === 'A3'
+          ? 'Testo Typst stampato in testa alla pagina 1, per esempio brevi istruzioni. Corso, data, titolo, nome, matricola, codice e tempo sono già inclusi.'
+          : 'Testo Typst stampato in ogni foglio prima delle domande, per esempio le istruzioni. Corso, data, titolo, codice, tempo e punteggi sono già inclusi.'}</p>
         <div className="form-actions"><span role="status" className="notice">{notice}</span>
           <button disabled={!dirty}>Salva impostazioni</button></div>
       </fieldset>
@@ -80,6 +91,7 @@ function AddExercisesDialog({ exam, onAdded, onClose }: { exam: Exam; onAdded: (
   const [items, setItems] = useState<ExerciseSummary[] | null>(null);
   const [loadError, setLoadError] = useState('');
   const [chosen, setChosen] = useState<string[]>([]);
+  const [kind, setKind] = useState<ExerciseKind | ''>(exam.template === 'A3' ? 'OPEN' : '');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const present = new Set(exam.exercises.map(item => item.sourceId));
@@ -91,12 +103,12 @@ function AddExercisesDialog({ exam, onAdded, onClose }: { exam: Exam; onAdded: (
 
   useEffect(() => {
     let active = true;
-    graphql<{ exercises: ExerciseSummary[] }>(operations.exercises, { search: query || null }).then(
+    graphql<{ exercises: ExerciseSummary[] }>(operations.exercises, { search: query || null, kind: kind || null }).then(
       data => { if (active) { setItems(data.exercises); setLoadError(''); } },
       failure => { if (active) setLoadError(message(failure, 'Caricamento non riuscito.')); },
     );
     return () => { active = false; };
-  }, [query]);
+  }, [query, kind]);
 
   const toggle = (id: string) => setChosen(current => current.includes(id) ? current.filter(item => item !== id) : [...current, id]);
 
@@ -109,16 +121,21 @@ function AddExercisesDialog({ exam, onAdded, onClose }: { exam: Exam; onAdded: (
   }
 
   return <Dialog title="Aggiungi esercizi dall'archivio" wide onClose={() => { if (!pending) onClose(); }}>
-    <label className="search">Cerca<input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Titolo, testo o risposte" autoFocus /></label>
+    <div className="search-row">
+      <label className="search">Cerca<input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Titolo, testo o risposte" autoFocus /></label>
+      <label>Tipo<select value={kind} onChange={event => setKind(event.target.value as ExerciseKind | '')}>
+        <option value="">Tutti</option><option value="CHOICE">{KIND_NAMES.CHOICE}</option><option value="OPEN">{KIND_NAMES.OPEN}</option>
+      </select></label>
+    </div>
     {loadError && <p role="alert" className="error">{loadError}</p>}
     {error && <p role="alert" className="error">{error}</p>}
     {items === null ? <p role="status">Caricamento…</p> : !items.length
-      ? <p className="muted-text">{query ? 'Nessun esercizio corrisponde alla ricerca.' : 'L\'archivio è vuoto: scrivi prima qualche esercizio nella sezione Esercizi.'}</p>
+      ? <p className="muted-text">{query || kind ? 'Nessun esercizio corrisponde alla ricerca.' : 'L\'archivio è vuoto: scrivi prima qualche esercizio nella sezione Esercizi.'}</p>
       : <ul className="pick-list">{items.map(item => {
           const already = present.has(item.id);
           return <li key={item.id}><label className="check">
             <input type="checkbox" checked={already || chosen.includes(item.id)} disabled={already || pending} onChange={() => toggle(item.id)} />
-            <span><strong>{item.title}</strong> <small>{variantsLabel(item.variantCount)}{already ? ' · già nel compito' : ''}</small></span>
+            <span><strong>{item.title}</strong> <small>{KIND_NAMES[item.kind]}{item.points ? ` · ${pointsLabel(item.points)}` : ''} · {variantsLabel(item.variantCount)}{already ? ' · già nel compito' : ''}</small></span>
           </label></li>;
         })}</ul>}
     <div className="dialog-actions">
@@ -138,9 +155,9 @@ function ExerciseItem({ item, index, count, locked, busy, onAction }: {
     <div className="exam-exercise-row">
       <span className="position">{index + 1}</span>
       <div className="exam-exercise-title"><strong>{item.title}</strong>
-        <small>{variantsLabel(item.variants.length)}{item.sourceId ? '' : ' · non più presente nell\'archivio'}</small></div>
-      <label className="check" title="Le risposte vengono stampate nell'ordine scritto, per esempio con «nessuna delle precedenti».">
-        <input type="checkbox" checked={item.fixedOptions} disabled={disabled} onChange={() => onAction('fixed')} />Risposte in ordine fisso</label>
+        <small>{KIND_NAMES[item.kind]}{item.points ? ` · ${pointsLabel(item.points)}` : ''} · {variantsLabel(item.variants.length)}{item.sourceId ? '' : ' · non più presente nell\'archivio'}</small></div>
+      {item.kind === 'CHOICE' ? <label className="check" title="Le risposte vengono stampate nell'ordine scritto, per esempio con «nessuna delle precedenti».">
+        <input type="checkbox" checked={item.fixedOptions} disabled={disabled} onChange={() => onAction('fixed')} />Risposte in ordine fisso</label> : <span />}
       <div className="actions">
         <button type="button" className="secondary small" onClick={() => setOpen(value => !value)} aria-expanded={open}>{open ? 'Nascondi' : 'Anteprima'}</button>
         <div className="order-buttons">
@@ -154,6 +171,7 @@ function ExerciseItem({ item, index, count, locked, busy, onAction }: {
     {open && <div className="exam-previews">{item.variants.map((variant, position) => <div key={position}>
       {item.variants.length > 1 && <h3>Variante {position + 1}</h3>}
       <Preview variant={variant} onIssues={() => {}} />
+      {variant.solution && <><h3>Soluzione</h3><Preview variant={{ text: variant.solution, options: [], correct: null, solution: null }} onIssues={() => {}} /></>}
     </div>)}</div>}
   </li>;
 }
@@ -194,17 +212,17 @@ function ExercisesSection({ exam, onChange }: { exam: Exam; onChange: (exam: Exa
       : <>
         <ol className="exam-exercises">{exam.exercises.map((item, index) => <ExerciseItem key={item.id} item={item} index={index} count={exam.exercises.length}
           locked={locked} busy={busy} onAction={action => void act(item, index, action)} />)}</ol>
-        <p className="hint">Nei fogli l'ordine degli esercizi e delle risposte viene permutato per ogni codice; questo è l'ordine di riferimento.</p>
+        <p className="hint">Nei fogli l'ordine degli esercizi a risposta multipla e delle loro risposte viene permutato per ogni codice; gli esercizi a risposta aperta seguono in quest'ordine, che è quello di riferimento.</p>
       </>}
     {adding && <AddExercisesDialog exam={exam} onAdded={onChange} onClose={() => setAdding(false)} />}
   </section>;
 }
 
-/** Scarica il PDF di stampa: un foglio A4, solo fronte, per ogni codice. */
-async function downloadPdf(exam: Exam) {
+/** Scarica il PDF di stampa secondo il modello del compito; paper vale per il modello A3. */
+async function downloadPdf(exam: Exam, paper: Paper) {
   let response: Response;
   try {
-    response = await fetch(`/exams/${encodeURIComponent(exam.id)}/pdf`, { headers: { 'X-Gradient-Request': '1' } });
+    response = await fetch(`/exams/${encodeURIComponent(exam.id)}/pdf?paper=${paper}`, { headers: { 'X-Gradient-Request': '1' } });
   } catch {
     throw new Error('Backend non raggiungibile. Verifica che sia avviato.');
   }
@@ -233,6 +251,9 @@ function CodesSection({ exam, tables, onChange }: { exam: Exam; tables: CourseTa
   const [error, setError] = useState('');
   const [notice, setNotice] = useState<string[]>([]);
   const [printing, setPrinting] = useState(false);
+  const [paper, setPaper] = useState<Paper>('a3');
+  const open = exam.template === 'A3';
+  const printable = exam.codes.length > 0 || (open && exam.exercises.length > 0);
   const positions = new Map(exam.exercises.map((item, index) => [item.id, index + 1]));
   const variantCounts = new Map(exam.exercises.map(item => [item.id, item.variants.length]));
 
@@ -254,7 +275,7 @@ function CodesSection({ exam, tables, onChange }: { exam: Exam; tables: CourseTa
 
   async function print() {
     setPrinting(true); setError(''); setNotice([]);
-    try { await downloadPdf(exam); }
+    try { await downloadPdf(exam, paper); }
     catch (failure) { setError(message(failure, 'Stampa non riuscita.')); }
     finally { setPrinting(false); }
   }
@@ -275,10 +296,15 @@ function CodesSection({ exam, tables, onChange }: { exam: Exam; tables: CourseTa
 
   return <section className="exam-section">
     <div className="section-heading"><h2>Codici compito</h2>
-      {exam.codes.length > 0 && <div className="actions">
-        <button type="button" className="secondary danger" disabled={pending || printing} onClick={() => void removeAll()}>Elimina tutti i codici</button>
-        <button type="button" disabled={pending || printing} onClick={() => void print()}>{printing ? 'Preparazione PDF…' : 'Scarica PDF'}</button>
+      {printable && <div className="actions">
+        {exam.codes.length > 0 && <button type="button" className="secondary danger" disabled={pending || printing} onClick={() => void removeAll()}>Elimina tutti i codici</button>}
+        {open && <select aria-label="Formato del PDF" value={paper} onChange={event => setPaper(event.target.value as Paper)}>
+          <option value="a3">A3 già imposto (fronte 4|1, retro 2|3)</option>
+          <option value="a4">Pagine A4 in ordine (libretto dalla stampante)</option>
+        </select>}
+        <button type="button" disabled={pending || printing} onClick={() => void print()}>{printing ? 'Preparazione PDF…' : exam.codes.length || !open ? 'Scarica PDF' : 'Scarica PDF senza codici'}</button>
       </div>}</div>
+    {open && <p className="hint">I codici sono facoltativi: senza codici si stampa un solo foglio uguale per tutti, con la prima variante di ogni esercizio e nome e matricola da compilare. Il PDF A3 va stampato fronte-retro sul lato corto e piegato a metà.</p>}
     {!exam.exercises.length ? <p className="muted-text">Aggiungi almeno un esercizio per generare i codici.</p>
       : <form onSubmit={generate} className="generate-form">
         <fieldset disabled={pending}>
@@ -421,14 +447,14 @@ export default function ExamPage({ courseId, examId }: { courseId: string; examI
   return <>
     {back}
     <div className="page-heading"><div><h1>{exam.title}</h1>
-      <p>Compito a risposta multipla{course ? ` · ${courseDetails(course)}` : ''}{exam.date ? ` · ${formatDate(exam.date)}` : ''} · {exam.exercises.length} esercizi · {exam.codes.length} codici</p></div>
+      <p>{TEMPLATE_NAMES[exam.template]}{course ? ` · ${courseDetails(course)}` : ''}{exam.date ? ` · ${formatDate(exam.date)}` : ''} · {exam.exercises.length} esercizi · {exam.codes.length} codici</p></div>
       <button type="button" className="secondary danger" onClick={() => void remove()}>Elimina compito</button></div>
     {error && <p role="alert" className="error">{error}</p>}
     <div className="exam-layout">
       <SettingsForm key={exam.id} exam={exam} onSaved={setExam} />
       <ExercisesSection exam={exam} onChange={setExam} />
       <CodesSection exam={exam} tables={tables.items} onChange={setExam} />
-      <ScansSection exam={exam} courseId={courseId} />
+      {exam.template === 'A4' && <ScansSection exam={exam} courseId={courseId} />}
     </div>
   </>;
 }

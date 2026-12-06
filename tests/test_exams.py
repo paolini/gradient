@@ -316,3 +316,71 @@ def test_deleting_table_keeps_personal_codes(users):
     # I codici personali conservano i dati anagrafici copiati alla generazione.
     codes = read_exam(client, exam["id"])["codes"]
     assert sorted((code["matricola"], code["lastName"], code["personal"]) for code in codes) == [("100", "Rossi", True), ("200", "Bianchi", True)]
+
+
+SAVE = "mutation($input: SaveExerciseInput!) { saveExercise(input: $input) { exercise { id kind points variants { options correct solution } } errors { field message } } }"
+OPEN_EXAM = ("template exercises { id kind points variants { text options correct solution } }"
+             " codes { key layout { exerciseId variant options } }")
+
+
+def open_exercise(client, title, points="8", solution="Si integra.", exercise_id=None):
+    return gql(client, SAVE, input={"id": exercise_id, "title": title, "kind": "OPEN", "points": points,
+                                    "variants": [{"text": f"Testo di {title}", "solution": solution}]})["saveExercise"]
+
+
+def set_template(client, exam_id, template):
+    return gql(client, f"mutation($input: UpdateExamInput!) {{ updateExam(input: $input) {{ exam {{ {OPEN_EXAM} }} errors {{ field }} }} }}",
+               input={"id": exam_id, "title": "Scritto aperto", "pointsCorrect": "1", "pointsWrong": "0", "pointsBlank": "0", "template": template})["updateExam"]
+
+
+def test_open_exercises_and_a3_print(users):
+    client, owner, _ = users
+    client.cookies.set(COOKIE, owner)
+    first = open_exercise(client, "Integrale", points="7,50")
+    assert first["errors"] == [] and first["exercise"]["kind"] == "OPEN" and first["exercise"]["points"] == "7,5"
+    assert first["exercise"]["variants"] == [{"options": [], "correct": None, "solution": "Si integra."}]
+    first_id = first["exercise"]["id"]
+    second_id = open_exercise(client, "Serie", points="", solution=" ")["exercise"]["id"]
+    choice_id = save_exercise(client, "Limite", [variant("$lim_(x->0) x$", ["$0$", "$1$"], 0)])
+
+    # Il tipo non cambia; risposte e punteggio sono controllati secondo il tipo.
+    assert gql(client, SAVE, input={"id": first_id, "title": "Integrale", "kind": "CHOICE", "variants": [{"text": "x", "options": ["a", "b"], "correct": 0}]})["saveExercise"]["errors"][0]["field"] == "kind"
+    assert gql(client, SAVE, input={"title": "Aperto", "kind": "OPEN", "variants": [{"text": "x", "options": ["a"]}]})["saveExercise"]["errors"][0]["field"] == "variants.0.options"
+    assert gql(client, SAVE, input={"title": "Chiuso", "points": "3", "variants": [{"text": "x", "options": ["a", "b"], "correct": 0}]})["saveExercise"]["errors"][0]["field"] == "points"
+    assert gql(client, SAVE, input={"title": "Chiuso", "variants": [{"text": "x", "options": ["a", "b"]}]})["saveExercise"]["errors"][0]["field"] == "variants.0.correct"
+    listed = gql(client, 'query { exercises(kind: OPEN) { id kind points } }')["exercises"]
+    assert {item["id"] for item in listed} == {first_id, second_id} and {item["kind"] for item in listed} == {"OPEN"}
+    assert [item["id"] for item in gql(client, 'query { exercises(search: "integra") { id } }')["exercises"]] == [first_id]
+
+    course_id = create_course(client)
+    exam_id = create_exam(client, course_id, "Scritto aperto")["exam"]["id"]
+    add_exercises(client, exam_id, [first_id, second_id])
+    exam = set_template(client, exam_id, "A3")["exam"]
+    assert exam["template"] == "A3"
+    assert [(item["kind"], item["points"]) for item in exam["exercises"]] == [("OPEN", "7,5"), ("OPEN", None)]
+    assert exam["exercises"][0]["variants"][0]["solution"] == "Si integra."
+
+    # Senza codici: un solo foglio uguale per tutti, A3 imposto oppure A4 in ordine.
+    url = f"/exams/{exam_id}/pdf"
+    response = client.get(url)
+    assert response.status_code == 200, response.text
+    assert response.content.startswith(b"%PDF")
+    assert client.get(url + "?paper=a4").status_code == 200
+    assert client.get(url + "?paper=a5").json()["code"] == "INVALID_INPUT"
+    generate(client, exam_id, count=3)
+    codes = gql(client, f"query($id: ID!) {{ exam(id: $id) {{ {OPEN_EXAM} }} }}", id=exam_id)["exam"]["codes"]
+    ids = [item["id"] for item in exam["exercises"]]
+    assert [code["key"] for code in codes] == ["", "", ""]
+    assert all([item["exerciseId"] for item in code["layout"]] == ids for code in codes)
+    assert client.get(url).status_code == 200
+    # Il modello A3 non registra coordinate: la lettura ottica non si applica.
+    store = Store(client.app.state.store.database, client.portal.call(session_user, client, owner))
+    assert client.portal.call(store.latest_exam_print, exam_id) is None
+
+    # Controlli del modello: A4 solo risposta multipla, A3 esattamente due esercizi aperti.
+    assert set_template(client, exam_id, "A4")["exam"]["template"] == "A4"
+    assert client.get(url).json()["code"] == "TEMPLATE_MISMATCH"
+    set_template(client, exam_id, "A3")
+    gql(client, f"mutation($id: ID!) {{ deleteExamCodes(examId: $id) {{ {RESULT} }} }}", id=exam_id)
+    add_exercises(client, exam_id, [choice_id])
+    assert client.get(url).json()["code"] == "TEMPLATE_MISMATCH"

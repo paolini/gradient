@@ -1,4 +1,5 @@
-"""Stampa dei compiti: PDF con un foglio A4, solo fronte, per ogni codice."""
+"""Stampa dei compiti: un foglio A4 solo fronte per codice (risposta multipla) oppure un A3
+fronte-retro a libretto con due esercizi aperti."""
 import re
 import unicodedata
 from urllib.parse import quote
@@ -9,9 +10,9 @@ from fastapi.responses import JSONResponse, Response
 
 from gradient.auth import check_origin, require_user
 from gradient.cells import format_decimal
-from gradient.exams import ExerciseCopy, PrintSheet, print_document
+from gradient.exams import OPEN, PrintSheet, copy_of, open_print_document, print_document
 from gradient.services import InputError, Store
-from gradient.typst_render import TypstRenderError, render_exam_pdf
+from gradient.typst_render import OPEN_TEMPLATE, TypstRenderError, render_exam_pdf
 
 router = APIRouter()
 MAX_LISTED_CODES = 10
@@ -34,8 +35,44 @@ def typst_problem(error: TypstRenderError, labels: dict[str, str]) -> JSONRespon
     return problem(prefix + issue.message, "TYPST_ERROR")
 
 
+def pdf_response(pdf: bytes, title: str) -> Response:
+    name = filename(title)
+    return Response(pdf, media_type="application/pdf", headers={
+        "Content-Disposition": f"attachment; filename=\"{name}\"; filename*=UTF-8''{quote(name)}",
+        "Cache-Control": "no-store",
+    })
+
+
+async def open_exam_pdf(course, data, paper: str) -> Response:
+    """Modello A3 a libretto: esattamente due esercizi aperti; codici facoltativi."""
+    if len(data.exercises) != 2 or any(item.kind != OPEN for item in data.exercises):
+        return problem("Il modello A3 richiede esattamente due esercizi a risposta aperta e nessuno a risposta multipla.", "TEMPLATE_MISMATCH")
+    exercises = [copy_of(item) for item in data.exercises]
+    if data.codes:
+        sheets = [PrintSheet(code.code, code.last_name, code.first_name, code.matricola, code.layout) for code in data.codes]
+    else:
+        # Senza codici un solo foglio uguale per tutti, con la prima variante di ogni esercizio.
+        sheets = [PrintSheet(None, None, None, None, [{"exercise": item.id, "variant": 0, "options": []} for item in data.exercises])]
+    document, files, labels = open_print_document(
+        f"{course.name} · {course.academic_year}", data.exam.title,
+        data.exam.date.strftime("%d/%m/%Y") if data.exam.date else "", data.exam.header or "",
+        exercises, {item.id: item.title for item in data.exercises},
+        {item.id: format_decimal(item.points) if item.points is not None else None for item in data.exercises},
+        sheets, duration=data.exam.duration_minutes, paper=paper)
+    try:
+        pdf, summary, _ = await to_thread.run_sync(lambda: render_exam_pdf(document, files, OPEN_TEMPLATE))
+    except TypstRenderError as error:
+        return typst_problem(error, labels)
+    overflow = sorted({entry["page"] for entry in summary})
+    if overflow:
+        return problem("Il testo non sta nella pagina: " + ", ".join(f"pagina {page}" for page in overflow)
+                       + ". Ridurre il testo dell'esercizio o l'intestazione.", "SHEET_OVERFLOW")
+    return pdf_response(pdf, data.exam.title)
+
+
 @router.get("/exams/{exam_id}/pdf", include_in_schema=False)
-async def exam_pdf(exam_id: str, request: Request, user=Depends(require_user)):
+async def exam_pdf(exam_id: str, request: Request, paper: str = "a3", user=Depends(require_user)):
+    """paper vale soltanto per il modello A3: a3 (fogli già imposti) oppure a4 (pagine in ordine)."""
     # Come per GraphQL: con il cookie serve l'intestazione dell'applicazione, con un token API no.
     if getattr(request.state, "api_token", None) is None:
         check_origin(request)
@@ -44,7 +81,15 @@ async def exam_pdf(exam_id: str, request: Request, user=Depends(require_user)):
         course, data = await store.exam_print(exam_id)
     except InputError as error:
         return problem(str(error), error.code, 404 if error.code == "NOT_FOUND" else 422)
-    exercises = [ExerciseCopy(item.id, item.variants, item.fixed_options) for item in data.exercises]
+    if data.exam.template == "a3":
+        if paper not in ("a3", "a4"):
+            return problem("Formato non valido: a3 oppure a4.", "INVALID_INPUT")
+        return await open_exam_pdf(course, data, paper)
+    if not data.codes:
+        return problem("Il compito non ha codici: generarli prima di stampare.", "NO_CODES")
+    if any(item.kind == OPEN for item in data.exercises):
+        return problem("Il modello A4 stampa soltanto esercizi a risposta multipla: scegliere un altro modello o rimuovere gli esercizi aperti.", "TEMPLATE_MISMATCH")
+    exercises = [copy_of(item) for item in data.exercises]
     sheets = [PrintSheet(code.code, code.last_name, code.first_name, code.matricola, code.layout) for code in data.codes]
     document, files, labels = print_document(
         f"{course.name} · {course.academic_year}", data.exam.title,
@@ -66,8 +111,4 @@ async def exam_pdf(exam_id: str, request: Request, user=Depends(require_user)):
         await store.save_exam_print(exam_id, [code.id for code in data.codes], bubbles)
     except InputError as error:
         return problem(str(error), error.code, 409)
-    name = filename(data.exam.title)
-    return Response(pdf, media_type="application/pdf", headers={
-        "Content-Disposition": f"attachment; filename=\"{name}\"; filename*=UTF-8''{quote(name)}",
-        "Cache-Control": "no-store",
-    })
+    return pdf_response(pdf, data.exam.title)

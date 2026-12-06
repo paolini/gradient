@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { graphql, operations, requireSuccess } from './api';
-import type { Exercise, ExerciseSummary, ExerciseVariant, MutationResult, TypstIssue, TypstPreview } from './api';
+import type { Exercise, ExerciseKind, ExerciseSummary, ExerciseVariant, MutationResult, TypstIssue, TypstPreview } from './api';
 import { LoadError, NotFound, formatDateTime, message } from './common';
 
 const LETTERS = 'ABCDEFGHIJ';
@@ -10,10 +10,13 @@ const MAX_OPTIONS = 10;
 let justCreated: string | null = null;
 
 export const exerciseHref = (id: string) => `#/esercizi/${encodeURIComponent(id)}`;
+export const KIND_NAMES: Record<ExerciseKind, string> = { CHOICE: 'Risposta multipla', OPEN: 'Risposta aperta' };
+const pointsText = (points: string) => points === '1' ? '1 punto' : `${points} punti`;
 
 export function ExercisesPage() {
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
+  const [kind, setKind] = useState<ExerciseKind | ''>('');
   const [state, setState] = useState<{ items: ExerciseSummary[]; loading: boolean; error: string }>({ items: [], loading: true, error: '' });
   const [revision, setRevision] = useState(0);
 
@@ -25,43 +28,53 @@ export function ExercisesPage() {
   useEffect(() => {
     let active = true;
     setState(current => ({ ...current, loading: true, error: '' }));
-    graphql<{ exercises: ExerciseSummary[] }>(operations.exercises, { search: query || null }).then(
+    graphql<{ exercises: ExerciseSummary[] }>(operations.exercises, { search: query || null, kind: kind || null }).then(
       data => { if (active) setState({ items: data.exercises, loading: false, error: '' }); },
       failure => { if (active) setState({ items: [], loading: false, error: message(failure, 'Caricamento non riuscito.') }); },
     );
     return () => { active = false; };
-  }, [query, revision]);
+  }, [query, kind, revision]);
+  const filtered = Boolean(query || kind);
 
   return <>
-    <div className="page-heading"><div><h1>Esercizi</h1><p>Archivio personale degli esercizi a risposta multipla, utilizzabile in tutti i tuoi corsi.</p></div>
-      <a className="button" href="#/esercizi/nuovo">+ Nuovo esercizio</a></div>
-    <label className="search">Cerca<input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Titolo, testo o risposte" /></label>
+    <div className="page-heading"><div><h1>Esercizi</h1><p>Archivio personale degli esercizi a risposta multipla e a risposta aperta, utilizzabile in tutti i tuoi corsi.</p></div>
+      <div className="actions"><a className="button secondary" href="#/esercizi/nuovo-aperto">+ Risposta aperta</a>
+        <a className="button" href="#/esercizi/nuovo">+ Risposta multipla</a></div></div>
+    <div className="search-row">
+      <label className="search">Cerca<input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Titolo, testo, risposte o soluzione" /></label>
+      <label>Tipo<select value={kind} onChange={event => setKind(event.target.value as ExerciseKind | '')}>
+        <option value="">Tutti</option><option value="CHOICE">{KIND_NAMES.CHOICE}</option><option value="OPEN">{KIND_NAMES.OPEN}</option>
+      </select></label>
+    </div>
     {state.error && <LoadError text={state.error} onRetry={() => setRevision(value => value + 1)} />}
     {state.loading && !state.items.length ? <p role="status">Caricamento…</p>
       : !state.items.length && !state.error
-        ? <div className="empty-state"><p>{query ? 'Nessun esercizio corrisponde alla ricerca.' : 'L\'archivio è vuoto.'}</p>{!query && <a className="button" href="#/esercizi/nuovo">Scrivi il primo esercizio</a>}</div>
+        ? <div className="empty-state"><p>{filtered ? 'Nessun esercizio corrisponde alla ricerca.' : 'L\'archivio è vuoto.'}</p>{!filtered && <a className="button" href="#/esercizi/nuovo">Scrivi il primo esercizio</a>}</div>
         : <section><ul className="link-list">{state.items.map(item => <li key={item.id}><a href={exerciseHref(item.id)}>
             <strong>{item.title}</strong>
-            <span>{item.variantCount === 1 ? '1 variante' : `${item.variantCount} varianti`} · {formatDateTime(item.updatedAt)}</span>
+            <span>{KIND_NAMES[item.kind]}{item.points ? ` · ${pointsText(item.points)}` : ''} · {item.variantCount === 1 ? '1 variante' : `${item.variantCount} varianti`} · {formatDateTime(item.updatedAt)}</span>
             <span aria-hidden="true">›</span></a></li>)}</ul></section>}
   </>;
 }
 
-const emptyVariant = (): ExerciseVariant => ({ text: '', options: ['', '', '', ''], correct: 0 });
+const emptyVariant = (kind: ExerciseKind): ExerciseVariant => kind === 'OPEN'
+  ? { text: '', options: [], correct: null, solution: '' }
+  : { text: '', options: ['', '', '', ''], correct: 0, solution: null };
 
 function fieldLabel(field: string) {
   if (field === 'text') return 'Testo';
+  if (field === 'solution') return 'Soluzione';
   const option = /^options\.(\d+)$/.exec(field);
   return option ? `Risposta ${LETTERS[Number(option[1])]}` : field;
 }
 
 /** Anteprima Typst di una variante, aggiornata poco dopo l'ultima modifica. */
-export function Preview({ variant, onIssues }: { variant: ExerciseVariant; onIssues: (issues: TypstIssue[]) => void }) {
+export function Preview({ variant, onIssues, empty = 'Scrivi il testo per vedere l\'anteprima.' }: { variant: ExerciseVariant; onIssues: (issues: TypstIssue[]) => void; empty?: string }) {
   const [preview, setPreview] = useState<TypstPreview | null>(null);
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState('');
   const sequence = useRef(0);
-  const key = JSON.stringify(variant);
+  const key = JSON.stringify([variant.text, variant.options, variant.correct]);
   const report = useRef(onIssues);
   report.current = onIssues;
 
@@ -70,7 +83,7 @@ export function Preview({ variant, onIssues }: { variant: ExerciseVariant; onIss
     const current = ++sequence.current;
     setPending(true);
     const timer = setTimeout(() => {
-      graphql<{ exercisePreview: TypstPreview }>(operations.exercisePreview, { variant }).then(
+      graphql<{ exercisePreview: TypstPreview }>(operations.exercisePreview, { variant: { text: variant.text, options: variant.options, correct: variant.correct } }).then(
         data => { if (current === sequence.current) { setPreview(data.exercisePreview); setFailure(''); report.current(data.exercisePreview.errors); } },
         error => { if (current === sequence.current) setFailure(message(error, 'Anteprima non disponibile.')); },
       ).finally(() => { if (current === sequence.current) setPending(false); });
@@ -79,7 +92,7 @@ export function Preview({ variant, onIssues }: { variant: ExerciseVariant; onIss
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
-  if (!variant.text.trim()) return <div className="preview empty"><p>Scrivi il testo per vedere l'anteprima.</p></div>;
+  if (!variant.text.trim()) return <div className="preview empty"><p>{empty}</p></div>;
   return <div className={pending ? 'preview pending' : 'preview'} aria-live="polite">
     {failure && <p role="alert" className="error">{failure}</p>}
     {preview?.errors.length ? <ul className="typst-errors">{preview.errors.map((issue, index) =>
@@ -87,6 +100,39 @@ export function Preview({ variant, onIssues }: { variant: ExerciseVariant; onIss
     {/* SVG mostrato come immagine: il contenuto non entra nel DOM della pagina. */}
     {preview?.pages.map((page, index) => <img key={index} alt={`Anteprima, pagina ${index + 1}`} src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(page)}`} />)}
   </div>;
+}
+
+function OpenVariantEditor({ variant, index, count, errors, onChange, onDuplicate, onRemove }: {
+  variant: ExerciseVariant; index: number; count: number; errors: Record<string, string>;
+  onChange: (variant: ExerciseVariant) => void; onDuplicate: () => void; onRemove: () => void;
+}) {
+  const [issues, setIssues] = useState<TypstIssue[]>([]);
+  const [solutionIssues, setSolutionIssues] = useState<TypstIssue[]>([]);
+  const prefix = `variants.${index}`;
+  const solution = variant.solution ?? '';
+  return <section className="variant">
+    <div className="variant-heading"><h2>{count > 1 ? `Variante ${index + 1}` : 'Testo e soluzione'}</h2>
+      <div className="actions">
+        <button type="button" className="secondary small" onClick={onDuplicate}>Duplica variante</button>
+        {count > 1 && <button type="button" className="secondary small danger" onClick={onRemove}>Elimina variante</button>}
+      </div></div>
+    <div className="variant-body">
+      <div className="variant-fields">
+        <label>Testo<textarea className={errors[`${prefix}.text`] || issues.length ? 'typst invalid' : 'typst'} rows={8} value={variant.text} onChange={event => onChange({ ...variant, text: event.target.value })}
+          placeholder="Studiare la funzione $f(x) = x e^(-x)$." spellCheck={false} /></label>
+        {errors[`${prefix}.text`] && <p className="field-error">{errors[`${prefix}.text`]}</p>}
+      </div>
+      <Preview variant={variant} onIssues={setIssues} />
+    </div>
+    <div className="variant-body">
+      <div className="variant-fields">
+        <label>Soluzione <small>(facoltativa, non stampata nel compito)</small><textarea className={errors[`${prefix}.solution`] || solutionIssues.length ? 'typst invalid' : 'typst'} rows={8} value={solution}
+          onChange={event => onChange({ ...variant, solution: event.target.value })} spellCheck={false} /></label>
+        {errors[`${prefix}.solution`] && <p className="field-error">{errors[`${prefix}.solution`]}</p>}
+      </div>
+      <Preview variant={{ text: solution, options: [], correct: null, solution: null }} onIssues={setSolutionIssues} empty="Nessuna soluzione." />
+    </div>
+  </section>;
 }
 
 function VariantEditor({ variant, index, count, errors, onChange, onDuplicate, onRemove }: {
@@ -99,7 +145,7 @@ function VariantEditor({ variant, index, count, errors, onChange, onDuplicate, o
   const setOption = (position: number, value: string) => onChange({ ...variant, options: variant.options.map((item, current) => current === position ? value : item) });
   const removeOption = (position: number) => onChange({
     ...variant, options: variant.options.filter((_, current) => current !== position),
-    correct: variant.correct === position ? 0 : variant.correct > position ? variant.correct - 1 : variant.correct,
+    correct: variant.correct === position ? 0 : (variant.correct ?? 0) > position ? (variant.correct ?? 0) - 1 : variant.correct,
   });
   return <section className="variant">
     <div className="variant-heading"><h2>{count > 1 ? `Variante ${index + 1}` : 'Testo e risposte'}</h2>
@@ -132,12 +178,14 @@ function VariantEditor({ variant, index, count, errors, onChange, onDuplicate, o
   </section>;
 }
 
-export function ExerciseEditor({ exerciseId }: { exerciseId: string | null }) {
+export function ExerciseEditor({ exerciseId, newKind = 'CHOICE' }: { exerciseId: string | null; newKind?: ExerciseKind }) {
   const [loaded, setLoaded] = useState<Exercise | null>(null);
   const [loadError, setLoadError] = useState('');
   const [notFound, setNotFound] = useState(false);
   const [title, setTitle] = useState('');
-  const [variants, setVariants] = useState<ExerciseVariant[]>(exerciseId ? [] : [emptyVariant()]);
+  const [points, setPoints] = useState('');
+  const [variants, setVariants] = useState<ExerciseVariant[]>(exerciseId ? [] : [emptyVariant(newKind)]);
+  const kind: ExerciseKind = loaded?.kind ?? newKind;
   const [dirty, setDirty] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
@@ -155,8 +203,8 @@ export function ExerciseEditor({ exerciseId }: { exerciseId: string | null }) {
     graphql<{ exercise: Exercise }>(operations.exercise, { id: exerciseId }).then(
       data => {
         if (!active) return;
-        setLoaded(data.exercise); setTitle(data.exercise.title);
-        setVariants(data.exercise.variants.map(({ text, options, correct }) => ({ text, options, correct })));
+        setLoaded(data.exercise); setTitle(data.exercise.title); setPoints(data.exercise.points ?? '');
+        setVariants(data.exercise.variants.map(({ text, options, correct, solution }) => ({ text, options, correct, solution })));
         setDirty(false);
       },
       failure => { if (active) { const text = message(failure, 'Caricamento non riuscito.'); if (/non trovato/i.test(text)) setNotFound(true); else setLoadError(text); } },
@@ -178,7 +226,8 @@ export function ExerciseEditor({ exerciseId }: { exerciseId: string | null }) {
     event.preventDefault();
     setPending(true); setError(''); setErrors({}); setNotice('');
     try {
-      const data = await graphql<{ saveExercise: MutationResult<{ exercise: Exercise | null }> }>(operations.saveExercise, { input: { id: exerciseId, title, variants } });
+      const input = { id: exerciseId, title, variants, kind, points: kind === 'OPEN' ? points : null };
+      const data = await graphql<{ saveExercise: MutationResult<{ exercise: Exercise | null }> }>(operations.saveExercise, { input });
       const result = data.saveExercise;
       if (result.errors.length) {
         setErrors(Object.fromEntries(result.errors.map(item => [item.field, item.message])));
@@ -189,7 +238,7 @@ export function ExerciseEditor({ exerciseId }: { exerciseId: string | null }) {
       setDirty(false);
       setNotice('Esercizio salvato.');
       if (!exerciseId) { justCreated = result.exercise.id; window.location.replace(exerciseHref(result.exercise.id)); }
-      else { setLoaded(result.exercise); setTitle(result.exercise.title); }
+      else { setLoaded(result.exercise); setTitle(result.exercise.title); setPoints(result.exercise.points ?? ''); }
     } catch (failure) { setError(message(failure, 'Salvataggio non riuscito.')); }
     finally { setPending(false); }
   }
@@ -205,20 +254,25 @@ export function ExerciseEditor({ exerciseId }: { exerciseId: string | null }) {
     } catch (failure) { setError(message(failure, 'Eliminazione non riuscita.')); setPending(false); }
   }
 
+  const EditorFor = kind === 'OPEN' ? OpenVariantEditor : VariantEditor;
   if (notFound) return <NotFound text="Esercizio non trovato." />;
   if (loadError) return <><a className="back" href="#/esercizi">‹ Esercizi</a><LoadError text={loadError} onRetry={() => setRevision(value => value + 1)} /></>;
   if (exerciseId && !loaded) return <p role="status">Caricamento…</p>;
 
   return <form onSubmit={save} className="exercise-editor">
     <a className="back" href="#/esercizi" onClick={leave}>‹ Esercizi</a>
-    <div className="page-heading"><div><h1>{exerciseId ? title || 'Esercizio' : 'Nuovo esercizio'}</h1>
+    <div className="page-heading"><div><h1>{exerciseId ? title || 'Esercizio' : `Nuovo esercizio a ${kind === 'OPEN' ? 'risposta aperta' : 'risposta multipla'}`}</h1>
+      <p className="kind-label">{KIND_NAMES[kind]}</p>
       <p>Testi in <a href="https://typst.app/docs/reference/math/" target="_blank" rel="noreferrer">Typst</a>: formule tra <code>$…$</code>, per esempio <code>$sqrt(2)$</code>, <code>$integral_0^1 f(x) dif x$</code>. Pacchetti disponibili: <code>@preview/cetz:0.5.3</code>, <code>@preview/cetz-plot:0.1.4</code>.</p></div></div>
-    <label>Titolo<input value={title} onChange={event => { setTitle(event.target.value); setDirty(true); setNotice(''); }} required maxLength={200} autoFocus={!exerciseId} placeholder="Limite notevole" className={errors.title ? 'invalid' : undefined} /></label>
-    {variants.map((variant, index) => <VariantEditor key={index} variant={variant} index={index} count={variants.length} errors={errors}
+    <div className="title-row">
+      <label>Titolo<input value={title} onChange={event => { setTitle(event.target.value); setDirty(true); setNotice(''); }} required maxLength={200} autoFocus={!exerciseId} placeholder={kind === 'OPEN' ? 'Studio di funzione' : 'Limite notevole'} className={errors.title ? 'invalid' : undefined} /></label>
+      {kind === 'OPEN' && <label>Punteggio massimo (facoltativo)<input value={points} onChange={event => { setPoints(event.target.value); setDirty(true); setNotice(''); }} inputMode="decimal" placeholder="8" className={errors.points ? 'invalid' : undefined} /></label>}
+    </div>
+    {variants.map((variant, index) => <EditorFor key={index} variant={variant} index={index} count={variants.length} errors={errors}
       onChange={next => change(variants.map((item, current) => current === index ? next : item))}
       onDuplicate={() => change([...variants.slice(0, index + 1), { ...variant, options: [...variant.options] }, ...variants.slice(index + 1)])}
       onRemove={() => { if (window.confirm(`Eliminare la variante ${index + 1}?`)) change(variants.filter((_, current) => current !== index)); }} />)}
-    <button type="button" className="secondary" onClick={() => change([...variants, emptyVariant()])}>+ Variante</button>
+    <button type="button" className="secondary" onClick={() => change([...variants, emptyVariant(kind)])}>+ Variante</button>
     <div className="save-bar">
       {error && <p role="alert" className="error">{error}</p>}
       <span role="status" className="notice">{pending ? 'Salvataggio…' : notice || (dirty ? 'Modifiche non salvate' : '')}</span>

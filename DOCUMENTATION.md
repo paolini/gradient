@@ -18,8 +18,9 @@ Sono implementati:
 - caricamento di un CSV in una tabella esistente, con aggiunta delle matricole nuove e aggiornamento dell'anagrafica di quelle presenti;
 - colonne personalizzate di tipo flag, voto e testo, con modifica delle celle nella griglia da tastiera, comprese le colonne anagrafiche;
 - viste personali con nome: ordine e visibilità delle colonne, ordinamento delle righe;
-- archivio personale degli esercizi a risposta multipla, con varianti, testi Typst, risposta corretta, ricerca e anteprima;
+- archivio personale degli esercizi a risposta multipla e a risposta aperta, con varianti, testi Typst, risposta corretta o soluzione, punteggio degli esercizi aperti, ricerca e anteprima;
 - preparazione dei compiti a risposta multipla nel corso, con esercizi copiati dall'archivio, schema di punteggio e generazione dei codici compito, personali o anonimi, con chiave di correzione, e stampa in PDF con un foglio per codice;
+- compiti con due esercizi a risposta aperta, stampati su un A3 fronte-retro piegato a libretto, con codici facoltativi;
 - token API personali per l'accesso programmatico a GraphQL, con permessi completi o in sola lettura;
 - storico delle modifiche e delle eliminazioni nelle tabelle dei corsi, memorizzato nel database e non ancora consultabile dall'interfaccia.
 
@@ -186,7 +187,7 @@ Proposta approvata nelle linee generali, con dettagli da definire durante l'impl
 - la ricerca considera titolo, testi e risposte; più parole devono comparire tutte;
 - salvare un esercizio sostituisce tutte le sue varianti; eliminarlo non modificherà i compiti già preparati, che ne conserveranno una copia.
 
-È implementata la preparazione del compito (sezione «Compiti a risposta multipla» della pagina del corso):
+È implementata la preparazione del compito (sezione «Compiti» della pagina del corso):
 
 - il compito ha un titolo, una data facoltativa senza orario, un tempo a disposizione facoltativo in minuti e uno schema di punteggio per risposta giusta, sbagliata e vuota, predefinito 1, 0, 0; i punteggi sono decimali esatti, anche negativi, e restano modificabili dopo la generazione dei codici;
 - gli esercizi si aggiungono scegliendoli dall'archivio, che ne copia titolo e tutte le varianti. Un esercizio d'archivio compare al più una volta per compito. La copia non cambia se l'esercizio d'archivio viene modificato o eliminato; finché il compito non ha codici, può essere ricopiata dalla versione attuale («Aggiorna»);
@@ -209,7 +210,29 @@ Proposta approvata nelle linee generali, con dettagli da definire durante l'impl
 - le domande seguono su due colonne, nell'ordine del codice, separate da una riga orizzontale, con le risposte etichettate A, B, C… nell'ordine permutato. Un esercizio non viene diviso tra le colonne, salvo che sia più alto di una colonna;
 - se il compito di almeno un codice non sta nel foglio, il PDF non viene prodotto e il messaggio elenca i codici interessati; gli errori Typst indicano esercizio, variante e campo, oppure l'intestazione.
 
-Il modello di stampa è unico e non ancora personalizzabile; la personalizzazione potrà servire in futuro.
+Il modello di stampa descritto sopra è quello «A4 risposta multipla». Ogni compito sceglie il proprio modello di stampa nelle impostazioni; i modelli non sono ancora personalizzabili.
+
+### Esercizi a risposta aperta e modello A3
+
+Decisioni concordate il 6 dicembre 2026, implementate:
+
+- l'archivio contiene due tipi di esercizio, **a risposta multipla** e **a risposta aperta**. Il tipo si sceglie alla creazione («+ Risposta multipla», «+ Risposta aperta») e poi non cambia; l'elenco si può filtrare per tipo;
+- l'esercizio aperto ha un titolo, un punteggio massimo facoltativo (decimale, maggiore di zero) e da 1 a 20 varianti; ogni variante ha un testo Typst obbligatorio e una soluzione Typst facoltativa, entrambi con anteprima. La soluzione non viene stampata nel compito; la ricerca la considera;
+- un compito può contenere esercizi dei due tipi. Nella composizione dei codici si permutano soltanto gli esercizi a risposta multipla e le loro risposte; gli esercizi aperti seguono nell'ordine del compito, con la variante scelta dal codice in modo bilanciato. La chiave di correzione e la lettura ottica considerano soltanto le domande a risposta multipla: gli esercizi aperti non hanno caselle;
+- la copia nel compito conserva tipo, punteggio e soluzioni;
+- il modello di stampa del compito è «A4 risposta multipla» (predefinito) oppure «A3 due esercizi aperti». Il modello A4 rifiuta la stampa se il compito contiene esercizi aperti; il modello A3 richiede esattamente due esercizi aperti e nessuno a risposta multipla. Le scansioni non si applicano al modello A3, la cui pagina non mostra la sezione della lettura ottica.
+
+Il modello **A3 due esercizi aperti** stampa per ogni codice un A3 fronte-retro da piegare a metà, cioè quattro facciate A4:
+
+- pagina 1: in testa corso, data, titolo, cognome, nome e matricola (stampati nei compiti personali, da compilare negli altri), il codice se c'è, il tempo a disposizione e l'intestazione facoltativa del compito per brevi istruzioni; il resto è spazio per lo svolgimento dell'esercizio 2;
+- pagina 2: «Esercizio 1», con il punteggio se indicato (per esempio «Esercizio 1 (8 punti)»), e il testo; lo svolgimento prosegue nella pagina 3;
+- pagina 4: «Esercizio 2» con punteggio e testo; lo svolgimento prosegue nella pagina 1;
+- ogni pagina riporta in basso il codice, se c'è, e il numero di pagina;
+- i codici sono facoltativi: con i codici, personali o anonimi come per la risposta multipla, si stampa un libretto per codice; senza codici si stampa un solo libretto uguale per tutti, con la prima variante di ogni esercizio;
+- alla stampa si sceglie il formato: **A3 già imposto**, due pagine A3 orizzontali per codice (fronte con le pagine 4 e 1, retro con le pagine 2 e 3, da stampare fronte-retro sul lato corto), oppure **quattro pagine A4 in ordine**, lasciando l'impaginazione a libretto alla stampante;
+- se un testo non sta nella sua pagina il PDF non viene prodotto e il messaggio indica la pagina.
+
+Restano rinviati un modello A3 più generale (da uno a quattro esercizi, eventualmente misti), la stampa delle soluzioni per il docente e la stampa di compiti misti.
 
 Restano da definire per i passi successivi il collegamento tra codici personali e righe quando la tabella cambia, e l'eventuale posizione fissa di singoli esercizi nel foglio.
 

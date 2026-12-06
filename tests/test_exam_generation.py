@@ -113,3 +113,45 @@ def test_print_reports_typst_errors_by_fragment():
     with pytest.raises(TypstRenderError) as error:
         render_exam_pdf(data, files)
     assert error.value.issues[0].field == "header"
+
+
+OPEN_EXERCISES = [
+    ExerciseCopy("x", [{"text": "Primo aperto", "options": [], "correct": None, "solution": "Soluzione"}], False, "open"),
+    ExerciseCopy("a", [variant(4, 0)], False),
+    ExerciseCopy("y", [{"text": "Secondo aperto", "options": [], "correct": None}, {"text": "Variante", "options": [], "correct": None}], False, "open"),
+    ExerciseCopy("b", [variant(3, 1)], False),
+]
+
+
+def test_open_exercises_follow_in_exam_order_and_have_no_key():
+    layouts = generate_layouts(OPEN_EXERCISES, 40, random.Random(5))
+    assert len({tuple(item["exercise"] for item in layout[:2]) for layout in layouts}) == 2
+    for layout in layouts:
+        assert [item["exercise"] for item in layout[2:]] == ["x", "y"]
+        assert all(item["options"] == [] for item in layout[2:])
+        key = answer_key(layout, {exercise.id: exercise for exercise in OPEN_EXERCISES})
+        assert len(key) == 2
+    assert Counter(layout[3]["variant"] for layout in layouts) == {0: 20, 1: 20}
+
+
+def test_open_a3_booklet_pdf_and_overflow():
+    import pypdfium2
+    from gradient.exams import PrintSheet, open_print_document
+    from gradient.typst_render import OPEN_TEMPLATE, render_exam_pdf
+    pair = [OPEN_EXERCISES[0], OPEN_EXERCISES[2]]
+    items = [{"exercise": "x", "variant": 0, "options": []}, {"exercise": "y", "variant": 1, "options": []}]
+    sheets = [PrintSheet(101, "Rossi", "Ada", "123", items), PrintSheet(None, None, None, None, items)]
+    titles = {"x": "Primo", "y": "Secondo"}
+    data, files, labels = open_print_document("Analisi", "Scritto", "15/01/2027", "Istruzioni.", pair, titles, {"x": "8", "y": None}, sheets, duration=90)
+    assert '"points": "8 punti"' in data and files["x2v2"] == "Variante" and labels["header"] == "intestazione"
+    pdf, summary, bubbles = render_exam_pdf(data, files, OPEN_TEMPLATE)
+    document = pypdfium2.PdfDocument(pdf)
+    # Due fogli A3 orizzontali per studente: fronte (4|1) e retro (2|3).
+    assert summary == [] and bubbles == [] and len(document) == 4
+    assert round(document[0].get_width() / 72 * 25.4) == 420 and round(document[0].get_height() / 72 * 25.4) == 297
+    data, files, _ = open_print_document("Analisi", "Scritto", "", "", pair, titles, {}, sheets[:1], paper="a4")
+    document = pypdfium2.PdfDocument(render_exam_pdf(data, files, OPEN_TEMPLATE)[0])
+    assert len(document) == 4 and round(document[0].get_width() / 72 * 25.4) == 210
+    long = [ExerciseCopy("x", [{"text": "Testo molto lungo. " * 1500, "options": [], "correct": None}], False, "open"), OPEN_EXERCISES[2]]
+    data, files, _ = open_print_document("Analisi", "Scritto", "", "", long, titles, {}, sheets[:1])
+    assert render_exam_pdf(data, files, OPEN_TEMPLATE)[1] == [{"code": 101, "page": 2}]

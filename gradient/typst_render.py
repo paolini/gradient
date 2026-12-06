@@ -21,6 +21,7 @@ TIMEOUT_SECONDS = 20
 # La stampa compila tutti i fogli del compito in un solo documento.
 PRINT_TIMEOUT_SECONDS = 180
 EXAM_TEMPLATE = Path(__file__).parent / "exam_template.typ"
+OPEN_TEMPLATE = Path(__file__).parent / "exam_open_a3.typ"
 FILE_PATTERN = re.compile(r"(\w+)\.typ:(\d+):(\d+)")
 # Il processo occupa 50-90 MB: si chiude dopo un periodo di inattività e si ricrea quando serve.
 IDLE_SECONDS = 300
@@ -196,7 +197,7 @@ def render_variant(text: str, options: list[str], correct: int | None) -> list[s
     return result
 
 
-def _compile_exam(data: str, files: dict[str, str]) -> tuple[str, object]:
+def _compile_exam(data: str, files: dict[str, str], template: str = str(EXAM_TEMPLATE)) -> tuple[str, object]:
     """Compila il PDF del compito; restituisce anche le pagine occupate da ogni codice e le
     coordinate delle caselle, per la lettura ottica, ricavate dalla stessa compilazione."""
     import json
@@ -208,7 +209,7 @@ def _compile_exam(data: str, files: dict[str, str]) -> tuple[str, object]:
             (root / f"{name}.typ").write_text(content, encoding="utf-8")
         (root / "data.json").write_text(data, encoding="utf-8")
         main = root / "main.typ"
-        main.write_text(EXAM_TEMPLATE.read_text(encoding="utf-8"), encoding="utf-8")
+        main.write_text(Path(template).read_text(encoding="utf-8"), encoding="utf-8")
         local = root / "local-packages"
         local.mkdir()
         try:
@@ -230,14 +231,15 @@ def _compile_exam(data: str, files: dict[str, str]) -> tuple[str, object]:
     return "ok", (pdf, summary, bubbles)
 
 
-def render_exam_pdf(data: str, files: dict[str, str]) -> tuple[bytes, list[dict], list[dict]]:
-    """PDF, pagine per codice e coordinate delle caselle (vedi exam_bubbles).
+def render_exam_pdf(data: str, files: dict[str, str], template: Path = EXAM_TEMPLATE) -> tuple[bytes, list[dict], list[dict]]:
+    """PDF, riepilogo <summary> del modello e coordinate delle caselle (vedi exam_bubbles).
 
-    files associa a ogni nome di frammento il testo Typst; i nomi tornano nel campo degli errori."""
+    files associa a ogni nome di frammento il testo Typst; i nomi tornano nel campo degli errori.
+    Il modello A4 riassume le pagine occupate da ogni codice, quello A3 le pagine che sforano."""
     issues = [issue for name, content in files.items() for issue in check_imports(content, name)]
     if issues:
         raise TypstRenderError(issues)
-    status, result = worker.run(_compile_exam, data, files, timeout=PRINT_TIMEOUT_SECONDS)
+    status, result = worker.run(_compile_exam, data, files, str(template), timeout=PRINT_TIMEOUT_SECONDS)
     if status == "error":
         raise TypstRenderError([TypstIssue(**issue) for issue in result])
     return result

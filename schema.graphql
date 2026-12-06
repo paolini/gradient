@@ -255,6 +255,7 @@ type Exam {
   Annerire le altre caselle corregge la risposta, annerirle tutte la annulla.
   """
   complementCorrection: Boolean!
+  template: ExamTemplate!
   createdAt: DateTime!
   updatedAt: DateTime!
   exercises: [ExamExercise!]!
@@ -282,6 +283,8 @@ type ExamExercise {
   """Esercizio d'archivio da cui è stata fatta la copia, se esiste ancora."""
   sourceId: ID
   title: String!
+  kind: ExerciseKind!
+  points: String
 
   """Risposte stampate nell'ordine scritto, senza permutazione."""
   fixedOptions: Boolean!
@@ -337,20 +340,44 @@ type ExamSummary {
   codeCount: Int!
 }
 
+"""Modello di stampa del compito."""
+enum ExamTemplate {
+  """
+  Risposta multipla: un foglio A4 solo fronte per codice, con griglia per la lettura ottica.
+  """
+  A4
+
+  """Due esercizi aperti: un A3 fronte-retro piegato a libretto per codice."""
+  A3
+}
+
 type ExamVariant {
   text: String!
   options: [String!]!
 
-  """Indice della risposta corretta nell'ordine scritto, da 0."""
-  correct: Int!
+  """
+  Indice della risposta corretta nell'ordine scritto, da 0; null negli esercizi aperti.
+  """
+  correct: Int
+  solution: String
 }
 
 type Exercise {
   id: ID!
   title: String!
+  kind: ExerciseKind!
+
+  """Punteggio massimo degli esercizi aperti, facoltativo."""
+  points: String
   createdAt: DateTime!
   updatedAt: DateTime!
   variants: [ExerciseVariant!]!
+}
+
+"""Tipo di esercizio: a risposta multipla o a risposta aperta."""
+enum ExerciseKind {
+  CHOICE
+  OPEN
 }
 
 type ExerciseResult {
@@ -361,6 +388,8 @@ type ExerciseResult {
 type ExerciseSummary {
   id: ID!
   title: String!
+  kind: ExerciseKind!
+  points: String
   updatedAt: DateTime!
   variantCount: Int!
 }
@@ -371,17 +400,31 @@ type ExerciseVariant {
   """Testo della domanda in Typst."""
   text: String!
 
-  """Risposte in Typst, nell'ordine base (A, B, C…)."""
+  """
+  Risposte in Typst, nell'ordine base (A, B, C…); vuoto negli esercizi aperti.
+  """
   options: [String!]!
 
-  """Indice della risposta corretta, da 0."""
-  correct: Int!
+  """Indice della risposta corretta, da 0; null negli esercizi aperti."""
+  correct: Int
+
+  """
+  Soluzione in Typst, facoltativa, soltanto negli esercizi aperti; non viene stampata nel compito.
+  """
+  solution: String
 }
 
 input ExerciseVariantInput {
   text: String!
-  options: [String!]!
-  correct: Int!
+
+  """Vuoto negli esercizi aperti."""
+  options: [String!]! = []
+
+  """Obbligatorio negli esercizi a risposta multipla."""
+  correct: Int = null
+
+  """Soltanto negli esercizi aperti."""
+  solution: String = null
 }
 
 type FieldError {
@@ -528,7 +571,7 @@ type Query {
   """
   Esercizi dell'archivio personale, dal più recente; la ricerca considera titolo, testi e risposte.
   """
-  exercises(search: String = null): [ExerciseSummary!]!
+  exercises(search: String = null, kind: ExerciseKind = null): [ExerciseSummary!]!
   exercise(id: ID!): Exercise!
 
   """Compila in SVG una variante non ancora salvata, per l'anteprima."""
@@ -589,6 +632,14 @@ input SaveExerciseInput {
   id: ID = null
   title: String!
   variants: [ExerciseVariantInput!]!
+
+  """Tipo, scelto alla creazione (predefinito CHOICE); poi non cambia."""
+  kind: ExerciseKind = null
+
+  """
+  Punteggio massimo, soltanto negli esercizi aperti; assente o vuoto per nessun punteggio. Il salvataggio sostituisce tutto l'esercizio.
+  """
+  points: String = null
 }
 
 input SaveViewInput {
@@ -739,6 +790,9 @@ input UpdateExamInput {
 
   """Assente per lasciarla invariata."""
   complementCorrection: Boolean = null
+
+  """Assente per lasciarlo invariato."""
+  template: ExamTemplate = null
 }
 
 type User {

@@ -15,7 +15,7 @@ from strawberry.types.graphql import OperationType
 
 from gradient.cells import GradeScale as GradeScaleData, format_decimal, format_flag, format_grade
 from gradient.database import database_error_details
-from gradient.exams import ExerciseCopy, answer_key
+from gradient.exams import answer_key, copy_of
 from gradient.csv_import import FIELDS, Mapping, preview_csv
 from gradient.services import InputError, sheet_score
 from gradient.typst_render import TypstRenderError, render_variant
@@ -508,18 +508,33 @@ async def mutate(operation, result_type, field, convert):
         raise error_type("Impossibile salvare i dati. Verificare la connessione e le migrazioni.", extensions={"code": "DATABASE_ERROR"}) from None
 
 
+@strawberry.enum(description="Tipo di esercizio: a risposta multipla o a risposta aperta.")
+class ExerciseKind(Enum):
+    CHOICE = "choice"
+    OPEN = "open"
+
+
+@strawberry.enum(description="Modello di stampa del compito.")
+class ExamTemplate(Enum):
+    A4 = strawberry.enum_value("a4", description="Risposta multipla: un foglio A4 solo fronte per codice, con griglia per la lettura ottica.")
+    A3 = strawberry.enum_value("a3", description="Due esercizi aperti: un A3 fronte-retro piegato a libretto per codice.")
+
+
 @strawberry.type
 class ExerciseVariant:
     id: strawberry.ID
     text: str = strawberry.field(description="Testo della domanda in Typst.")
-    options: list[str] = strawberry.field(description="Risposte in Typst, nell'ordine base (A, B, C…).")
-    correct: int = strawberry.field(description="Indice della risposta corretta, da 0.")
+    options: list[str] = strawberry.field(description="Risposte in Typst, nell'ordine base (A, B, C…); vuoto negli esercizi aperti.")
+    correct: int | None = strawberry.field(description="Indice della risposta corretta, da 0; null negli esercizi aperti.")
+    solution: str | None = strawberry.field(description="Soluzione in Typst, facoltativa, soltanto negli esercizi aperti; non viene stampata nel compito.")
 
 
 @strawberry.type
 class Exercise:
     id: strawberry.ID
     title: str
+    kind: ExerciseKind
+    points: str | None = strawberry.field(description="Punteggio massimo degli esercizi aperti, facoltativo.")
     created_at: datetime
     updated_at: datetime
     variants: list[ExerciseVariant]
@@ -529,6 +544,8 @@ class Exercise:
 class ExerciseSummary:
     id: strawberry.ID
     title: str
+    kind: ExerciseKind
+    points: str | None
     updated_at: datetime
     variant_count: int
 
@@ -542,8 +559,9 @@ class ExerciseResult:
 @strawberry.input
 class ExerciseVariantInput:
     text: str
-    options: list[str]
-    correct: int
+    options: list[str] = strawberry.field(default_factory=list, description="Vuoto negli esercizi aperti.")
+    correct: int | None = strawberry.field(default=None, description="Obbligatorio negli esercizi a risposta multipla.")
+    solution: str | None = strawberry.field(default=None, description="Soltanto negli esercizi aperti.")
 
 
 @strawberry.input
@@ -551,6 +569,8 @@ class SaveExerciseInput:
     id: strawberry.ID | None = strawberry.field(default=None, description="Assente per creare un nuovo esercizio.")
     title: str
     variants: list[ExerciseVariantInput]
+    kind: ExerciseKind | None = strawberry.field(default=None, description="Tipo, scelto alla creazione (predefinito CHOICE); poi non cambia.")
+    points: str | None = strawberry.field(default=None, description="Punteggio massimo, soltanto negli esercizi aperti; assente o vuoto per nessun punteggio. Il salvataggio sostituisce tutto l'esercizio.")
 
 
 @strawberry.type
@@ -570,15 +590,21 @@ class TypstPreview:
 def exercise_type(pair):
     exercise, variants = pair
     return Exercise(
-        id=strawberry.ID(exercise.id), title=exercise.title, created_at=exercise.created_at, updated_at=exercise.updated_at,
-        variants=[ExerciseVariant(id=strawberry.ID(variant.id), text=variant.text, options=list(variant.options), correct=variant.correct) for variant in variants],
+        id=strawberry.ID(exercise.id), title=exercise.title, kind=ExerciseKind(exercise.kind), points=optional_decimal(exercise.points),
+        created_at=exercise.created_at, updated_at=exercise.updated_at,
+        variants=[ExerciseVariant(id=strawberry.ID(variant.id), text=variant.text, options=list(variant.options), correct=variant.correct,
+                                  solution=variant.solution) for variant in variants],
     )
+
+
+def optional_decimal(value) -> str | None:
+    return format_decimal(value) if value is not None else None
 
 
 async def preview_variant(variant: ExerciseVariantInput) -> TypstPreview:
     if len(variant.text) > 20000 or len(variant.options) > 10 or any(len(option) > 5000 for option in variant.options):
         return TypstPreview(pages=[], errors=[TypstIssue(field="text", message="Testo troppo lungo per l'anteprima.", line=None, column=None)])
-    correct = variant.correct if 0 <= variant.correct < len(variant.options) else None
+    correct = variant.correct if variant.correct is not None and 0 <= variant.correct < len(variant.options) else None
     try:
         pages = await to_thread.run_sync(lambda: render_variant(variant.text, list(variant.options), correct))
     except TypstRenderError as error:
@@ -590,7 +616,8 @@ async def preview_variant(variant: ExerciseVariantInput) -> TypstPreview:
 class ExamVariant:
     text: str
     options: list[str]
-    correct: int = strawberry.field(description="Indice della risposta corretta nell'ordine scritto, da 0.")
+    correct: int | None = strawberry.field(description="Indice della risposta corretta nell'ordine scritto, da 0; null negli esercizi aperti.")
+    solution: str | None
 
 
 @strawberry.type
@@ -598,6 +625,8 @@ class ExamExercise:
     id: strawberry.ID
     source_id: strawberry.ID | None = strawberry.field(description="Esercizio d'archivio da cui è stata fatta la copia, se esiste ancora.")
     title: str
+    kind: ExerciseKind
+    points: str | None
     fixed_options: bool = strawberry.field(description="Risposte stampate nell'ordine scritto, senza permutazione.")
     variants: list[ExamVariant]
 
@@ -633,6 +662,7 @@ class Exam:
     date: Date | None
     duration_minutes: int | None = strawberry.field(description="Tempo a disposizione in minuti.")
     complement_correction: bool = strawberry.field(description="Annerire le altre caselle corregge la risposta, annerirle tutte la annulla.")
+    template: ExamTemplate
     created_at: datetime
     updated_at: datetime
     exercises: list[ExamExercise]
@@ -679,6 +709,7 @@ class UpdateExamInput:
     date: Date | None = strawberry.field(default=strawberry.UNSET, description="Assente per lasciarla invariata, null per toglierla.")
     duration_minutes: int | None = strawberry.field(default=strawberry.UNSET, description="Assente per lasciarlo invariato, null per toglierlo.")
     complement_correction: bool | None = strawberry.field(default=None, description="Assente per lasciarla invariata.")
+    template: ExamTemplate | None = strawberry.field(default=None, description="Assente per lasciarlo invariato.")
 
 
 @strawberry.input
@@ -714,14 +745,15 @@ def given(value):
 
 def exam_type(data):
     exam = data.exam
-    copies = {item.id: ExerciseCopy(item.id, item.variants, item.fixed_options) for item in data.exercises}
+    copies = {item.id: copy_of(item) for item in data.exercises}
     return Exam(
         id=strawberry.ID(exam.id), course_id=strawberry.ID(exam.course_id), title=exam.title,
         points_correct=format_decimal(exam.points_correct), points_wrong=format_decimal(exam.points_wrong),
-        points_blank=format_decimal(exam.points_blank), header=exam.header or "", date=exam.date, duration_minutes=exam.duration_minutes, complement_correction=exam.complement_correction, created_at=exam.created_at, updated_at=exam.updated_at,
+        points_blank=format_decimal(exam.points_blank), header=exam.header or "", date=exam.date, duration_minutes=exam.duration_minutes, complement_correction=exam.complement_correction, template=ExamTemplate(exam.template), created_at=exam.created_at, updated_at=exam.updated_at,
         exercises=[ExamExercise(
             id=strawberry.ID(item.id), source_id=strawberry.ID(item.source_id) if item.source_id else None, title=item.title,
-            fixed_options=item.fixed_options, variants=[ExamVariant(text=v["text"], options=list(v["options"]), correct=v["correct"]) for v in item.variants],
+            kind=ExerciseKind(item.kind), points=optional_decimal(item.points), fixed_options=item.fixed_options,
+            variants=[ExamVariant(text=v["text"], options=list(v["options"]), correct=v["correct"], solution=v.get("solution")) for v in item.variants],
         ) for item in data.exercises],
         codes=[ExamCode(
             id=strawberry.ID(code.id), code=code.code, personal=code.first_name is not None, matricola=code.matricola,
@@ -890,9 +922,10 @@ class Query:
         return [column_type(column) for column in await execute(info.context["store"].columns(str(table_id)))]
 
     @strawberry.field(description="Esercizi dell'archivio personale, dal più recente; la ricerca considera titolo, testi e risposte.")
-    async def exercises(self, info: Info, search: str | None = None) -> list[ExerciseSummary]:
-        rows = await execute(info.context["store"].exercises(search))
-        return [ExerciseSummary(id=strawberry.ID(exercise.id), title=exercise.title, updated_at=exercise.updated_at, variant_count=count) for exercise, count in rows]
+    async def exercises(self, info: Info, search: str | None = None, kind: ExerciseKind | None = None) -> list[ExerciseSummary]:
+        rows = await execute(info.context["store"].exercises(search, kind.value if kind else None))
+        return [ExerciseSummary(id=strawberry.ID(exercise.id), title=exercise.title, kind=ExerciseKind(exercise.kind), points=optional_decimal(exercise.points),
+                                updated_at=exercise.updated_at, variant_count=count) for exercise, count in rows]
 
     @strawberry.field
     async def exercise(self, info: Info, id: strawberry.ID) -> Exercise:
@@ -1020,8 +1053,9 @@ class Mutation:
 
     @strawberry.mutation
     async def save_exercise(self, info: Info, input: SaveExerciseInput) -> ExerciseResult:
-        variants = [{"text": variant.text, "options": list(variant.options), "correct": variant.correct} for variant in input.variants]
-        operation = info.context["store"].save_exercise(str(input.id) if input.id else None, input.title, variants)
+        variants = [{"text": variant.text, "options": list(variant.options), "correct": variant.correct, "solution": variant.solution} for variant in input.variants]
+        operation = info.context["store"].save_exercise(str(input.id) if input.id else None, input.title, variants,
+                                                        input.kind.value if input.kind else None, input.points)
         return await mutate(operation, ExerciseResult, "exercise", exercise_type)
 
     @strawberry.mutation
@@ -1045,7 +1079,7 @@ class Mutation:
         operation = info.context["store"].update_exam(str(input.id), input.title, input.points_correct, input.points_wrong, input.points_blank, input.header,
             date=given(input.date), clear_date=input.date is None,
             duration=given(input.duration_minutes), clear_duration=input.duration_minutes is None,
-            complement_correction=input.complement_correction)
+            complement_correction=input.complement_correction, template=input.template.value if input.template else None)
         return await mutate(operation, ExamResult, "exam", exam_type)
 
     @strawberry.mutation
