@@ -33,6 +33,17 @@ class GradientGraphQLRouter(GraphQLRouter):
             'const defaultHeaders = {"X-Gradient-Request": "1"};', 1)
 
 
+class FrontendFiles(StaticFiles):
+    """Frontend statico: index.html si riconvalida a ogni visita, così dopo un aggiornamento il
+    browser carica subito i nuovi asset, che hanno un hash nel nome e restano in cache."""
+
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        if response.media_type == "text/html":
+            response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings()
 
@@ -78,7 +89,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(GradientGraphQLRouter(schema, context_getter=context, allow_queries_via_get=False), prefix="/graphql")
     frontend = Path(__file__).resolve().parents[1] / "frontend" / "dist"
     if frontend.is_dir():
-        application.mount("/", StaticFiles(directory=frontend, html=True), name="frontend")
+        application.mount("/", FrontendFiles(directory=frontend, html=True), name="frontend")
     return application
 
 

@@ -156,6 +156,7 @@ label.check small { color: #71817d; font-weight: 400; }
 .topbar-nav a[aria-current="page"] { color: white; background: rgba(255,255,255,.14); }
 .topbar-nav .topbar-brand { color: white; padding-left: 0; margin-right: 14px; font-size: 20px; }
 .topbar-nav .topbar-brand:hover { background: transparent; }
+.topbar-version { font-size: 12px; font-weight: 400; letter-spacing: 0; opacity: .7; }
 
 /* Archivio ed editor degli esercizi */
 a.button { display: inline-block; padding: 11px 16px; border-radius: 6px; background: #21634f; color: white; font-weight: 600; text-decoration: none; white-space: nowrap; }

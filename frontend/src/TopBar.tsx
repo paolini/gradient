@@ -38,7 +38,7 @@ export default function TopBar({ user, pending, onLogout }: { user: User; pendin
   return <header className="topbar">
     <div className="topbar-inner">
       <nav className="topbar-nav" aria-label="Sezioni">
-        <a className="topbar-brand" href="#/">Gradient</a>
+        <a className="topbar-brand" href="#/">Gradient <span className="topbar-version">v{__APP_VERSION__}</span></a>
         <a href="#/" aria-current={section === 'courses' ? 'page' : undefined}>Corsi</a>
         <a href="#/esercizi" aria-current={section === 'exercises' ? 'page' : undefined}>Esercizi</a>
       </nav>

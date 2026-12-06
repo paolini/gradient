@@ -21,6 +21,9 @@ def test_frontend_and_api_routes_remain_separate(tmp_path, monkeypatch, built):
         assert client.get('/').status_code == (200 if built else 404)
         if built:
             assert 'Gradient' in client.get('/').text
+            assert client.get('/').headers['cache-control'] == 'no-cache'
+            assert client.get('/index.html').headers['cache-control'] == 'no-cache'
+            assert 'cache-control' not in client.get('/assets/app.js').headers
             assert client.get('/assets/app.js').status_code == 200
         assert client.get('/assets/missing.js').status_code == 404
         assert client.get('/auth/session').json() == {'user': None, 'providers': []}
