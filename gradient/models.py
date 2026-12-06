@@ -137,33 +137,48 @@ class TableView(Base):
     last_used: Mapped[datetime] = mapped_column(DateTime().with_variant(DATETIME(fsp=6), "mysql", "mariadb"))
 
 
-class Exercise(Base):
-    """Esercizio dell'archivio personale, riutilizzabile in tutti i corsi dell'utente."""
-    __tablename__ = "exercises"
+class Revision(Base):
+    """Contenuto immutabile di un esercizio. Modificare un esercizio crea una revisione figlia:
+    le revisioni formano alberi tramite parent_id e non vengono mai modificate né eliminate."""
+    __tablename__ = "revisions"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
-    owner_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    # Revisione da cui è stata ottenuta modificandola; assente nelle radici.
+    parent_id: Mapped[str | None] = mapped_column(ForeignKey("revisions.id"), index=True)
+    author_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime().with_variant(DATETIME(fsp=6), "mysql", "mariadb"))
+    # choice (risposta multipla) oppure open (risposta aperta).
+    kind: Mapped[str] = mapped_column(String(16))
     title: Mapped[str] = mapped_column(String(200))
-    # choice (risposta multipla) oppure open (risposta aperta); non cambia dopo la creazione.
-    kind: Mapped[str] = mapped_column(String(16), default="choice", server_default="choice")
     # Punteggio massimo, soltanto per gli esercizi a risposta aperta; facoltativo.
     points: Mapped[Decimal | None] = mapped_column(Numeric(10, 4))
-    created_at: Mapped[datetime] = mapped_column(DateTime)
-    updated_at: Mapped[datetime] = mapped_column(DateTime)
+    # [{"text": ..., "options": [...], "correct": n, "solution": ...}]; negli esercizi aperti
+    # options è vuoto e correct è null, negli altri solution è null.
+    variants: Mapped[list] = mapped_column(JSON)
 
 
-class ExerciseVariant(Base):
-    """Variante di un esercizio: testo in Typst; a risposta multipla opzioni e una sola risposta
-    corretta, a risposta aperta nessuna opzione e una soluzione facoltativa."""
-    __tablename__ = "exercise_variants"
+class Container(Base):
+    """Archivio di esercizi con un criterio di accesso: personal (il suo utente), course (il
+    proprietario del corso, in seguito i docenti) o public (tutti; non ancora usato)."""
+    __tablename__ = "containers"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
-    exercise_id: Mapped[str] = mapped_column(ForeignKey("exercises.id", ondelete="CASCADE"), index=True)
-    position: Mapped[int] = mapped_column(Integer)
-    text: Mapped[str] = mapped_column(Text)
-    options: Mapped[list] = mapped_column(JSON)
-    correct: Mapped[int | None] = mapped_column(Integer)
-    solution: Mapped[str | None] = mapped_column(Text)
+    kind: Mapped[str] = mapped_column(String(16))
+    user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), unique=True)
+    course_id: Mapped[str | None] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class ContainerRef(Base):
+    """Riferimento a una revisione dentro un contenitore, come un ramo di git: è una voce
+    dell'archivio. Modificare l'esercizio sposta soltanto questo riferimento."""
+    __tablename__ = "container_refs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    container_id: Mapped[str] = mapped_column(ForeignKey("containers.id", ondelete="CASCADE"), index=True)
+    revision_id: Mapped[str] = mapped_column(ForeignKey("revisions.id"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+    updated_at: Mapped[datetime] = mapped_column(DateTime)
 
 
 class Exam(Base):
@@ -192,20 +207,14 @@ class Exam(Base):
 
 
 class ExamExercise(Base):
-    """Copia fissa di un esercizio dell'archivio: le modifiche all'archivio non la alterano."""
+    """Esercizio del compito: riferimento a una revisione nel contenitore del corso del compito.
+    L'identificativo resta stabile perché i codici compito vi fanno riferimento."""
     __tablename__ = "exam_exercises"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     exam_id: Mapped[str] = mapped_column(ForeignKey("exams.id", ondelete="CASCADE"), index=True)
     position: Mapped[int] = mapped_column(Integer)
-    # Esercizio d'origine, se esiste ancora; serve soltanto per ricopiarlo.
-    source_id: Mapped[str | None] = mapped_column(ForeignKey("exercises.id", ondelete="SET NULL"), index=True)
-    title: Mapped[str] = mapped_column(String(200))
-    kind: Mapped[str] = mapped_column(String(16), default="choice", server_default="choice")
-    points: Mapped[Decimal | None] = mapped_column(Numeric(10, 4))
-    # Varianti copiate: [{"text": ..., "options": [...], "correct": n, "solution": ...}];
-    # negli esercizi aperti options è vuoto e correct è null.
-    variants: Mapped[list] = mapped_column(JSON)
+    revision_id: Mapped[str] = mapped_column(ForeignKey("revisions.id"), index=True)
     # Le risposte restano nell'ordine scritto, per esempio con «nessuna delle precedenti».
     fixed_options: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
 

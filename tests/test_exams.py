@@ -1,4 +1,5 @@
 import os
+from datetime import datetime
 from uuid import uuid4
 
 import pytest
@@ -7,8 +8,9 @@ from sqlalchemy import delete, func, select
 
 from gradient.app import create_app
 from gradient.auth import COOKIE, save_login
-from gradient.models import Course, CourseTable, ExamPrint, LoginSession, StudentRow, User, HistoryEntry
-from gradient.services import Store, digest
+from gradient.models import ContainerRef, Course, CourseTable, ExamPrint, LoginSession, StudentRow, User, HistoryEntry
+from gradient.services import InputError, Store, digest
+from revision_cleanup import delete_user_exercises
 
 pytestmark = [
     pytest.mark.database,
@@ -50,6 +52,7 @@ def users():
                 # Compiti, esercizi copiati e codici sono eliminati in cascata con il corso.
                 await session.execute(delete(HistoryEntry).where(HistoryEntry.course_id.in_(courses)))
                 await session.execute(delete(Course).where(Course.owner_id.in_(ids)))
+                await delete_user_exercises(session, ids)
                 await session.execute(delete(LoginSession).where(LoginSession.user_id.in_(ids)))
                 await session.execute(delete(User).where(User.subject == subject))
         try:
@@ -384,3 +387,122 @@ def test_open_exercises_and_a3_print(users):
     gql(client, f"mutation($id: ID!) {{ deleteExamCodes(examId: $id) {{ {RESULT} }} }}", id=exam_id)
     add_exercises(client, exam_id, [choice_id])
     assert client.get(url).json()["code"] == "TEMPLATE_MISMATCH"
+
+
+async def link_to_personal(client, user_id, revision_id):
+    """Simula il collegamento, non ancora disponibile, di una revisione altrui all'archivio personale."""
+    store = Store(client.app.state.store.database, user_id)
+    async with store.sessions.begin() as session:
+        container = await store.personal_container(session, create=True)
+        ref = ContainerRef(id=str(uuid4()), container_id=container.id, revision_id=revision_id,
+                           created_at=datetime(2026, 12, 6), updated_at=datetime(2026, 12, 6))
+        session.add(ref)
+    return ref.id
+
+
+def choice(text, options=("a", "b"), correct=0):
+    return {"text": text, "options": list(options), "correct": correct, "solution": None}
+
+
+def test_revisions_archive_and_exam(users):
+    client, owner, _ = users
+    client.cookies.set(COOKIE, owner)
+    store = Store(client.app.state.store.database, client.portal.call(session_user, client, owner))
+    call = client.portal.call
+    ref, root = call(store.save_exercise, None, "Limite", [choice("Primo")])
+    assert root.parent_id is None and ref.revision_id == root.id
+    # Salvare senza cambiare nulla non crea revisioni; una modifica crea una figlia e sposta il riferimento.
+    assert call(store.save_exercise, ref.id, "Limite", [choice("Primo")])[1].id == root.id
+    _, second = call(store.save_exercise, ref.id, "Limite", [choice("Secondo")])
+    assert second.parent_id == root.id and call(store.exercise, ref.id)[0].revision_id == second.id
+
+    course_id = create_course(client)
+    exam_id = create_exam(client, course_id)["exam"]["id"]
+    item_id = add_exercises(client, exam_id, [ref.id])["exam"]["exercises"][0]["id"]
+    assert call(store.exam, exam_id).exercises[0].revision_id == second.id
+    assert call(store.exam, exam_id).exercises[0].source_id == ref.id
+    # Lo stesso esercizio (lo stesso albero) non entra due volte.
+    other_ref = call(link_to_personal, client, store.user_id, root.id)
+    assert add_exercises(client, exam_id, [other_ref])["errors"][0]["code"] == "DUPLICATE_EXERCISE"
+    call(store.delete_exercise, other_ref)
+
+    # La modifica dell'archivio non tocca il compito, che propone la versione più recente.
+    _, third = call(store.save_exercise, ref.id, "Limite", [choice("Terzo")])
+    assert call(store.exam, exam_id).exercises[0].revision_id == second.id
+    assert [revision.id for revision in call(store.exam_exercise_updates, item_id)] == [third.id]
+    # Si può scegliere una revisione dello stesso esercizio, non di un altro.
+    assert call(store.update_exam_exercise, item_id, None, False, root.id).exercises[0].revision_id == root.id
+    unrelated, _ = call(store.save_exercise, None, "Altro", [choice("Altro")])
+    with pytest.raises(InputError):
+        call(store.update_exam_exercise, item_id, None, False, call(store.exercise, unrelated.id)[1].id)
+    assert call(store.update_exam_exercise, item_id, None, True).exercises[0].revision_id == third.id
+
+    # Ritocco per il compito: figlia propria, l'archivio non cambia.
+    data = call(store.revise_exam_exercise, item_id, "Limite per il compito", [choice("Terzo, ritoccato")])
+    retouched = data.exercises[0].revision_id
+    assert retouched != third.id and call(store.exercise, ref.id)[0].revision_id == third.id
+
+    # Storia: antenati e discendenti visibili, con i compiti che usano ciascuna revisione.
+    _, history = call(store.exercise_history, ref.id)
+    assert {node.revision.id for node in history} == {root.id, second.id, third.id, retouched}
+    assert [exam.id for node in history if node.revision.id == retouched for exam in node.exams] == [exam_id]
+
+    # Togliere il riferimento non elimina revisioni: il compito resta com'è.
+    call(store.delete_exercise, ref.id)
+    assert call(store.exam, exam_id).exercises[0].revision_id == retouched
+    assert call(store.exam, exam_id).exercises[0].source_id is None
+    with pytest.raises(InputError):
+        call(store.exercise, ref.id)
+    # Con codici generati il riferimento del compito è bloccato.
+    generate(client, exam_id, count=1)
+    with pytest.raises(InputError):
+        call(store.revise_exam_exercise, item_id, "x", [choice("y")])
+
+
+def test_revisions_do_not_leak(users):
+    """B vede una revisione di A tramite un proprio riferimento; nulla di ciò che A ne ricava trapela."""
+    client, owner, other = users
+    call = client.portal.call
+    alice = Store(client.app.state.store.database, call(session_user, client, owner))
+    bob = Store(client.app.state.store.database, call(session_user, client, other))
+    shared_ref, shared = call(alice.save_exercise, None, "Condiviso", [choice("Testo comune")])
+    bob_ref = call(link_to_personal, client, bob.user_id, shared.id)
+
+    # A modifica il proprio riferimento e ritocca l'esercizio in un proprio compito.
+    _, private = call(alice.save_exercise, shared_ref.id, "Condiviso", [choice("Segreto di Alice")])
+    client.cookies.set(COOKIE, owner)
+    alice_exam = create_exam(client, create_course(client, "Corso di A"))["exam"]["id"]
+    alice_ref2 = call(link_to_personal, client, alice.user_id, shared.id)
+    alice_item = add_exercises(client, alice_exam, [alice_ref2])["exam"]["exercises"][0]["id"]
+    call(alice.revise_exam_exercise, alice_item, "Condiviso", [choice("Ritocco per il compito di Alice")])
+
+    # B vede soltanto la revisione comune: niente discendenti, niente compiti di A.
+    _, history = call(bob.exercise_history, bob_ref)
+    assert [(node.revision.id, node.exams) for node in history] == [(shared.id, [])]
+    assert [ref.id for ref, _ in call(bob.exercises, None)] == [bob_ref]
+    assert call(bob.exercises, "Segreto") == [] and call(bob.exercises, "Ritocco") == []
+
+    # Nel compito di B la revisione comune non propone le versioni di A, né si può sceglierle.
+    client.cookies.set(COOKIE, other)
+    bob_exam = create_exam(client, create_course(client, "Corso di B"))["exam"]["id"]
+    bob_item = add_exercises(client, bob_exam, [bob_ref])["exam"]["exercises"][0]["id"]
+    assert call(bob.exam_exercise_updates, bob_item) == []
+    with pytest.raises(InputError):
+        call(bob.update_exam_exercise, bob_item, None, True)
+    for revision_id in (private.id, call(alice.exam, alice_exam).exercises[0].revision_id):
+        with pytest.raises(InputError) as error:
+            call(bob.update_exam_exercise, bob_item, None, False, revision_id)
+        assert error.value.code == "NOT_FOUND"
+    # I riferimenti e gli esercizi dei compiti di A non sono raggiungibili da B.
+    for operation in (bob.exercise, bob.exercise_history, bob.delete_exercise):
+        with pytest.raises(InputError) as error:
+            call(operation, shared_ref.id)
+        assert error.value.code == "NOT_FOUND"
+    assert add_exercises(client, bob_exam, [shared_ref.id])["errors"][0]["code"] == "NOT_FOUND"
+    with pytest.raises(InputError):
+        call(bob.exam_exercise_updates, alice_item)
+    # B modifica la revisione comune dal proprio riferimento: A non vede la figlia di B.
+    _, bobs = call(bob.save_exercise, bob_ref, "Condiviso", [choice("Versione di B")])
+    _, alice_history = call(alice.exercise_history, shared_ref.id)
+    assert bobs.id not in {node.revision.id for node in alice_history}
+    assert call(alice.exam_exercise_updates, alice_item) == []

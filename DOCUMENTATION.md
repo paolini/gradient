@@ -251,12 +251,28 @@ Decisioni concordate il 3 dicembre 2026, non ancora implementate. Rispondono a t
 - **utilizzo**: un esercizio è usato in un compito se un riferimento del compito punta alla revisione o a una sua discendente. Ognuno vede soltanto gli utilizzi nei compiti che può vedere;
 - le relazioni tra revisioni si ricavano da `parent_id` con query ricorsive (`WITH RECURSIVE`). Un identificativo della radice memorizzato in ogni revisione sarebbe soltanto un'ottimizzazione, ridondante, da valutare in base alle prestazioni.
 
+Decisioni del 6 dicembre 2026 per la prima realizzazione:
+
+- la revisione comprende anche tipo dell'esercizio (risposta multipla o aperta), punteggio massimo e soluzioni delle varianti;
+- finché la condivisione dei corsi non è progettata, il contenitore del corso è accessibile soltanto al proprietario del corso; in seguito vi accederanno i docenti del corso, senza cambiare il modello;
+- in questa fase si realizzano revisioni, contenitore personale e contenitore del corso; il contenitore pubblico è rinviato a una fase successiva, con il modello già predisposto;
+- migrazione dei dati esistenti: ogni esercizio d'archivio diventa una revisione radice con un riferimento nel contenitore personale del proprietario. Una copia in un compito identica al suo esercizio d'archivio punta alla stessa revisione; se ne differisce diventa una revisione figlia di quella d'archivio; se l'esercizio d'archivio non esiste più diventa una radice. In ogni caso diventa un riferimento del compito nel contenitore del corso, conservando l'identificativo usato dai codici;
+- il pulsante «Aggiorna» del compito diventa un avviso «disponibile una versione più recente» con la scelta della revisione da usare; «Elimina esercizio» nell'archivio toglie il riferimento: le revisioni restano, i compiti che le usano non cambiano e la storia resta consultabile da lì.
+
+Stato al 6 dicembre 2026: è implementata la parte dati e backend (migrazione `0015`), non ancora l'interfaccia né le nuove operazioni GraphQL.
+
+- Gli esercizi d'archivio sono riferimenti del contenitore personale, con lo stesso identificativo di prima; gli esercizi dei compiti sono riferimenti a revisioni e conservano il proprio identificativo, quindi i codici già generati restano validi. I dati esistenti sono convertiti come deciso.
+- Salvare un esercizio crea una revisione figlia e sposta il riferimento, ma soltanto se il contenuto cambia; eliminarlo toglie il riferimento. Aggiungere un esercizio a un compito non copia nulla; lo stesso esercizio (lo stesso albero) compare al più una volta per compito.
+- Il backend calcola la storia visibile di un esercizio con i compiti che usano ogni revisione, le versioni più recenti proposte per un esercizio del compito, la scelta di una revisione dello stesso esercizio e il ritocco per il compito.
+- Finché l'interfaccia non cambia, «Aggiorna» porta l'esercizio del compito sulla versione visibile più recente; l'avviso con la scelta arriverà con la nuova interfaccia.
+- Il contratto GraphQL è invariato.
+
 Questioni aperte:
 
-- membri del contenitore del corso, che dipendono dalla condivisione dei corsi, ancora aperta; contenitori di gruppo e loro gestione;
+- contenitori di gruppo e loro gestione; accesso dei docenti al contenitore del corso, insieme alla condivisione dei corsi;
 - flusso delle proposte di esercizi per un compito da parte di più docenti, tramite il contenitore del corso;
 - utilizzo registrato per esercizio o anche per variante effettivamente stampata;
-- migrazione dei dati esistenti: gli esercizi d'archivio diventano radici con un riferimento nel contenitore personale del proprietario, le copie dei compiti revisioni con un riferimento del compito.
+- interfaccia del contenitore pubblico.
 
 ### Lettura ottica
 
