@@ -285,3 +285,15 @@ td.token-actions { text-align: right; }
 @media (max-width: 780px) { .exercise-editor .title-row { grid-template-columns: 1fr; } }
 .kind-label { margin: 0; font-size: 14px; color: #536770; }
 .template-field { margin-bottom: 10px; }
+.exercise-history { margin-top: 24px; }
+.exercise-history h2 { margin: 0 0 4px; font-size: 16px; }
+.revision-list { list-style: none; margin: 12px 0 0; padding: 0; }
+.revision + .revision { border-top: 1px solid #e4eae7; }
+.revision.current { background: #f6faf8; }
+.revision-row { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding: 10px 6px; }
+.revision-row > div:first-child { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.revision-row small { color: #71817d; }
+.revision-row .actions { flex-wrap: nowrap; gap: 6px; }
+.revision .exam-previews { padding-left: 6px; }
+.badge { display: inline-block; margin-left: 8px; padding: 1px 7px; border-radius: 10px; background: #e1efe9; color: #21634f; font-size: 11px; font-weight: 600; vertical-align: middle; }
+.exam-exercise-title small.newer-note { color: #9a5b00; }

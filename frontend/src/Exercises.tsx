@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { graphql, operations, requireSuccess } from './api';
-import type { Exercise, ExerciseKind, ExerciseSummary, ExerciseVariant, MutationResult, TypstIssue, TypstPreview } from './api';
-import { LoadError, NotFound, formatDateTime, message } from './common';
+import type { Exercise, ExerciseKind, ExerciseRevision, ExerciseSummary, ExerciseVariant, MutationResult, TypstIssue, TypstPreview } from './api';
+import { LoadError, NotFound, examHref, formatDateTime, message } from './common';
 
 const LETTERS = 'ABCDEFGHIJ';
 const MAX_OPTIONS = 10;
@@ -11,7 +11,7 @@ let justCreated: string | null = null;
 
 export const exerciseHref = (id: string) => `#/esercizi/${encodeURIComponent(id)}`;
 export const KIND_NAMES: Record<ExerciseKind, string> = { CHOICE: 'Risposta multipla', OPEN: 'Risposta aperta' };
-const pointsText = (points: string) => points === '1' ? '1 punto' : `${points} punti`;
+export const pointsText = (points: string) => points === '1' ? '1 punto' : `${points} punti`;
 
 export function ExercisesPage() {
   const [search, setSearch] = useState('');
@@ -57,7 +57,7 @@ export function ExercisesPage() {
   </>;
 }
 
-const emptyVariant = (kind: ExerciseKind): ExerciseVariant => kind === 'OPEN'
+export const emptyVariant = (kind: ExerciseKind): ExerciseVariant => kind === 'OPEN'
   ? { text: '', options: [], correct: null, solution: '' }
   : { text: '', options: ['', '', '', ''], correct: 0, solution: null };
 
@@ -102,7 +102,7 @@ export function Preview({ variant, onIssues, empty = 'Scrivi il testo per vedere
   </div>;
 }
 
-function OpenVariantEditor({ variant, index, count, errors, onChange, onDuplicate, onRemove }: {
+export function OpenVariantEditor({ variant, index, count, errors, onChange, onDuplicate, onRemove }: {
   variant: ExerciseVariant; index: number; count: number; errors: Record<string, string>;
   onChange: (variant: ExerciseVariant) => void; onDuplicate: () => void; onRemove: () => void;
 }) {
@@ -135,7 +135,7 @@ function OpenVariantEditor({ variant, index, count, errors, onChange, onDuplicat
   </section>;
 }
 
-function VariantEditor({ variant, index, count, errors, onChange, onDuplicate, onRemove }: {
+export function VariantEditor({ variant, index, count, errors, onChange, onDuplicate, onRemove }: {
   variant: ExerciseVariant; index: number; count: number; errors: Record<string, string>;
   onChange: (variant: ExerciseVariant) => void; onDuplicate: () => void; onRemove: () => void;
 }) {
@@ -175,6 +175,53 @@ function VariantEditor({ variant, index, count, errors, onChange, onDuplicate, o
       </div>
       <Preview variant={variant} onIssues={setIssues} />
     </div>
+  </section>;
+}
+
+/** Elenco di revisioni di un esercizio, dalla più recente, con anteprima a richiesta. */
+export function RevisionList({ revisions, currentId, currentLabel, action, busy, onAction }: {
+  revisions: ExerciseRevision[]; currentId: string; currentLabel: string;
+  action?: string; busy?: boolean; onAction?: (revision: ExerciseRevision) => void;
+}) {
+  const [open, setOpen] = useState<string | null>(null);
+  return <ol className="revision-list">{revisions.map(revision => {
+    const current = revision.id === currentId;
+    return <li key={revision.id} className={current ? 'revision current' : 'revision'}>
+      <div className="revision-row">
+        <div><strong>{revision.title}</strong>{current && <span className="badge">{currentLabel}</span>}
+          <small>{formatDateTime(revision.createdAt)}{revision.author ? ` · ${revision.author}` : ''}{revision.points ? ` · ${pointsText(revision.points)}` : ''}</small>
+          {revision.exams.length > 0 && <small>Usata in: {revision.exams.map((exam, index) => <span key={exam.examId}>{index > 0 && ', '}<a href={examHref(exam.courseId, exam.examId)}>{exam.title}</a></span>)}</small>}
+        </div>
+        <div className="actions">
+          <button type="button" className="secondary small" aria-expanded={open === revision.id} onClick={() => setOpen(value => value === revision.id ? null : revision.id)}>{open === revision.id ? 'Nascondi' : 'Anteprima'}</button>
+          {action && onAction && !current && <button type="button" className="small" disabled={busy} onClick={() => onAction(revision)}>{action}</button>}
+        </div>
+      </div>
+      {open === revision.id && <div className="exam-previews">{revision.variants.map((variant, index) => <div key={index}>
+        {revision.variants.length > 1 && <h3>Variante {index + 1}</h3>}
+        <Preview variant={variant} onIssues={() => {}} />
+        {variant.solution && <><h3>Soluzione</h3><Preview variant={{ text: variant.solution, options: [], correct: null, solution: null }} onIssues={() => {}} /></>}
+      </div>)}</div>}
+    </li>;
+  })}</ol>;
+}
+
+function History({ exerciseId, currentId }: { exerciseId: string; currentId: string }) {
+  const [revisions, setRevisions] = useState<ExerciseRevision[] | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let active = true;
+    graphql<{ exerciseHistory: ExerciseRevision[] }>(operations.exerciseHistory, { id: exerciseId }).then(
+      data => { if (active) { setRevisions(data.exerciseHistory); setError(''); } },
+      failure => { if (active) setError(message(failure, 'Storia non disponibile.')); },
+    );
+    return () => { active = false; };
+  }, [exerciseId, currentId]);
+  return <section className="exercise-history">
+    <h2>Versioni</h2>
+    <p className="hint">Ogni salvataggio con modifiche crea una nuova versione; le precedenti restano disponibili ai compiti che le usano. Sono elencate anche le versioni ricavate nei tuoi compiti.</p>
+    {error && <p role="alert" className="error">{error}</p>}
+    {revisions === null ? !error && <p role="status">Caricamento…</p> : <RevisionList revisions={revisions} currentId={currentId} currentLabel="nell'archivio" />}
   </section>;
 }
 
@@ -244,7 +291,7 @@ export function ExerciseEditor({ exerciseId, newKind = 'CHOICE' }: { exerciseId:
   }
 
   async function remove() {
-    if (!exerciseId || !window.confirm(`Eliminare l'esercizio «${loaded?.title ?? title}»? I compiti già preparati non vengono modificati.`)) return;
+    if (!exerciseId || !window.confirm(`Togliere l'esercizio «${loaded?.title ?? title}» dall'archivio? Le sue versioni restano disponibili ai compiti che le usano, che non cambiano.`)) return;
     setPending(true); setError('');
     try {
       const data = await graphql<{ deleteExercise: MutationResult<object> }>(operations.deleteExercise, { id: exerciseId });
@@ -277,8 +324,9 @@ export function ExerciseEditor({ exerciseId, newKind = 'CHOICE' }: { exerciseId:
       {error && <p role="alert" className="error">{error}</p>}
       <span role="status" className="notice">{pending ? 'Salvataggio…' : notice || (dirty ? 'Modifiche non salvate' : '')}</span>
       <span className="spacer" />
-      {exerciseId && <button type="button" className="secondary danger" disabled={pending} onClick={() => void remove()}>Elimina esercizio</button>}
+      {exerciseId && <button type="button" className="secondary danger" disabled={pending} onClick={() => void remove()}>Togli dall'archivio</button>}
       <button disabled={pending}>Salva esercizio</button>
     </div>
+    {exerciseId && loaded && <History exerciseId={exerciseId} currentId={loaded.revisionId} />}
   </form>;
 }

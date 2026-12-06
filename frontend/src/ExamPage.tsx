@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { graphql, operations, requireSuccess } from './api';
-import type { Course, CourseTable, Exam, ExamCode, ExamExercise, ExamScan, ExamTemplate, ExerciseKind, ExerciseSummary, MutationResult } from './api';
+import type { Course, CourseTable, Exam, ExamCode, ExamExercise, ExamScan, ExamTemplate, ExerciseKind, ExerciseRevision, ExerciseSummary, ExerciseVariant, MutationResult } from './api';
 import Dialog from './Dialog';
-import { KIND_NAMES, Preview } from './Exercises';
+import { KIND_NAMES, OpenVariantEditor, Preview, RevisionList, VariantEditor, emptyVariant } from './Exercises';
 import { LoadError, NotFound, courseDetails, courseHref, formatDate, formatDateTime, message, scanHref, useList } from './common';
 
 type ExamMutation = MutationResult<{ exam: Exam | null }>;
@@ -145,17 +145,91 @@ function AddExercisesDialog({ exam, onAdded, onClose }: { exam: Exam; onAdded: (
   </Dialog>;
 }
 
-function ExerciseItem({ item, index, count, locked, busy, onAction }: {
+function VersionsDialog({ item, onChange, onClose }: { item: ExamExercise; onChange: (exam: Exam) => void; onClose: () => void }) {
+  const [revisions, setRevisions] = useState<ExerciseRevision[] | null>(null);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let active = true;
+    graphql<{ examExerciseRevisions: ExerciseRevision[] }>(operations.examExerciseRevisions, { id: item.id }).then(
+      data => { if (active) setRevisions(data.examExerciseRevisions); },
+      failure => { if (active) setError(message(failure, 'Versioni non disponibili.')); },
+    );
+    return () => { active = false; };
+  }, [item.id]);
+  async function choose(revision: ExerciseRevision) {
+    setPending(true); setError('');
+    try {
+      onChange(await mutateExam(operations.updateExamExercise, { input: { id: item.id, revisionId: revision.id } }, 'updateExamExercise'));
+      onClose();
+    } catch (failure) { setError(message(failure, 'Modifica non riuscita.')); setPending(false); }
+  }
+  return <Dialog title={`Versioni di «${item.title}»`} wide onClose={() => { if (!pending) onClose(); }}>
+    <p className="hint">Il compito usa una versione precisa dell'esercizio. Le versioni più recenti, per esempio modificate nell'archivio, non vengono applicate da sole: scegli quale usare.</p>
+    {error && <p role="alert" className="error">{error}</p>}
+    {revisions === null ? !error && <p role="status">Caricamento…</p>
+      : <RevisionList revisions={revisions} currentId={item.revisionId} currentLabel="nel compito" action="Usa questa versione" busy={pending} onAction={revision => void choose(revision)} />}
+  </Dialog>;
+}
+
+function ReviseDialog({ item, onChange, onClose }: { item: ExamExercise; onChange: (exam: Exam) => void; onClose: () => void }) {
+  const [title, setTitle] = useState(item.title);
+  const [points, setPoints] = useState(item.points ?? '');
+  const [variants, setVariants] = useState<ExerciseVariant[]>(item.variants.map(({ text, options, correct, solution }) => ({ text, options: [...options], correct, solution })));
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  const Editor = item.kind === 'OPEN' ? OpenVariantEditor : VariantEditor;
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setPending(true); setError(''); setErrors({});
+    try {
+      const data = await graphql<{ reviseExamExercise: ExamMutation }>(operations.reviseExamExercise, { input: { id: item.id, title, variants, points: item.kind === 'OPEN' ? points : null } });
+      const result = data.reviseExamExercise;
+      if (result.errors.length) {
+        setErrors(Object.fromEntries(result.errors.map(entry => [entry.field, entry.message])));
+        setError(result.errors.map(entry => entry.message).join(' '));
+        setPending(false);
+        return;
+      }
+      if (!result.exam) throw new Error('Compito non restituito dal server.');
+      onChange(result.exam);
+      onClose();
+    } catch (failure) { setError(message(failure, 'Salvataggio non riuscito.')); setPending(false); }
+  }
+  return <Dialog title={`Ritocca «${item.title}» per questo compito`} wide onClose={() => { if (!pending) onClose(); }}>
+    <form onSubmit={submit} className="exercise-editor">
+      <p className="hint">Il ritocco crea una nuova versione usata soltanto da questo compito: l'esercizio nell'archivio non cambia.</p>
+      {error && <p role="alert" className="error">{error}</p>}
+      <fieldset disabled={pending}>
+        <div className="title-row">
+          <label>Titolo<input value={title} onChange={event => setTitle(event.target.value)} required maxLength={200} /></label>
+          {item.kind === 'OPEN' && <label>Punteggio massimo (facoltativo)<input value={points} onChange={event => setPoints(event.target.value)} inputMode="decimal" /></label>}
+        </div>
+        {variants.map((variant, index) => <Editor key={index} variant={variant} index={index} count={variants.length} errors={errors}
+          onChange={next => setVariants(variants.map((entry, current) => current === index ? next : entry))}
+          onDuplicate={() => setVariants([...variants.slice(0, index + 1), { ...variant, options: [...variant.options] }, ...variants.slice(index + 1)])}
+          onRemove={() => setVariants(variants.filter((_, current) => current !== index))} />)}
+        <button type="button" className="secondary" onClick={() => setVariants([...variants, emptyVariant(item.kind)])}>+ Variante</button>
+        <div className="dialog-actions"><button type="button" className="secondary" onClick={onClose}>Annulla</button><button>Salva per questo compito</button></div>
+      </fieldset>
+    </form>
+  </Dialog>;
+}
+
+function ExerciseItem({ item, index, count, locked, busy, onAction, onExam }: {
   item: ExamExercise; index: number; count: number; locked: boolean; busy: boolean;
-  onAction: (action: 'up' | 'down' | 'remove' | 'refresh' | 'fixed') => void;
+  onAction: (action: 'up' | 'down' | 'remove' | 'fixed') => void; onExam: (exam: Exam) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [dialog, setDialog] = useState<'' | 'versions' | 'revise'>('');
   const disabled = locked || busy;
   return <li className="exam-exercise">
     <div className="exam-exercise-row">
       <span className="position">{index + 1}</span>
       <div className="exam-exercise-title"><strong>{item.title}</strong>
-        <small>{KIND_NAMES[item.kind]}{item.points ? ` · ${pointsLabel(item.points)}` : ''} · {variantsLabel(item.variants.length)}{item.sourceId ? '' : ' · non più presente nell\'archivio'}</small></div>
+        <small>{KIND_NAMES[item.kind]}{item.points ? ` · ${pointsLabel(item.points)}` : ''} · {variantsLabel(item.variants.length)}{item.sourceId ? '' : ' · non presente nel tuo archivio'}</small>
+        {item.newerCount > 0 && <small className="newer-note">{item.newerCount === 1 ? 'È disponibile una versione più recente.' : `Sono disponibili ${item.newerCount} versioni più recenti.`}</small>}</div>
       {item.kind === 'CHOICE' ? <label className="check" title="Le risposte vengono stampate nell'ordine scritto, per esempio con «nessuna delle precedenti».">
         <input type="checkbox" checked={item.fixedOptions} disabled={disabled} onChange={() => onAction('fixed')} />Risposte in ordine fisso</label> : <span />}
       <div className="actions">
@@ -164,7 +238,8 @@ function ExerciseItem({ item, index, count, locked, busy, onAction }: {
           <button type="button" className="secondary small" aria-label="Sposta su" disabled={disabled || index === 0} onClick={() => onAction('up')}>↑</button>
           <button type="button" className="secondary small" aria-label="Sposta giù" disabled={disabled || index === count - 1} onClick={() => onAction('down')}>↓</button>
         </div>
-        {item.sourceId && <button type="button" className="secondary small" disabled={disabled} title="Ricopia titolo e varianti dalla versione attuale dell'archivio" onClick={() => onAction('refresh')}>Aggiorna</button>}
+        <button type="button" className={item.newerCount > 0 ? 'small' : 'secondary small'} disabled={disabled} title="Scegli quale versione dell'esercizio usare nel compito" onClick={() => setDialog('versions')}>Versioni</button>
+        <button type="button" className="secondary small" disabled={disabled} title="Modifica l'esercizio soltanto per questo compito" onClick={() => setDialog('revise')}>Ritocca</button>
         <button type="button" className="secondary small danger" disabled={disabled} onClick={() => onAction('remove')}>Rimuovi</button>
       </div>
     </div>
@@ -173,6 +248,8 @@ function ExerciseItem({ item, index, count, locked, busy, onAction }: {
       <Preview variant={variant} onIssues={() => {}} />
       {variant.solution && <><h3>Soluzione</h3><Preview variant={{ text: variant.solution, options: [], correct: null, solution: null }} onIssues={() => {}} /></>}
     </div>)}</div>}
+    {dialog === 'versions' && <VersionsDialog item={item} onChange={onExam} onClose={() => setDialog('')} />}
+    {dialog === 'revise' && <ReviseDialog item={item} onChange={onExam} onClose={() => setDialog('')} />}
   </li>;
 }
 
@@ -182,9 +259,8 @@ function ExercisesSection({ exam, onChange }: { exam: Exam; onChange: (exam: Exa
   const [error, setError] = useState('');
   const locked = exam.codes.length > 0;
 
-  async function act(item: ExamExercise, index: number, action: 'up' | 'down' | 'remove' | 'refresh' | 'fixed') {
+  async function act(item: ExamExercise, index: number, action: 'up' | 'down' | 'remove' | 'fixed') {
     if (action === 'remove' && !window.confirm(`Rimuovere «${item.title}» dal compito? L'esercizio resta nell'archivio.`)) return;
-    if (action === 'refresh' && !window.confirm(`Sostituire la copia di «${item.title}» con la versione attuale dell'archivio?`)) return;
     setBusy(true); setError('');
     try {
       if (action === 'up' || action === 'down') {
@@ -195,8 +271,7 @@ function ExercisesSection({ exam, onChange }: { exam: Exam; onChange: (exam: Exa
       } else if (action === 'remove') {
         onChange(await mutateExam(operations.removeExamExercise, { id: item.id }, 'removeExamExercise'));
       } else {
-        const input = action === 'fixed' ? { id: item.id, fixedOptions: !item.fixedOptions } : { id: item.id, refresh: true };
-        onChange(await mutateExam(operations.updateExamExercise, { input }, 'updateExamExercise'));
+        onChange(await mutateExam(operations.updateExamExercise, { input: { id: item.id, fixedOptions: !item.fixedOptions } }, 'updateExamExercise'));
       }
     } catch (failure) { setError(message(failure, 'Modifica non riuscita.')); }
     finally { setBusy(false); }
@@ -208,10 +283,10 @@ function ExercisesSection({ exam, onChange }: { exam: Exam; onChange: (exam: Exa
     {locked && <p className="locked-note">Il compito ha già dei codici: per modificare gli esercizi elimina prima i codici.</p>}
     {error && <p role="alert" className="error">{error}</p>}
     {!exam.exercises.length
-      ? <p className="muted-text">Nessun esercizio. Aggiungili dall'archivio: nel compito ne viene salvata una copia, che non cambia se modifichi l'archivio.</p>
+      ? <p className="muted-text">Nessun esercizio. Aggiungili dall'archivio: il compito usa la versione attuale di ciascuno, che non cambia se poi modifichi l'archivio.</p>
       : <>
         <ol className="exam-exercises">{exam.exercises.map((item, index) => <ExerciseItem key={item.id} item={item} index={index} count={exam.exercises.length}
-          locked={locked} busy={busy} onAction={action => void act(item, index, action)} />)}</ol>
+          locked={locked} busy={busy} onAction={action => void act(item, index, action)} onExam={onChange} />)}</ol>
         <p className="hint">Nei fogli l'ordine degli esercizi a risposta multipla e delle loro risposte viene permutato per ogni codice; gli esercizi a risposta aperta seguono in quest'ordine, che è quello di riferimento.</p>
       </>}
     {adding && <AddExercisesDialog exam={exam} onAdded={onChange} onClose={() => setAdding(false)} />}

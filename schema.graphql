@@ -280,8 +280,18 @@ type ExamCode {
 type ExamExercise {
   id: ID!
 
-  """Esercizio d'archivio da cui è stata fatta la copia, se esiste ancora."""
+  """
+  Esercizio dell'archivio personale con lo stesso esercizio (stesso albero di revisioni), se esiste.
+  """
   sourceId: ID
+
+  """Revisione usata dal compito."""
+  revisionId: ID!
+
+  """
+  Revisioni più recenti visibili dello stesso esercizio, proposte per aggiornare il compito.
+  """
+  newerCount: Int!
   title: String!
   kind: ExerciseKind!
   points: String
@@ -363,7 +373,13 @@ type ExamVariant {
 }
 
 type Exercise {
+  """
+  Riferimento dell'archivio personale; il contenuto è quello della revisione a cui punta.
+  """
   id: ID!
+
+  """Revisione attuale del riferimento; ogni modifica ne crea una nuova."""
+  revisionId: ID!
   title: String!
   kind: ExerciseKind!
 
@@ -385,6 +401,27 @@ type ExerciseResult {
   errors: [FieldError!]!
 }
 
+"""
+Revisione immutabile di un esercizio; soltanto revisioni e compiti visibili all'utente.
+"""
+type ExerciseRevision {
+  id: ID!
+
+  """Revisione da cui è stata ricavata; null nelle radici."""
+  parentId: ID
+
+  """Nome dell'autore, se l'account esiste ancora."""
+  author: String
+  createdAt: DateTime!
+  title: String!
+  kind: ExerciseKind!
+  points: String
+  variants: [ExerciseVariant!]!
+
+  """Compiti visibili che usano esattamente questa revisione."""
+  exams: [ExerciseUsage!]!
+}
+
 type ExerciseSummary {
   id: ID!
   title: String!
@@ -392,6 +429,12 @@ type ExerciseSummary {
   points: String
   updatedAt: DateTime!
   variantCount: Int!
+}
+
+type ExerciseUsage {
+  examId: ID!
+  courseId: ID!
+  title: String!
 }
 
 type ExerciseVariant {
@@ -512,6 +555,10 @@ type Mutation {
   setCell(input: SetCellInput!): StudentResult!
   saveTableView(input: SaveViewInput!): ViewResult!
   saveExercise(input: SaveExerciseInput!): ExerciseResult!
+
+  """
+  Toglie l'esercizio dall'archivio personale; le revisioni restano e i compiti che le usano non cambiano.
+  """
   deleteExercise(id: ID!): ExerciseResult!
 
   """Rende la vista quella in uso per la sua tabella."""
@@ -526,10 +573,19 @@ type Mutation {
   deleteExam(id: ID!): ExamResult!
 
   """
-  Copia esercizi dall'archivio; non consentito se il compito ha già codici.
+  Aggiunge riferimenti alle revisioni attuali degli esercizi dell'archivio, senza copiarli; non consentito se il compito ha già codici.
   """
   addExamExercises(input: AddExamExercisesInput!): ExamResult!
+
+  """
+  Ordine fisso delle risposte e revisione usata; non consentito se il compito ha già codici.
+  """
   updateExamExercise(input: UpdateExamExerciseInput!): ExamResult!
+
+  """
+  Ritocca l'esercizio per questo compito: crea una revisione figlia usata soltanto dal compito; l'archivio non cambia. Non consentito se il compito ha già codici.
+  """
+  reviseExamExercise(input: ReviseExamExerciseInput!): ExamResult!
   removeExamExercise(id: ID!): ExamResult!
   reorderExamExercises(input: ReorderExamExercisesInput!): ExamResult!
 
@@ -574,6 +630,16 @@ type Query {
   exercises(search: String = null, kind: ExerciseKind = null): [ExerciseSummary!]!
   exercise(id: ID!): Exercise!
 
+  """
+  Storia visibile di un esercizio dell'archivio: la revisione attuale, i suoi antenati e le discendenti visibili, dalla più recente, con i compiti che usano ciascuna.
+  """
+  exerciseHistory(id: ID!): [ExerciseRevision!]!
+
+  """
+  Revisioni che un esercizio del compito può usare: quella attuale, i suoi antenati e le discendenti visibili, dalla più recente.
+  """
+  examExerciseRevisions(id: ID!): [ExerciseRevision!]!
+
   """Compila in SVG una variante non ancora salvata, per l'anteprima."""
   exercisePreview(variant: ExerciseVariantInput!): TypstPreview!
 
@@ -615,6 +681,13 @@ input ReviewScanSheetInput {
   Una lettera per domanda, '-' per la vuota; null torna alla lettura ottica.
   """
   answers: String
+}
+
+input ReviseExamExerciseInput {
+  id: ID!
+  title: String!
+  variants: [ExerciseVariantInput!]!
+  points: String = null
 }
 
 type RowSort {
@@ -768,8 +841,11 @@ input UpdateExamExerciseInput {
   id: ID!
   fixedOptions: Boolean = null
 
-  """Ricopia titolo e varianti dall'archivio."""
+  """Passa alla revisione visibile più recente dello stesso esercizio."""
   refresh: Boolean! = false
+
+  """Revisione visibile dello stesso esercizio da usare nel compito."""
+  revisionId: ID = null
 }
 
 input UpdateExamInput {

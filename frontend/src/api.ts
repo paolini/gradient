@@ -9,7 +9,8 @@ export type RowSort = { columnId: string; descending: boolean };
 export type ExerciseKind = 'CHOICE' | 'OPEN';
 export type ExamTemplate = 'A4' | 'A3';
 export type ExerciseVariant = { text: string; options: string[]; correct: number | null; solution: string | null };
-export type Exercise = { id: string; title: string; kind: ExerciseKind; points: string | null; createdAt: string; updatedAt: string; variants: ExerciseVariant[] };
+export type Exercise = { id: string; revisionId: string; title: string; kind: ExerciseKind; points: string | null; createdAt: string; updatedAt: string; variants: ExerciseVariant[] };
+export type ExerciseRevision = { id: string; parentId: string | null; author: string | null; createdAt: string; title: string; kind: ExerciseKind; points: string | null; variants: ExerciseVariant[]; exams: { examId: string; courseId: string; title: string }[] };
 export type ExerciseSummary = { id: string; title: string; kind: ExerciseKind; points: string | null; updatedAt: string; variantCount: number };
 export type TypstIssue = { field: string; message: string; line: number | null; column: number | null };
 export type TypstPreview = { pages: string[]; errors: TypstIssue[] };
@@ -18,7 +19,7 @@ export type CsvMapping = { matricola: number | null; lastName: number | null; fi
 export type CsvIssue = { row: number | null; field: string; message: string };
 export type CsvPreview = { headers: string[]; mapping: CsvMapping; totalRows: number; rows: Omit<StudentRow, 'id' | 'tableId'>[]; errors: CsvIssue[]; warnings: CsvIssue[]; delimiter: string; headerRow: number };
 export type CsvMerge = { addedCount: number; updatedCount: number; unchangedCount: number; absentCount: number; updates: { matricola: string; lastName: string; firstName: string; changes: { field: string; oldValue: string | null; newValue: string | null }[] }[] };
-export type ExamExercise = { id: string; sourceId: string | null; title: string; kind: ExerciseKind; points: string | null; fixedOptions: boolean; variants: ExerciseVariant[] };
+export type ExamExercise = { id: string; sourceId: string | null; revisionId: string; newerCount: number; title: string; kind: ExerciseKind; points: string | null; fixedOptions: boolean; variants: ExerciseVariant[] };
 export type ExamSheetItem = { exerciseId: string; variant: number; options: number[] };
 export type ExamCode = { id: string; code: number; personal: boolean; matricola: string | null; firstName: string | null; lastName: string | null; key: string; layout: ExamSheetItem[] };
 export type Exam = { id: string; courseId: string; title: string; pointsCorrect: string; pointsWrong: string; pointsBlank: string; header: string; date: string | null; durationMinutes: number | null; complementCorrection: boolean; template: ExamTemplate; createdAt: string; updatedAt: string; exercises: ExamExercise[]; codes: ExamCode[] };
@@ -59,8 +60,9 @@ const VIEW = 'id name active columnOrder hiddenColumns rowSort { columnId descen
 const API_TOKEN = 'id name readOnly createdAt expiresAt lastUsedAt';
 const SCAN = 'id examId filename status pagesTotal pagesDone error createdAt sheetCount reviewCount errorCount';
 const SCAN_SHEET = 'id page code status readAnswers reviewedAnswers answers key score lastName firstName matricola personal warnings error questions { status levels }';
-const EXERCISE = 'id title kind points createdAt updatedAt variants { text options correct solution }';
-const EXAM = 'id courseId title pointsCorrect pointsWrong pointsBlank header date durationMinutes complementCorrection template createdAt updatedAt exercises { id sourceId title kind points fixedOptions variants { text options correct solution } } codes { id code personal matricola firstName lastName key layout { exerciseId variant options } }';
+const EXERCISE = 'id revisionId title kind points createdAt updatedAt variants { text options correct solution }';
+const REVISION = 'id parentId author createdAt title kind points variants { text options correct solution } exams { examId courseId title }';
+const EXAM = 'id courseId title pointsCorrect pointsWrong pointsBlank header date durationMinutes complementCorrection template createdAt updatedAt exercises { id sourceId revisionId newerCount title kind points fixedOptions variants { text options correct solution } } codes { id code personal matricola firstName lastName key layout { exerciseId variant options } }';
 
 export const operations = {
   courses: 'query Courses { courses { id name academicYear degreeProgram } }',
@@ -80,6 +82,8 @@ export const operations = {
   deleteTableView: `mutation DeleteTableView($viewId: ID!) { deleteTableView(viewId: $viewId) { views { ${VIEW} } errors { field code message } } }`,
   exercises: 'query Exercises($search: String, $kind: ExerciseKind) { exercises(search: $search, kind: $kind) { id title kind points updatedAt variantCount } }',
   exercise: `query Exercise($id: ID!) { exercise(id: $id) { ${EXERCISE} } }`,
+  exerciseHistory: `query ExerciseHistory($id: ID!) { exerciseHistory(id: $id) { ${REVISION} } }`,
+  examExerciseRevisions: `query ExamExerciseRevisions($id: ID!) { examExerciseRevisions(id: $id) { ${REVISION} } }`,
   exercisePreview: 'query ExercisePreview($variant: ExerciseVariantInput!) { exercisePreview(variant: $variant) { pages errors { field message line column } } }',
   saveExercise: `mutation SaveExercise($input: SaveExerciseInput!) { saveExercise(input: $input) { exercise { ${EXERCISE} } errors { field code message } } }`,
   deleteExercise: 'mutation DeleteExercise($id: ID!) { deleteExercise(id: $id) { errors { field code message } } }',
@@ -93,6 +97,7 @@ export const operations = {
   deleteExam: 'mutation DeleteExam($id: ID!) { deleteExam(id: $id) { errors { field code message } } }',
   addExamExercises: `mutation AddExamExercises($input: AddExamExercisesInput!) { addExamExercises(input: $input) { exam { ${EXAM} } errors { field code message } } }`,
   updateExamExercise: `mutation UpdateExamExercise($input: UpdateExamExerciseInput!) { updateExamExercise(input: $input) { exam { ${EXAM} } errors { field code message } } }`,
+  reviseExamExercise: `mutation ReviseExamExercise($input: ReviseExamExerciseInput!) { reviseExamExercise(input: $input) { exam { ${EXAM} } errors { field code message } } }`,
   removeExamExercise: `mutation RemoveExamExercise($id: ID!) { removeExamExercise(id: $id) { exam { ${EXAM} } errors { field code message } } }`,
   reorderExamExercises: `mutation ReorderExamExercises($input: ReorderExamExercisesInput!) { reorderExamExercises(input: $input) { exam { ${EXAM} } errors { field code message } } }`,
   generateExamCodes: `mutation GenerateExamCodes($input: GenerateExamCodesInput!) { generateExamCodes(input: $input) { createdCount warnings exam { ${EXAM} } errors { field code message } } }`,

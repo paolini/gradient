@@ -19,7 +19,7 @@ from gradient.cells import (
 from gradient.database import Database
 from gradient.models import (
     ApiToken, Cell, Container, ContainerRef, Course, CourseTable, Exam, ExamCode, ExamExercise, ExamPrint, ExamScan, ExamScanSheet, Revision,
-    StudentRow, TableColumn, TableView, new_id,
+    StudentRow, TableColumn, TableView, User, new_id,
 )
 from gradient.csv_import import ImportedStudent, Preview
 from gradient.revisions import PERSONAL, accessible_containers, ancestors, descendants, is_visible, roots, same_content, visible_revisions
@@ -97,12 +97,15 @@ class ExamItem:
     variants: list[dict]
     # Riferimento dell'archivio personale con lo stesso esercizio (stesso albero), se c'è.
     source_id: str | None = None
+    # Revisioni discendenti visibili, proposte per aggiornare il compito.
+    newer_count: int = 0
 
 
 @dataclass
 class HistoryNode:
     revision: Revision
     exams: list[Exam]
+    author: str | None = None
 
 
 @dataclass
@@ -781,14 +784,21 @@ class Store:
             ids = set(await session.scalars(select(up.c.id))) | set(await session.scalars(
                 select(down.c.id).where(down.c.id.in_(select(visible.c.id)))))
             revisions = list(await session.scalars(select(Revision).where(Revision.id.in_(ids)).order_by(Revision.created_at.desc(), Revision.id)))
-            usage: dict[str, list[Exam]] = {}
-            for revision_id, exam in await session.execute(
-                    select(ExamExercise.revision_id, Exam).join(Exam, Exam.id == ExamExercise.exam_id)
-                    .join(Course, Course.id == Exam.course_id)
-                    .where(ExamExercise.revision_id.in_(ids), Course.owner_id == self.user_id)
-                    .order_by(Exam.created_at.desc())):
+            return ref, await self.describe_revisions(session, revisions)
+
+    async def describe_revisions(self, session, revisions: list[Revision]) -> list[HistoryNode]:
+        """Revisioni (già visibili) con autore e compiti visibili che le usano."""
+        ids = [revision.id for revision in revisions]
+        usage: dict[str, list[Exam]] = {}
+        for revision_id, exam in await session.execute(
+                select(ExamExercise.revision_id, Exam).join(Exam, Exam.id == ExamExercise.exam_id)
+                .join(Course, Course.id == Exam.course_id)
+                .where(ExamExercise.revision_id.in_(ids), Course.owner_id == self.user_id)
+                .order_by(Exam.created_at.desc(), Exam.id)):
+            if all(exam.id != known.id for known in usage.get(revision_id, [])):
                 usage.setdefault(revision_id, []).append(exam)
-            return ref, [HistoryNode(revision, usage.get(revision.id, [])) for revision in revisions]
+        authors = dict((await session.execute(select(User.id, User.name).where(User.id.in_({revision.author_id for revision in revisions} - {None})))).all())
+        return [HistoryNode(revision, usage.get(revision.id, []), authors.get(revision.author_id)) for revision in revisions]
 
     # Token API personali
 
@@ -849,7 +859,8 @@ class Store:
         tree = await roots(session, {revision.id for _, revision in rows} | {revision_id for _, revision_id in archive})
         sources = {tree[revision_id]: ref_id for ref_id, revision_id in archive}
         return [ExamItem(item.id, item.position, item.fixed_options, revision.id, revision.title, revision.kind, revision.points,
-                         revision.variants, sources.get(tree.get(revision.id))) for item, revision in rows]
+                         revision.variants, sources.get(tree.get(revision.id)), len(await self.newer_revisions(session, revision.id)))
+                for item, revision in rows]
 
     async def load_exam(self, session, exam: Exam) -> ExamData:
         codes = list(await session.scalars(select(ExamCode).where(ExamCode.exam_id == exam.id).order_by(ExamCode.code)))
@@ -956,10 +967,16 @@ class Store:
         return list(await session.scalars(select(Revision).where(Revision.id.in_(select(down.c.id)), Revision.id.in_(select(visible.c.id)))
                                           .order_by(Revision.created_at.desc(), Revision.id)))
 
-    async def exam_exercise_updates(self, item_id: str) -> list[Revision]:
+    async def exam_exercise_revisions(self, item_id: str) -> list[HistoryNode]:
+        """Versioni proposte per l'esercizio del compito: la revisione in uso, i suoi antenati e le
+        discendenti visibili, dalla più recente; si può scegliere una qualunque di queste."""
         async with self.sessions() as session:
             _, item = await self.require_exam_exercise(session, item_id)
-            return await self.newer_revisions(session, item.revision_id)
+            up = ancestors(item.revision_id)
+            newer = await self.newer_revisions(session, item.revision_id)
+            older = list(await session.scalars(select(Revision).where(Revision.id.in_(select(up.c.id)))))
+            revisions = sorted(newer + older, key=lambda revision: (revision.created_at, revision.id), reverse=True)
+            return await self.describe_revisions(session, revisions)
 
     async def update_exam_exercise(self, item_id: str, fixed_options: bool | None = None, refresh: bool = False,
                                    revision_id: str | None = None) -> ExamData:
