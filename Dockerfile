@@ -4,6 +4,8 @@ WORKDIR /build
 COPY frontend/package.json frontend/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci
 COPY frontend/ ./
+# vite.config.ts legge la versione da ../pyproject.toml.
+COPY pyproject.toml /pyproject.toml
 RUN npm run build
 
 FROM python:3.14-slim-bookworm AS python-deps
