@@ -49,6 +49,22 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
+      # I tag versionati sono immutabili: ogni pubblicazione richiede una nuova versione.
+      - name: Verifica che la versione non sia già pubblicata
+        shell: bash
+        env:
+          IMAGE: paolini/gradient:v${{ steps.version.outputs.value }}
+        run: |
+          if output=$(docker buildx imagetools inspect "$IMAGE" 2>&1); then
+            echo "::error::$IMAGE esiste già: incrementare project.version in pyproject.toml prima del push su main."
+            exit 1
+          fi
+          if ! grep -qi "not found" <<<"$output"; then
+            echo "::error::Impossibile verificare se $IMAGE esiste già."
+            echo "$output"
+            exit 1
+          fi
+
       - name: Costruisci e pubblica
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
