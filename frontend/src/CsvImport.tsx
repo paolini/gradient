@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { graphql, operations } from './api';
 import type { CourseTable, CsvIssue, CsvMapping, CsvMerge, CsvPreview } from './api';
+import { Required, RequiredLegend } from './common';
 
 const fields: [keyof CsvMapping, string][] = [
   ['matricola', 'Matricola'], ['lastName', 'Cognome'], ['firstName', 'Nome'],
@@ -161,9 +162,10 @@ export default function CsvImport({ courseId, tableId, disabled, onBusy, onCreat
       {tableId ? <form onSubmit={save}><fieldset disabled={busy || disabled || !!preview.errors.length || !preview.totalRows || !merge || (!merge.addedCount && !merge.updatedCount)}>
         <button>{merge && !merge.addedCount && !merge.updatedCount ? 'Nessuna modifica da salvare' : `Aggiungi ${merge?.addedCount ?? 0} e aggiorna ${merge?.updatedCount ?? 0} studenti`}</button>
       </fieldset></form> : <form onSubmit={save}><fieldset disabled={busy || disabled || !!preview.errors.length || !preview.totalRows}><legend>Informazioni della nuova tabella</legend>
-        <label>Nome della tabella da importare<input value={name} onChange={event => setName(event.target.value)} required maxLength={200} /></label>
-        <label>Data della tabella importata (facoltativa)<input type="date" min="1000-01-01" max="9999-12-31" value={date} onChange={event => setDate(event.target.value)} /></label>
-        <label>Luogo della tabella importata (facoltativo)<input value={location} onChange={event => setLocation(event.target.value)} maxLength={200} /></label>
+        <RequiredLegend />
+        <label><span>Nome della tabella da importare<Required /></span><input value={name} onChange={event => setName(event.target.value)} required maxLength={200} /></label>
+        <label>Data della tabella importata<input type="date" min="1000-01-01" max="9999-12-31" value={date} onChange={event => setDate(event.target.value)} /></label>
+        <label>Luogo della tabella importata<input value={location} onChange={event => setLocation(event.target.value)} maxLength={200} /></label>
         <button>Crea tabella e importa {preview.totalRows} studenti</button>
       </fieldset></form>}
     </>}

@@ -5,7 +5,7 @@ import type { Course, CourseTable, MutationResult, RowSort, StudentRow, TableCol
 import ColumnDialog from './ColumnDialog';
 import CsvImport from './CsvImport';
 import { KIND_LABELS, isBuiltin, sortRows } from './columns';
-import { LoadError, NotFound, courseHref, message, tableDetails, useList } from './common';
+import { LoadError, NotFound, courseHref, message, tableDetails, useList, Required, RequiredLegend } from './common';
 import Dialog from './Dialog';
 import Grid from './Grid';
 
@@ -45,7 +45,8 @@ function NameDialog({ title, initial, action, onSubmit, onClose }: {
   return <Dialog title={title} onClose={onClose}>
     <form onSubmit={submit}>{error && <p role="alert" className="error">{error}</p>}
       <fieldset disabled={pending}>
-        <label>Nome<input value={name} onChange={event => setName(event.target.value)} required maxLength={100} autoFocus /></label>
+        <RequiredLegend />
+        <label><span>Nome<Required /></span><input value={name} onChange={event => setName(event.target.value)} required maxLength={100} autoFocus /></label>
         <div className="dialog-actions"><button type="button" className="secondary" onClick={onClose}>Annulla</button><button>{action}</button></div>
       </fieldset>
     </form>

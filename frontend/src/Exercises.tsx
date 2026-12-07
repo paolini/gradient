@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { graphql, operations, requireSuccess } from './api';
 import type { Exercise, ExerciseKind, ExerciseRevision, ExerciseSummary, ExerciseVariant, MutationResult, TypstIssue, TypstPreview } from './api';
-import { LoadError, NotFound, examHref, formatDateTime, message } from './common';
+import { LoadError, NotFound, examHref, formatDateTime, message, Required, RequiredLegend } from './common';
 
 const LETTERS = 'ABCDEFGHIJ';
 const MAX_OPTIONS = 10;
@@ -118,7 +118,7 @@ export function OpenVariantEditor({ variant, index, count, errors, onChange, onD
       </div></div>
     <div className="variant-body">
       <div className="variant-fields">
-        <label>Testo<textarea className={errors[`${prefix}.text`] || issues.length ? 'typst invalid' : 'typst'} rows={8} value={variant.text} onChange={event => onChange({ ...variant, text: event.target.value })}
+        <label><span>Testo<Required /></span><textarea className={errors[`${prefix}.text`] || issues.length ? 'typst invalid' : 'typst'} rows={8} value={variant.text} onChange={event => onChange({ ...variant, text: event.target.value })}
           placeholder="Studiare la funzione $f(x) = x e^(-x)$." spellCheck={false} /></label>
         {errors[`${prefix}.text`] && <p className="field-error">{errors[`${prefix}.text`]}</p>}
       </div>
@@ -126,7 +126,7 @@ export function OpenVariantEditor({ variant, index, count, errors, onChange, onD
     </div>
     <div className="variant-body">
       <div className="variant-fields">
-        <label>Soluzione <small>(facoltativa, non stampata nel compito)</small><textarea className={errors[`${prefix}.solution`] || solutionIssues.length ? 'typst invalid' : 'typst'} rows={8} value={solution}
+        <label>Soluzione <small>(non stampata nel compito)</small><textarea className={errors[`${prefix}.solution`] || solutionIssues.length ? 'typst invalid' : 'typst'} rows={8} value={solution}
           onChange={event => onChange({ ...variant, solution: event.target.value })} spellCheck={false} /></label>
         {errors[`${prefix}.solution`] && <p className="field-error">{errors[`${prefix}.solution`]}</p>}
       </div>
@@ -155,7 +155,7 @@ export function VariantEditor({ variant, index, count, errors, onChange, onDupli
       </div></div>
     <div className="variant-body">
       <div className="variant-fields">
-        <label>Testo<textarea className={invalid('text') ? 'typst invalid' : 'typst'} rows={6} value={variant.text} onChange={event => onChange({ ...variant, text: event.target.value })}
+        <label><span>Testo<Required /></span><textarea className={invalid('text') ? 'typst invalid' : 'typst'} rows={6} value={variant.text} onChange={event => onChange({ ...variant, text: event.target.value })}
           placeholder="Calcolare $lim_(x -> 0) sin(x) / x$." spellCheck={false} /></label>
         {errors[`${prefix}.text`] && <p className="field-error">{errors[`${prefix}.text`]}</p>}
         <fieldset className="options"><legend>Risposte <small>(seleziona quella corretta)</small></legend>
@@ -311,9 +311,10 @@ export function ExerciseEditor({ exerciseId, newKind = 'CHOICE' }: { exerciseId:
     <div className="page-heading"><div><h1>{exerciseId ? title || 'Esercizio' : `Nuovo esercizio a ${kind === 'OPEN' ? 'risposta aperta' : 'risposta multipla'}`}</h1>
       <p className="kind-label">{KIND_NAMES[kind]}</p>
       <p>Testi in <a href="https://typst.app/docs/reference/math/" target="_blank" rel="noreferrer">Typst</a>: formule tra <code>$…$</code>, per esempio <code>$sqrt(2)$</code>, <code>$integral_0^1 f(x) dif x$</code>. Pacchetti disponibili: <code>@preview/cetz:0.5.3</code>, <code>@preview/cetz-plot:0.1.4</code>.</p></div></div>
+    <RequiredLegend />
     <div className="title-row">
-      <label>Titolo<input value={title} onChange={event => { setTitle(event.target.value); setDirty(true); setNotice(''); }} required maxLength={200} autoFocus={!exerciseId} placeholder={kind === 'OPEN' ? 'Studio di funzione' : 'Limite notevole'} className={errors.title ? 'invalid' : undefined} /></label>
-      {kind === 'OPEN' && <label>Punteggio massimo (facoltativo)<input value={points} onChange={event => { setPoints(event.target.value); setDirty(true); setNotice(''); }} inputMode="decimal" placeholder="8" className={errors.points ? 'invalid' : undefined} /></label>}
+      <label><span>Titolo<Required /></span><input value={title} onChange={event => { setTitle(event.target.value); setDirty(true); setNotice(''); }} required maxLength={200} autoFocus={!exerciseId} placeholder={kind === 'OPEN' ? 'Studio di funzione' : 'Limite notevole'} className={errors.title ? 'invalid' : undefined} /></label>
+      {kind === 'OPEN' && <label>Punteggio massimo<input value={points} onChange={event => { setPoints(event.target.value); setDirty(true); setNotice(''); }} inputMode="decimal" placeholder="8" className={errors.points ? 'invalid' : undefined} /></label>}
     </div>
     {variants.map((variant, index) => <EditorFor key={index} variant={variant} index={index} count={variants.length} errors={errors}
       onChange={next => change(variants.map((item, current) => current === index ? next : item))}

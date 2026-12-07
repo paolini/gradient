@@ -5,7 +5,7 @@ import type { Course, CourseTable, Exam, ExamSummary, ExerciseKind, MutationResu
 import './style.css';
 import CsvImport from './CsvImport';
 import Dialog from './Dialog';
-import { LoadError, NotFound, courseDetails, courseHref, examHref, formatDateTime, message, tableDetails, tableHref, useList } from './common';
+import { LoadError, NotFound, courseDetails, courseHref, examHref, formatDateTime, message, tableDetails, tableHref, useList, Required, RequiredLegend } from './common';
 import ExamPage from './ExamPage';
 import ScanPage from './ScanPage';
 import TablePage from './TablePage';
@@ -63,9 +63,10 @@ function CourseForm({ onCreated }: { onCreated: (course: Course) => void }) {
   }
   return <form onSubmit={submit}>{error && <p role="alert" className="error">{error}</p>}
     <fieldset disabled={pending}>
-      <label>Nome del corso<input value={name} onChange={event => setName(event.target.value)} maxLength={200} required autoFocus placeholder="Analisi 1" /></label>
-      <label>Corso di laurea (facoltativo)<input value={degreeProgram} onChange={event => setDegreeProgram(event.target.value)} maxLength={200} placeholder="Matematica" /></label>
-      <label>Anno accademico<input value={year} onChange={event => setYear(event.target.value)} required placeholder="2026/2027" /></label>
+      <RequiredLegend />
+      <label><span>Nome del corso<Required /></span><input value={name} onChange={event => setName(event.target.value)} maxLength={200} required autoFocus placeholder="Analisi 1" /></label>
+      <label>Corso di laurea<input value={degreeProgram} onChange={event => setDegreeProgram(event.target.value)} maxLength={200} placeholder="Matematica" /></label>
+      <label><span>Anno accademico<Required /></span><input value={year} onChange={event => setYear(event.target.value)} required placeholder="2026/2027" /></label>
       <div className="dialog-actions"><button>Crea corso</button></div>
     </fieldset>
   </form>;
@@ -90,9 +91,10 @@ function TableForm({ courseId, onCreated }: { courseId: string; onCreated: (tabl
   }
   return <form onSubmit={submit}>{error && <p role="alert" className="error">{error}</p>}
     <fieldset disabled={pending}>
-      <label>Nome della tabella<input value={name} onChange={event => setName(event.target.value)} required maxLength={200} autoFocus placeholder="Primo compitino" /></label>
-      <label>Data (facoltativa)<input type="date" value={date} onChange={event => setDate(event.target.value)} min="1000-01-01" max="9999-12-31" /></label>
-      <label>Luogo (facoltativo)<input value={location} onChange={event => setLocation(event.target.value)} maxLength={200} placeholder="Aula A" /></label>
+      <RequiredLegend />
+      <label><span>Nome della tabella<Required /></span><input value={name} onChange={event => setName(event.target.value)} required maxLength={200} autoFocus placeholder="Primo compitino" /></label>
+      <label>Data<input type="date" value={date} onChange={event => setDate(event.target.value)} min="1000-01-01" max="9999-12-31" /></label>
+      <label>Luogo<input value={location} onChange={event => setLocation(event.target.value)} maxLength={200} placeholder="Aula A" /></label>
       <div className="dialog-actions"><button>Crea tabella</button></div>
     </fieldset>
   </form>;
@@ -115,7 +117,8 @@ function ExamForm({ courseId, onCreated }: { courseId: string; onCreated: (exam:
   }
   return <form onSubmit={submit}>{error && <p role="alert" className="error">{error}</p>}
     <fieldset disabled={pending}>
-      <label>Titolo del compito<input value={title} onChange={event => setTitle(event.target.value)} required maxLength={200} autoFocus placeholder="Primo compitino" /></label>
+      <RequiredLegend />
+      <label><span>Titolo del compito<Required /></span><input value={title} onChange={event => setTitle(event.target.value)} required maxLength={200} autoFocus placeholder="Primo compitino" /></label>
       <p className="hint">Il compito è indipendente dalle tabelle: puoi prepararlo anche prima di importare gli iscritti.</p>
       <div className="dialog-actions"><button>Crea compito</button></div>
     </fieldset>

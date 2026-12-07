@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { graphql, operations, requireSuccess } from './api';
 import type { ColumnKind, GradeScale, MutationResult, TableColumn } from './api';
-import { message } from './common';
+import { message, Required, RequiredLegend } from './common';
 import { isBuiltin } from './columns';
 import Dialog from './Dialog';
 
@@ -53,7 +53,8 @@ export default function ColumnDialog({ tableId, column, onSaved, onClose }: {
   return <Dialog title={column ? `Colonna «${column.name}»` : 'Nuova colonna'} onClose={onClose}>
     <form onSubmit={submit}>{error && <p role="alert" className="error">{error}</p>}
       <fieldset disabled={pending}>
-        <label>Nome<input value={name} onChange={event => setName(event.target.value)} required maxLength={100} autoFocus placeholder={kind === 'GRADE' ? 'Es1' : 'Presente'} /></label>
+        <RequiredLegend />
+        <label><span>Nome<Required /></span><input value={name} onChange={event => setName(event.target.value)} required maxLength={100} autoFocus placeholder={kind === 'GRADE' ? 'Es1' : 'Presente'} /></label>
         {!column && <label>Tipo<select value={kind} onChange={event => setKind(event.target.value as ColumnKind)}>
           <option value="GRADE">Voto (anche punteggio di un esercizio)</option>
           <option value="FLAG">Flag: sì, no o vuoto (presente, consegna…)</option>
@@ -61,8 +62,8 @@ export default function ColumnDialog({ tableId, column, onSaved, onClose }: {
         </select></label>}
         {kind === 'GRADE' && (!column || !isBuiltin(column)) && <>
           <div className="field-row">
-            <label>Massimo (facoltativo)<input value={maximum} onChange={event => setMaximum(event.target.value)} inputMode="decimal" placeholder="30" /></label>
-            <label>Sufficienza (facoltativa)<input value={threshold} onChange={event => setThreshold(event.target.value)} inputMode="decimal" placeholder="18" /></label>
+            <label>Massimo<input value={maximum} onChange={event => setMaximum(event.target.value)} inputMode="decimal" placeholder="30" /></label>
+            <label>Sufficienza<input value={threshold} onChange={event => setThreshold(event.target.value)} inputMode="decimal" placeholder="18" /></label>
           </div>
           <div className="checks">
             <label className="check"><input type="checkbox" checked={aboveMaximum} onChange={event => setAboveMaximum(event.target.checked)} /> Ammetti valori sopra il massimo</label>
