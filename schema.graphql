@@ -553,6 +553,11 @@ type Mutation {
   Imposta una cella a partire dal testo digitato; il testo vuoto svuota la cella.
   """
   setCell(input: SetCellInput!): StudentResult!
+
+  """
+  Imposta lo stesso valore in una colonna su più righe; il testo vuoto svuota le celle. Esclusa la matricola. Tutto o niente.
+  """
+  setCells(input: SetCellsInput!): StudentsResult!
   saveTableView(input: SaveViewInput!): ViewResult!
   saveExercise(input: SaveExerciseInput!): ExerciseResult!
 
@@ -775,6 +780,13 @@ input SetCellInput {
   value: String!
 }
 
+input SetCellsInput {
+  tableId: ID!
+  columnId: ID!
+  rowIds: [ID!]!
+  value: String!
+}
+
 type StudentResult {
   row: StudentRow
   errors: [FieldError!]!
@@ -790,6 +802,11 @@ type StudentRow {
   dsa: Boolean!
   dis: Boolean!
   cells: [Cell!]!
+}
+
+type StudentsResult {
+  rows: [StudentRow!]
+  errors: [FieldError!]!
 }
 
 type TableColumn {

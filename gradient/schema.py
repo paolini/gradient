@@ -223,6 +223,12 @@ class StudentResult:
 
 
 @strawberry.type
+class StudentsResult:
+    rows: list[StudentRow] | None = None
+    errors: list[FieldError] = strawberry.field(default_factory=list)
+
+
+@strawberry.type
 class ColumnResult:
     column: TableColumn | None = None
     errors: list[FieldError] = strawberry.field(default_factory=list)
@@ -289,6 +295,14 @@ class DeleteStudentsResult:
 class SetCellInput:
     row_id: strawberry.ID
     column_id: strawberry.ID
+    value: str
+
+
+@strawberry.input
+class SetCellsInput:
+    table_id: strawberry.ID
+    column_id: strawberry.ID
+    row_ids: list[strawberry.ID]
     value: str
 
 
@@ -1107,6 +1121,11 @@ class Mutation:
     @strawberry.mutation(description="Imposta una cella a partire dal testo digitato; il testo vuoto svuota la cella.")
     async def set_cell(self, info: Info, input: SetCellInput) -> StudentResult:
         return await mutate(info.context["store"].set_cell(str(input.row_id), str(input.column_id), input.value), StudentResult, "row", student_type)
+
+    @strawberry.mutation(description="Imposta lo stesso valore in una colonna su più righe; il testo vuoto svuota le celle. Esclusa la matricola. Tutto o niente.")
+    async def set_cells(self, info: Info, input: SetCellsInput) -> StudentsResult:
+        operation = info.context["store"].set_cells(str(input.table_id), str(input.column_id), [str(item) for item in input.row_ids], input.value)
+        return await mutate(operation, StudentsResult, "rows", lambda pairs: [student_type(pair) for pair in pairs])
 
     @strawberry.mutation
     async def save_table_view(self, info: Info, input: SaveViewInput) -> ViewResult:

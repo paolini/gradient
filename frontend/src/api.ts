@@ -73,6 +73,7 @@ export const operations = {
   deleteTable: 'mutation DeleteTable($id: ID!) { deleteTable(id: $id) { table { id } errors { field code message } } }',
   addStudent: `mutation AddStudent($input: AddStudentInput!) { addStudent(input: $input) { row { ${ROW} } errors { field code message } } }`,
   deleteStudents: 'mutation DeleteStudents($input: DeleteStudentsInput!) { deleteStudents(input: $input) { deletedIds errors { field code message } } }',
+  setCells: `mutation SetCells($input: SetCellsInput!) { setCells(input: $input) { rows { ${ROW} } errors { field code message } } }`,
   setCell: `mutation SetCell($input: SetCellInput!) { setCell(input: $input) { row { ${ROW} } errors { field code message } } }`,
   addColumn: `mutation AddColumn($input: AddColumnInput!) { addColumn(input: $input) { column { ${COLUMN} } errors { field code message } } }`,
   updateColumn: `mutation UpdateColumn($input: UpdateColumnInput!) { updateColumn(input: $input) { column { ${COLUMN} } errors { field code message } } }`,

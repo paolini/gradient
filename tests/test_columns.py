@@ -328,6 +328,47 @@ def test_delete_students_removes_rows_and_cells_only_from_their_table(users):
     assert add_student(client, table_id, "001")["id"] != first["id"]
 
 
+def set_cells(client, table_id, column_id, row_ids, value):
+    return gql(client, f"mutation($input: SetCellsInput!) {{ setCells(input: $input) {{ rows {{ {ROW} }} errors {{ field code message }} }} }}",
+               input={"tableId": table_id, "columnId": column_id, "rowIds": row_ids, "value": value})["setCells"]
+
+
+def test_set_cells_fills_a_column_on_many_rows_atomically(users):
+    client, owner, other = users
+    client.cookies.set(COOKIE, owner)
+    course_id, table_id = setup_table(client)
+    second = gql(client, "mutation($id: ID!) { createTable(input: {courseId: $id, name: \"Scritto\"}) { table { id } } }", id=course_id)["createTable"]["table"]["id"]
+    group = add_column(client, table_id, "TEXT", "Gruppo")["column"]
+    grade = add_column(client, table_id, "GRADE", "Voto")["column"]
+    columns = {column["kind"]: column["id"] for column in gql(client, "query($id: ID!) { tableColumns(tableId: $id) { id kind } }", id=table_id)["tableColumns"]}
+    first, second_row, untouched = add_student(client, table_id, "001"), add_student(client, table_id, None), add_student(client, table_id, "003")
+    foreign = add_student(client, second, "001")
+
+    result = set_cells(client, table_id, group["id"], [first["id"], second_row["id"], first["id"]], " B ")
+    assert result["errors"] == [] and {row["id"] for row in result["rows"]} == {first["id"], second_row["id"]}
+    assert all(row["cells"] == [{"columnId": group["id"], "display": "B", "flag": None, "gradeBase": None, "gradeModifier": "", "text": "B"}] for row in result["rows"])
+    assert count_cells(client, group["id"]) == 2
+
+    # Valore non valido, riga di un'altra tabella, matricola, altro utente: non cambia nulla.
+    assert set_cells(client, table_id, grade["id"], [first["id"], second_row["id"]], "7,5+")["errors"][0]["field"] == "value"
+    assert set_cells(client, table_id, group["id"], [first["id"], foreign["id"]], "C")["errors"][0]["code"] == "NOT_FOUND"
+    assert set_cells(client, table_id, columns["MATRICOLA"], [first["id"]], "999")["errors"][0]["field"] == "columnId"
+    client.cookies.set(COOKIE, other)
+    assert set_cells(client, table_id, group["id"], [first["id"]], "C")["errors"][0]["code"] == "NOT_FOUND"
+    client.cookies.set(COOKIE, owner)
+    assert count_cells(client, grade["id"]) == 0
+    rows = {row["id"]: row for row in gql(client, f"query($id: ID!) {{ studentRows(tableId: $id) {{ {ROW} }} }}", id=table_id)["studentRows"]}
+    assert rows[first["id"]]["cells"][0]["text"] == "B" and rows[untouched["id"]]["cells"] == []
+
+    # Anche le colonne anagrafiche e i flag; il testo vuoto svuota le celle.
+    assert set_cells(client, table_id, columns["DSA"], [first["id"], untouched["id"]], "sì")["errors"] == []
+    assert set_cells(client, table_id, group["id"], [first["id"], second_row["id"]], "")["errors"] == []
+    assert count_cells(client, group["id"]) == 0
+    rows = {row["id"]: row for row in gql(client, f"query($id: ID!) {{ studentRows(tableId: $id) {{ {ROW} }} }}", id=table_id)["studentRows"]}
+    assert rows[first["id"]]["dsa"] and rows[untouched["id"]]["dsa"] and not rows[second_row["id"]]["dsa"]
+    assert set_cells(client, table_id, group["id"], [], "B") == {"rows": [], "errors": []}
+
+
 def delete_table(client, table_id):
     return gql(client, "mutation($id: ID!) { deleteTable(id: $id) { table { id name } errors { field code message } } }", id=table_id)["deleteTable"]
 

@@ -99,12 +99,13 @@ Prima del salvataggio l'anteprima indica quanti studenti saranno aggiunti, aggio
 
 Oltre al caricamento del CSV è possibile aggiungere manualmente studenti e rimuoverli; la modifica dei flag dall'interfaccia resta da implementare.
 
-Selezione e rimozione delle righe (implementate):
+Selezione delle righe, impostazione di un valore e rimozione (implementate):
 
 - nella griglia si selezionano righe intere con la casella accanto al numero di riga o con Maiusc+Spazio; Maiusc+clic e Maiusc+frecce selezionano un intervallo, Ctrl+A tutte le righe, Esc annulla la selezione. La selezione è temporanea: non si salva, non fa parte della vista e si conserva se cambia l'ordinamento;
-- una barra indica quante righe sono selezionate e offre le azioni disponibili; per ora soltanto «Rimuovi dalla tabella», con conferma che elenca gli studenti;
+- una barra indica quante righe sono selezionate e offre le azioni disponibili: «Imposta valore…» e «Rimuovi dalla tabella», quest'ultima con conferma che elenca gli studenti;
+- «Imposta valore…» scrive lo stesso valore in una colonna scelta su tutte le righe selezionate, con le stesse regole dell'inserimento nella singola cella; il valore vuoto svuota le celle (per DSA e DIS vale no), con conferma. È esclusa la matricola, che deve restare distinta tra le righe. È tutto o niente: un valore non valido o una riga non più presente annullano l'operazione. Le modifiche sono registrate nello storico;
 - la rimozione elimina le righe e tutte le loro celle soltanto dalla tabella corrente: le righe con la stessa matricola nelle altre tabelle del corso non cambiano. È tutto o niente: se una riga non appartiene più alla tabella non si rimuove nulla. Non è prevista una funzione di annullamento;
-- altre azioni sulla selezione (copia, impostazione di un valore su più righe) e la selezione di intervalli di celle restano proposte da concordare.
+- altre azioni sulla selezione (per esempio la copia) e la selezione di intervalli di celle restano proposte da concordare.
 
 Eliminazione di una tabella (implementata): il pulsante «Elimina tabella» nella pagina della tabella, con conferma, elimina la tabella con tutte le righe, le colonne, le celle e le viste di tutti gli utenti, poi torna alla pagina del corso. Le altre tabelle del corso non cambiano. I compiti non cambiano: i codici personali generati dalla tabella perdono il collegamento alla riga ma conservano matricola, cognome e nome copiati alla generazione. Non è prevista una funzione di annullamento.
 
