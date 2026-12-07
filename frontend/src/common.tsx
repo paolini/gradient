@@ -45,3 +45,9 @@ export function NotFound({ text }: { text: string }) {
   return <div className="empty-state"><p>{text}</p><a href="#/">Torna ai corsi</a></div>;
 }
 
+
+/** Asterisco dei campi obbligatori; l'obbligatorietà è già comunicata dall'attributo required. */
+export const Required = () => <span className="required" aria-hidden="true"> *</span>;
+
+/** Legenda dell'asterisco, da mostrare nei form che hanno campi obbligatori. */
+export const RequiredLegend = () => <p className="required-legend"><span className="required" aria-hidden="true">*</span> campo obbligatorio</p>;

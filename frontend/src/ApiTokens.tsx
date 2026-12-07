@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import { graphql, operations, requireSuccess } from './api';
 import type { ApiToken, MutationResult } from './api';
 import Dialog from './Dialog';
-import { LoadError, formatDateTime, message } from './common';
+import { LoadError, formatDateTime, message, Required, RequiredLegend } from './common';
 
 const DURATIONS = [{ label: '30 giorni', days: 30 }, { label: '90 giorni', days: 90 }, { label: '1 anno', days: 365 }, { label: 'Nessuna scadenza', days: null }];
 
@@ -35,7 +35,8 @@ function TokenForm({ onCreated }: { onCreated: (token: ApiToken, secret: string)
   }
   return <form onSubmit={submit}>{error && <p role="alert" className="error">{error}</p>}
     <fieldset disabled={pending}>
-      <label>Nome<input value={name} onChange={event => setName(event.target.value)} maxLength={100} required autoFocus placeholder="Script di esportazione" /></label>
+      <RequiredLegend />
+      <label><span>Nome<Required /></span><input value={name} onChange={event => setName(event.target.value)} maxLength={100} required autoFocus placeholder="Script di esportazione" /></label>
       <label>Permessi<select value={readOnly ? 'read' : 'full'} onChange={event => setReadOnly(event.target.value === 'read')}>
         <option value="full">Accesso completo (lettura e modifica)</option>
         <option value="read">Sola lettura</option>

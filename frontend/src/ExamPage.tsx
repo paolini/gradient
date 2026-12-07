@@ -4,7 +4,7 @@ import { graphql, operations, requireSuccess } from './api';
 import type { Course, CourseTable, Exam, ExamCode, ExamExercise, ExamScan, ExamTemplate, ExerciseKind, ExerciseRevision, ExerciseSummary, ExerciseVariant, MutationResult } from './api';
 import Dialog from './Dialog';
 import { KIND_NAMES, OpenVariantEditor, Preview, RevisionList, VariantEditor, emptyVariant } from './Exercises';
-import { LoadError, NotFound, courseDetails, courseHref, formatDate, formatDateTime, message, scanHref, useList } from './common';
+import { LoadError, NotFound, courseDetails, courseHref, formatDate, formatDateTime, message, scanHref, useList, Required, RequiredLegend } from './common';
 
 type ExamMutation = MutationResult<{ exam: Exam | null }>;
 
@@ -55,10 +55,11 @@ function SettingsForm({ exam, onSaved }: { exam: Exam; onSaved: (exam: Exam) => 
     <form onSubmit={submit}>
       {error && <p role="alert" className="error">{error}</p>}
       <fieldset disabled={pending}>
+        <RequiredLegend />
         <div className="title-row">
-          <label>Titolo<input value={title} onChange={event => setTitle(event.target.value)} required maxLength={200} /></label>
-          <label>Data (facoltativa)<input type="date" value={date} onChange={event => setDate(event.target.value)} min="1000-01-01" max="9999-12-31" /></label>
-          <label>Tempo a disposizione, in minuti (facoltativo)<input type="number" value={duration} onChange={event => setDuration(event.target.value)} min={1} max={1440} step={1} placeholder="90" /></label>
+          <label><span>Titolo<Required /></span><input value={title} onChange={event => setTitle(event.target.value)} required maxLength={200} /></label>
+          <label>Data<input type="date" value={date} onChange={event => setDate(event.target.value)} min="1000-01-01" max="9999-12-31" /></label>
+          <label>Tempo a disposizione, in minuti<input type="number" value={duration} onChange={event => setDuration(event.target.value)} min={1} max={1440} step={1} placeholder="90" /></label>
         </div>
         <label className="template-field">Modello di stampa<select value={template} onChange={event => setTemplate(event.target.value as ExamTemplate)}>
           <option value="A4">{TEMPLATE_NAMES.A4}: un foglio solo fronte per codice, con lettura ottica</option>
@@ -66,14 +67,14 @@ function SettingsForm({ exam, onSaved }: { exam: Exam; onSaved: (exam: Exam) => 
         </select></label>
         {template === 'A3' && <p className="hint">Pagina 1: intestazione e spazio per l'esercizio 2; pagina 2: esercizio 1, che prosegue nella 3; pagina 4: esercizio 2. Servono esattamente due esercizi a risposta aperta.</p>}
         {template === 'A4' && <><div className="points-row">
-          <label>Punteggio risposta giusta<input value={correct} onChange={event => setCorrect(event.target.value)} required inputMode="decimal" /></label>
-          <label>Punteggio risposta sbagliata<input value={wrong} onChange={event => setWrong(event.target.value)} required inputMode="decimal" /></label>
-          <label>Punteggio risposta vuota<input value={blank} onChange={event => setBlank(event.target.value)} required inputMode="decimal" /></label>
+          <label><span>Punteggio risposta giusta<Required /></span><input value={correct} onChange={event => setCorrect(event.target.value)} required inputMode="decimal" /></label>
+          <label><span>Punteggio risposta sbagliata<Required /></span><input value={wrong} onChange={event => setWrong(event.target.value)} required inputMode="decimal" /></label>
+          <label><span>Punteggio risposta vuota<Required /></span><input value={blank} onChange={event => setBlank(event.target.value)} required inputMode="decimal" /></label>
         </div>
         <p className="hint">Tempo e punteggi sono stampati in ogni foglio, prima della griglia delle risposte. Il punteggio è uguale per tutti gli esercizi del compito. Sono ammessi decimali e valori negativi, per esempio <code>-0,25</code>.</p>
         <label className="check complement-field"><input type="checkbox" checked={complement} onChange={event => setComplement(event.target.checked)} />
           Correzione con caselle complementari <small>annerire tutte le altre caselle corregge la risposta, annerirle tutte la annulla (da 3 risposte in su); la regola è stampata sul foglio</small></label></>}
-        <label className="header-field">Intestazione (facoltativa)<textarea className="typst" rows={3} value={header} onChange={event => setHeader(event.target.value)}
+        <label className="header-field">Intestazione<textarea className="typst" rows={3} value={header} onChange={event => setHeader(event.target.value)}
           spellCheck={false} placeholder="Non sono ammessi appunti né calcolatrici." /></label>
         <p className="hint">{template === 'A3'
           ? 'Testo Typst stampato in testa alla pagina 1, per esempio brevi istruzioni. Corso, data, titolo, nome, matricola, codice e tempo sono già inclusi.'
@@ -202,9 +203,10 @@ function ReviseDialog({ item, onChange, onClose }: { item: ExamExercise; onChang
       <p className="hint">Il ritocco crea una nuova versione usata soltanto da questo compito: l'esercizio nell'archivio non cambia.</p>
       {error && <p role="alert" className="error">{error}</p>}
       <fieldset disabled={pending}>
+        <RequiredLegend />
         <div className="title-row">
-          <label>Titolo<input value={title} onChange={event => setTitle(event.target.value)} required maxLength={200} /></label>
-          {item.kind === 'OPEN' && <label>Punteggio massimo (facoltativo)<input value={points} onChange={event => setPoints(event.target.value)} inputMode="decimal" /></label>}
+          <label><span>Titolo<Required /></span><input value={title} onChange={event => setTitle(event.target.value)} required maxLength={200} /></label>
+          {item.kind === 'OPEN' && <label>Punteggio massimo<input value={points} onChange={event => setPoints(event.target.value)} inputMode="decimal" /></label>}
         </div>
         {variants.map((variant, index) => <Editor key={index} variant={variant} index={index} count={variants.length} errors={errors}
           onChange={next => setVariants(variants.map((entry, current) => current === index ? next : entry))}
