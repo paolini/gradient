@@ -297,7 +297,7 @@ A ogni stampa («Scarica PDF») Gradient memorizza nel compito le coordinate del
 - la revisione di un foglio mostra il ritaglio della griglia scansionata e l'annerimento di ogni casella, e permette di confermare o correggere le risposte (una lettera per domanda, «-» per la vuota) oppure di tornare alla lettura ottica. Il punteggio manca finché restano risposte multiple o incerte;
 - il PDF caricato non viene conservato: restano letture, revisioni e ritagli, eliminati insieme alla scansione. Se il server si riavvia durante l'elaborazione, la scansione risulta interrotta e il file va ricaricato.
 
-Non sono ancora implementati il collegamento dei risultati alle colonne della tabella della prova (codice, risposte, punteggio) e la lettura della matricola scritta a mano nei compiti anonimi.
+Non sono ancora implementati il collegamento dei risultati alle colonne della tabella della prova (codice, risposte, punteggio) e la lettura della matricola scritta a mano nei compiti anonimi. Per quest'ultima è in corso un esperimento con un modello di riconoscimento della scrittura a mano (TrOCR), non integrato in Gradient: metodo, risultati su cifre sintetiche e limiti sono in [experiments/ocr/README.md](experiments/ocr/README.md). L'eventuale integrazione resta da decidere dopo una prova su fogli reali.
 
 Ordine di lavoro concordato: archivio degli esercizi con testi (implementato); preparazione del compito e generazione dei codici (implementato); stampa (implementata); lettura ottica (implementata, senza collegamento alla tabella); correzione con colonne codice, risposte e punteggio; importazione ed esportazione.
 

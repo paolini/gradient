@@ -20,7 +20,7 @@ Gli strumenti di sviluppo sono **uv** per dipendenze e ambiente Python, **npm** 
 
 GraphQL è stato scelto in particolare per il contratto client/server esplicito; Strawberry è già stato utilizzato dal committente in un altro progetto. SQLAlchemy e Alembic hanno ruoli complementari: definizione e utilizzo dei modelli il primo, evoluzione versionata dello schema il secondo.
 
-Le altre librerie e le modalità di distribuzione sono ancora da confermare. È previsto un utilizzo ridotto, con pochissimi utenti; il contenimento del consumo di RAM sul server è un obiettivo progettuale.
+Le altre librerie e le modalità di distribuzione sono ancora da confermare. È previsto un utilizzo ridotto, con pochissimi utenti; il contenimento del consumo di RAM sul server non è più un obiettivo progettuale (decisione del 7 dicembre 2026).
 
 ## Struttura del repository
 
@@ -30,6 +30,7 @@ Le altre librerie e le modalità di distribuzione sono ancora da confermare. È 
 - `schema.graphql`: contratto GraphQL esportato.
 - `tests/`: test con e senza database.
 - `examples/`: CSV di esempio con dati fittizi.
+- `experiments/`: esperimenti non integrati nel codice in esecuzione, ciascuno con il proprio progetto uv e un README; esclusi dall'immagine Docker. `experiments/ocr/` prova TrOCR per la matricola scritta a mano.
 
 Le dipendenze Python sono in `pyproject.toml` e `uv.lock`. Gli ambienti locali, `node_modules`, i risultati delle compilazioni e i file `.env` sono esclusi dal versionamento; i lockfile vanno invece conservati in Git.
 
@@ -159,7 +160,7 @@ I test di integrazione creano corsi temporanei e rimuovono soltanto i propri dat
 
 Il [Dockerfile](Dockerfile) compila il frontend con Node e installa le dipendenze Python con `uv sync --locked --no-dev` in stadi separati. L'immagine finale contiene Python 3.14, ambiente virtuale, codice backend, migrazioni e frontend compilato; non contiene Node, dipendenze di sviluppo o configurazione locale. I file `.env*`, l'ambiente Python locale e gli output frontend locali sono esclusi dal contesto di build.
 
-Il processo gira con UID/GID 10001 sulla porta 8000, con un singolo worker Uvicorn per contenere il consumo di RAM e le connessioni database. FastAPI monta `frontend/dist` soltanto se presente, dopo le route API: in sviluppo, senza build, il backend espone soltanto API e controllo di salute.
+Il processo gira con UID/GID 10001 sulla porta 8000, con un singolo worker Uvicorn per contenere le connessioni database. FastAPI monta `frontend/dist` soltanto se presente, dopo le route API: in sviluppo, senza build, il backend espone soltanto API e controllo di salute.
 
 `GET /healthz` verifica la risposta del processo senza accedere al database: uno stato healthy non garantisce la raggiungibilità di MariaDB, lo stato delle migrazioni o la configurazione OAuth.
 
