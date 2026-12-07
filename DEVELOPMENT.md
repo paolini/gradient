@@ -179,6 +179,15 @@ Il workflow [.github/workflows/docker.yml](.github/workflows/docker.yml) costrui
 - `paolini/gradient:vX.Y.Z`;
 - `paolini/gradient:main`.
 
-La versione deve avere il formato `X.Y.Z`; una versione non valida interrompe il workflow prima della pubblicazione. Per ogni nuovo rilascio aggiornare la versione in `pyproject.toml` e il relativo `uv.lock`. Push successivi con la stessa versione aggiornano anche il tag versionato, che quindi non è immutabile.
+La versione deve avere il formato `X.Y.Z`; una versione non valida interrompe il workflow prima della pubblicazione. I tag versionati sono immutabili: se `paolini/gradient:vX.Y.Z` esiste già su Docker Hub il workflow si interrompe senza pubblicare, e si interrompe anche se la verifica non riesce.
+
+Branch: lo sviluppo quotidiano avviene su `develop`, branch predefinito del repository su GitHub, che non pubblica immagini. Per un rilascio, su `develop` si aggiornano la versione in `pyproject.toml` e il relativo `uv.lock`, si verificano `make check`, `make test`, `make test-db` e `make build`, poi si porta `develop` su `main` con un merge diretto in locale, di norma un avanzamento rapido, e si fa il push di `main`:
+
+```sh
+git switch main
+git merge --ff-only develop
+git push origin main
+git switch develop
+```
 
 Servono i repository secret `DOCKERHUB_USERNAME` (utente con accesso a `paolini/gradient`) e `DOCKERHUB_TOKEN` (token con permesso di scrittura), configurati in **Settings → Secrets and variables → Actions**. Le action sono fissate a commit specifici e Buildx usa la cache di GitHub Actions, seguendo le [action ufficiali Docker](https://docs.docker.com/build/ci/github-actions/). Il workflow non distribuisce né riavvia l'applicazione sul server.
