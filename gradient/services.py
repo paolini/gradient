@@ -505,6 +505,40 @@ class Store:
             raise
         return row, cells
 
+    async def set_cells(self, table_id: str, column_id: str, row_ids: list[str], value: str):
+        """Imposta lo stesso valore in una colonna su più righe; il testo vuoto svuota le celle.
+
+        L'operazione è atomica e passa dall'ORM, così lo storico registra ogni cella modificata.
+        La matricola è esclusa: deve restare distinta tra le righe."""
+        table_id = identifier(table_id, "tableId")
+        column_id = identifier(column_id, "columnId")
+        ids = list(dict.fromkeys(identifier(row_id, "rowIds") for row_id in row_ids))
+        async with self.sessions.begin() as session:
+            await self.require(session, CourseTable, table_id, "tableId")
+            column = await self.require(session, TableColumn, column_id, "columnId")
+            if column.table_id != table_id:
+                raise InputError("columnId", "La colonna non appartiene alla tabella.", "NOT_FOUND")
+            if column.kind == "matricola":
+                raise InputError("columnId", "La matricola non si può impostare su più righe insieme.")
+            if not ids:
+                return []
+            rows = list(await session.scalars(select(StudentRow).where(StudentRow.table_id == table_id, StudentRow.id.in_(ids))))
+            if len(rows) != len(ids):
+                raise InputError("rowIds", "Alcuni studenti non sono più presenti nella tabella. Ricaricare la pagina.", "NOT_FOUND")
+            try:
+                for row in rows:
+                    if column.kind in BUILTIN_KINDS:
+                        self.set_builtin(row, column.kind, value)
+                    else:
+                        await self.set_custom(session, row.id, column, value)
+            except CellError as error:
+                raise InputError("value", str(error)) from None
+            await session.flush()
+            cells: dict[str, list[Cell]] = {row.id: [] for row in rows}
+            for cell in await session.scalars(select(Cell).where(Cell.row_id.in_(ids))):
+                cells[cell.row_id].append(cell)
+        return [(row, cells[row.id]) for row in rows]
+
     @staticmethod
     def set_builtin(row: StudentRow, kind: str, value: str):
         if kind == "matricola":

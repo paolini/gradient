@@ -79,6 +79,46 @@ function ColumnsDialog({ columns, view, onChange, onClose }: {
   </Dialog>;
 }
 
+/* Imposta lo stesso valore in una colonna su tutte le righe selezionate. */
+function FillDialog({ columns, count, onSubmit, onClose }: {
+  columns: TableColumn[]; count: number; onSubmit: (column: TableColumn, value: string) => Promise<void>; onClose: () => void;
+}) {
+  const choices = columns.filter(column => column.kind !== 'MATRICOLA');
+  const [columnId, setColumnId] = useState(choices.find(column => !isBuiltin(column))?.id ?? choices[0]?.id ?? '');
+  const [value, setValue] = useState('');
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  const column = choices.find(item => item.id === columnId);
+  const flag = column && ['FLAG', 'DSA', 'DIS'].includes(column.kind);
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!column) return;
+    if (!value.trim() && !window.confirm(`Svuotare «${column.name}» per ${count === 1 ? 'lo studente selezionato' : `i ${count} studenti selezionati`}?`)) return;
+    setPending(true); setError('');
+    try { await onSubmit(column, value); onClose(); }
+    catch (failure) { setError(message(failure, 'Salvataggio non riuscito.')); }
+    finally { setPending(false); }
+  }
+  return <Dialog title={count === 1 ? 'Imposta valore per 1 studente' : `Imposta valore per ${count} studenti`} onClose={() => { if (!pending) onClose(); }}>
+    <form onSubmit={submit}>{error && <p role="alert" className="error">{error}</p>}
+      <fieldset disabled={pending}>
+        <label>Colonna
+          <select value={columnId} onChange={event => { setColumnId(event.target.value); setValue(''); }} required>
+            {choices.map(item => <option key={item.id} value={item.id}>{isBuiltin(item) ? item.name : `${item.name} (${KIND_LABELS[item.kind]})`}</option>)}
+          </select>
+        </label>
+        {flag
+          ? <label>Valore<select value={value} onChange={event => setValue(event.target.value)}>
+              <option value="">{column.kind === 'FLAG' ? 'vuoto' : 'no (vuoto)'}</option><option value="sì">sì</option>{column.kind === 'FLAG' && <option value="no">no</option>}
+            </select></label>
+          : <label>Valore<input value={value} onChange={event => setValue(event.target.value)} autoFocus placeholder="Vuoto per svuotare le celle" /></label>}
+        <p className="hint">Il valore sostituisce quello attuale in tutte le righe selezionate. Tutto o niente: se un valore non è valido non si modifica nulla.</p>
+        <div className="dialog-actions"><button type="button" className="secondary" onClick={onClose}>Annulla</button><button>{pending ? 'Salvataggio…' : 'Imposta'}</button></div>
+      </fieldset>
+    </form>
+  </Dialog>;
+}
+
 export default function TablePage({ courseId, tableId }: { courseId: string; tableId: string }) {
   const [revision, setRevision] = useState(0);
   const courses = useList<Course>(operations.courses, 'courses', null, revision);
@@ -87,7 +127,7 @@ export default function TablePage({ courseId, tableId }: { courseId: string; tab
   const [loadError, setLoadError] = useState('');
   const [rowOrder, setRowOrder] = useState<string[]>([]);
   const [error, setError] = useState('');
-  const [dialog, setDialog] = useState<null | { type: 'add-column' } | { type: 'edit-column'; column: TableColumn } | { type: 'columns' } | { type: 'new-view' } | { type: 'rename-view' } | { type: 'csv' }>(null);
+  const [dialog, setDialog] = useState<null | { type: 'add-column' } | { type: 'edit-column'; column: TableColumn } | { type: 'columns' } | { type: 'new-view' } | { type: 'rename-view' } | { type: 'csv' } | { type: 'fill' }>(null);
   const [importing, setImporting] = useState(false);
   const [notice, setNotice] = useState('');
   const saveQueue = useRef<Promise<unknown>>(Promise.resolve());
@@ -254,6 +294,14 @@ export default function TablePage({ courseId, tableId }: { courseId: string; tab
     finally { setDeleting(false); }
   }
 
+  async function fillSelected(column: TableColumn, value: string) {
+    const rowIds = data ? data.studentRows.filter(row => selected.has(row.id)).map(row => row.id) : [];
+    if (!rowIds.length) return;
+    const result = await graphql<{ setCells: MutationResult<{ rows: StudentRow[] | null }> }>(operations.setCells, { input: { tableId, columnId: column.id, rowIds, value } });
+    const updated = new Map((requireSuccess(result.setCells).rows ?? []).map(row => [row.id, row]));
+    setData(current => current && { ...current, studentRows: current.studentRows.map(row => updated.get(row.id) ?? row) });
+  }
+
   async function deleteTable(table: CourseTable) {
     const count = data ? ` e i suoi ${data.studentRows.length} studenti` : '';
     if (!window.confirm(`Eliminare la tabella «${table.name}»${count}, con colonne, valori e viste? Le altre tabelle e i compiti del corso non vengono modificati. L'operazione non può essere annullata.`)) return;
@@ -325,6 +373,7 @@ export default function TablePage({ courseId, tableId }: { courseId: string; tab
         <strong>{selected.size === 1 ? '1 studente selezionato' : `${selected.size} studenti selezionati`}</strong>
         <button type="button" className="secondary small" onClick={() => setSelected(new Set())}>Deseleziona</button>
         <span className="spacer" />
+        <button type="button" className="secondary small" onClick={() => setDialog({ type: 'fill' })}>Imposta valore…</button>
         <button type="button" className="secondary small danger" disabled={deleting} onClick={() => void deleteSelected()}>{deleting ? 'Rimozione…' : 'Rimuovi dalla tabella…'}</button>
       </div>}
       {visibleColumns.length
@@ -360,6 +409,9 @@ export default function TablePage({ courseId, tableId }: { courseId: string; tab
         setRevision(value => value + 1);
       }} />
     </Dialog>}
+    {dialog?.type === 'fill' && data && view && <FillDialog count={selected.size}
+      columns={view.columnOrder.map(id => data.tableColumns.find(column => column.id === id)).filter(Boolean) as TableColumn[]}
+      onSubmit={fillSelected} onClose={() => setDialog(null)} />}
     {dialog?.type === 'rename-view' && view && <NameDialog title="Rinomina vista" initial={view.name} action="Rinomina" onSubmit={renameView} onClose={() => setDialog(null)} />}
   </>;
 }
