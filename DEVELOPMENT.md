@@ -174,7 +174,7 @@ Le migrazioni automatiche si applicano soltanto quando il comando da avviare è 
 
 ### Pubblicazione su Docker Hub
 
-Il workflow [.github/workflows/docker.yml](.github/workflows/docker.yml) costruisce e pubblica l'immagine `linux/amd64` a ogni push sul branch `main`. Legge la versione da `project.version` in `pyproject.toml` (attualmente `0.5.3`) e pubblica la stessa build con i tag:
+Il workflow [.github/workflows/docker.yml](.github/workflows/docker.yml) costruisce e pubblica l'immagine `linux/amd64` a ogni push sul branch `main`. Legge la versione da `project.version` in `pyproject.toml` (attualmente `0.5.4`) e pubblica la stessa build con i tag:
 
 - `paolini/gradient:vX.Y.Z`;
 - `paolini/gradient:main`.
