@@ -54,7 +54,7 @@ export default function ColumnDialog({ tableId, column, onSaved, onClose }: {
     <form onSubmit={submit}>{error && <p role="alert" className="error">{error}</p>}
       <fieldset disabled={pending}>
         <RequiredLegend />
-        <label><span>Nome<Required /></span><input value={name} onChange={event => setName(event.target.value)} required maxLength={100} autoFocus placeholder={kind === 'GRADE' ? 'Es1' : 'Presente'} /></label>
+        <label><span>Nome<Required /></span><input value={name} onChange={event => setName(event.target.value)} required maxLength={100} autoFocus /></label>
         {!column && <label>Tipo<select value={kind} onChange={event => setKind(event.target.value as ColumnKind)}>
           <option value="GRADE">Voto (anche punteggio di un esercizio)</option>
           <option value="FLAG">Flag: sì, no o vuoto (presente, consegna…)</option>
@@ -62,8 +62,8 @@ export default function ColumnDialog({ tableId, column, onSaved, onClose }: {
         </select></label>}
         {kind === 'GRADE' && (!column || !isBuiltin(column)) && <>
           <div className="field-row">
-            <label>Massimo<input value={maximum} onChange={event => setMaximum(event.target.value)} inputMode="decimal" placeholder="30" /></label>
-            <label>Sufficienza<input value={threshold} onChange={event => setThreshold(event.target.value)} inputMode="decimal" placeholder="18" /></label>
+            <label>Massimo<input value={maximum} onChange={event => setMaximum(event.target.value)} inputMode="decimal" /></label>
+            <label>Sufficienza<input value={threshold} onChange={event => setThreshold(event.target.value)} inputMode="decimal" /></label>
           </div>
           <div className="checks">
             <label className="check"><input type="checkbox" checked={aboveMaximum} onChange={event => setAboveMaximum(event.target.checked)} /> Ammetti valori sopra il massimo</label>

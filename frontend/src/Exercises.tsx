@@ -61,6 +61,11 @@ export const emptyVariant = (kind: ExerciseKind): ExerciseVariant => kind === 'O
   ? { text: '', options: [], correct: null, solution: '' }
   : { text: '', options: ['', '', '', ''], correct: 0, solution: null };
 
+/** Errori dei campi senza quelli del campo indicato e dei suoi sottocampi, che l'utente sta correggendo. */
+export function withoutErrors(errors: Record<string, string>, field: string): Record<string, string> {
+  return Object.fromEntries(Object.entries(errors).filter(([key]) => key !== field && !key.startsWith(`${field}.`)));
+}
+
 function fieldLabel(field: string) {
   if (field === 'text') return 'Testo';
   if (field === 'solution') return 'Soluzione';
@@ -118,8 +123,7 @@ export function OpenVariantEditor({ variant, index, count, errors, onChange, onD
       </div></div>
     <div className="variant-body">
       <div className="variant-fields">
-        <label><span>Testo<Required /></span><textarea className={errors[`${prefix}.text`] || issues.length ? 'typst invalid' : 'typst'} rows={8} value={variant.text} onChange={event => onChange({ ...variant, text: event.target.value })}
-          placeholder="Studiare la funzione $f(x) = x e^(-x)$." spellCheck={false} /></label>
+        <label><span>Testo<Required /></span><textarea className={errors[`${prefix}.text`] || issues.length ? 'typst invalid' : 'typst'} rows={8} value={variant.text} onChange={event => onChange({ ...variant, text: event.target.value })} spellCheck={false} /></label>
         {errors[`${prefix}.text`] && <p className="field-error">{errors[`${prefix}.text`]}</p>}
       </div>
       <Preview variant={variant} onIssues={setIssues} />
@@ -155,8 +159,7 @@ export function VariantEditor({ variant, index, count, errors, onChange, onDupli
       </div></div>
     <div className="variant-body">
       <div className="variant-fields">
-        <label><span>Testo<Required /></span><textarea className={invalid('text') ? 'typst invalid' : 'typst'} rows={6} value={variant.text} onChange={event => onChange({ ...variant, text: event.target.value })}
-          placeholder="Calcolare $lim_(x -> 0) sin(x) / x$." spellCheck={false} /></label>
+        <label><span>Testo<Required /></span><textarea className={invalid('text') ? 'typst invalid' : 'typst'} rows={6} value={variant.text} onChange={event => onChange({ ...variant, text: event.target.value })} spellCheck={false} /></label>
         {errors[`${prefix}.text`] && <p className="field-error">{errors[`${prefix}.text`]}</p>}
         <fieldset className="options"><legend>Risposte <small>(seleziona quella corretta)</small></legend>
           {variant.options.map((option, position) => <div key={position} className={position === variant.correct ? 'option correct' : 'option'}>
@@ -266,7 +269,15 @@ export function ExerciseEditor({ exerciseId, newKind = 'CHOICE' }: { exerciseId:
     return () => window.removeEventListener('beforeunload', warn);
   }, [dirty]);
 
-  function change(next: ExerciseVariant[]) { setVariants(next); setDirty(true); setNotice(''); }
+  // Un errore resta visibile finché il campo non cambia: anche quando il browser blocca l'invio
+  // (campo obbligatorio vuoto) non deve restare il messaggio di un salvataggio precedente.
+  function edited(field: string) {
+    setDirty(true); setNotice('');
+    const remaining = withoutErrors(errors, field);
+    setErrors(remaining);
+    setError(Object.values(remaining).join(' '));
+  }
+  function change(next: ExerciseVariant[], field = 'variants') { setVariants(next); edited(field); }
   const leave = (event: React.MouseEvent) => { if (dirty && !window.confirm('Ci sono modifiche non salvate. Uscire comunque?')) event.preventDefault(); };
 
   async function save(event: FormEvent) {
@@ -313,11 +324,11 @@ export function ExerciseEditor({ exerciseId, newKind = 'CHOICE' }: { exerciseId:
       <p>Testi in <a href="https://typst.app/docs/reference/math/" target="_blank" rel="noreferrer">Typst</a>: formule tra <code>$…$</code>, per esempio <code>$sqrt(2)$</code>, <code>$integral_0^1 f(x) dif x$</code>. Pacchetti disponibili: <code>@preview/cetz:0.5.3</code>, <code>@preview/cetz-plot:0.1.4</code>.</p></div></div>
     <RequiredLegend />
     <div className="title-row">
-      <label><span>Titolo<Required /></span><input value={title} onChange={event => { setTitle(event.target.value); setDirty(true); setNotice(''); }} required maxLength={200} autoFocus={!exerciseId} placeholder={kind === 'OPEN' ? 'Studio di funzione' : 'Limite notevole'} className={errors.title ? 'invalid' : undefined} /></label>
-      {kind === 'OPEN' && <label>Punteggio massimo<input value={points} onChange={event => { setPoints(event.target.value); setDirty(true); setNotice(''); }} inputMode="decimal" placeholder="8" className={errors.points ? 'invalid' : undefined} /></label>}
+      <label><span>Titolo<Required /></span><input value={title} onChange={event => { setTitle(event.target.value); edited('title'); }} required maxLength={200} autoFocus={!exerciseId} className={errors.title ? 'invalid' : undefined} /></label>
+      {kind === 'OPEN' && <label>Punteggio massimo<input value={points} onChange={event => { setPoints(event.target.value); edited('points'); }} inputMode="decimal" className={errors.points ? 'invalid' : undefined} /></label>}
     </div>
     {variants.map((variant, index) => <EditorFor key={index} variant={variant} index={index} count={variants.length} errors={errors}
-      onChange={next => change(variants.map((item, current) => current === index ? next : item))}
+      onChange={next => change(variants.map((item, current) => current === index ? next : item), `variants.${index}`)}
       onDuplicate={() => change([...variants.slice(0, index + 1), { ...variant, options: [...variant.options] }, ...variants.slice(index + 1)])}
       onRemove={() => { if (window.confirm(`Eliminare la variante ${index + 1}?`)) change(variants.filter((_, current) => current !== index)); }} />)}
     <button type="button" className="secondary" onClick={() => change([...variants, emptyVariant(kind)])}>+ Variante</button>

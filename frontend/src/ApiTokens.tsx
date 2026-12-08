@@ -36,7 +36,7 @@ function TokenForm({ onCreated }: { onCreated: (token: ApiToken, secret: string)
   return <form onSubmit={submit}>{error && <p role="alert" className="error">{error}</p>}
     <fieldset disabled={pending}>
       <RequiredLegend />
-      <label><span>Nome<Required /></span><input value={name} onChange={event => setName(event.target.value)} maxLength={100} required autoFocus placeholder="Script di esportazione" /></label>
+      <label><span>Nome<Required /></span><input value={name} onChange={event => setName(event.target.value)} maxLength={100} required autoFocus /></label>
       <label>Permessi<select value={readOnly ? 'read' : 'full'} onChange={event => setReadOnly(event.target.value === 'read')}>
         <option value="full">Accesso completo (lettura e modifica)</option>
         <option value="read">Sola lettura</option>

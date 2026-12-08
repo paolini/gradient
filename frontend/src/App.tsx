@@ -64,9 +64,9 @@ function CourseForm({ onCreated }: { onCreated: (course: Course) => void }) {
   return <form onSubmit={submit}>{error && <p role="alert" className="error">{error}</p>}
     <fieldset disabled={pending}>
       <RequiredLegend />
-      <label><span>Nome del corso<Required /></span><input value={name} onChange={event => setName(event.target.value)} maxLength={200} required autoFocus placeholder="Analisi 1" /></label>
-      <label>Corso di laurea<input value={degreeProgram} onChange={event => setDegreeProgram(event.target.value)} maxLength={200} placeholder="Matematica" /></label>
-      <label><span>Anno accademico<Required /></span><input value={year} onChange={event => setYear(event.target.value)} required placeholder="2026/2027" /></label>
+      <label><span>Nome del corso<Required /></span><input value={name} onChange={event => setName(event.target.value)} maxLength={200} required autoFocus /></label>
+      <label>Corso di laurea<input value={degreeProgram} onChange={event => setDegreeProgram(event.target.value)} maxLength={200} /></label>
+      <label><span>Anno accademico<Required /> <small>(nella forma 2026/2027)</small></span><input value={year} onChange={event => setYear(event.target.value)} required /></label>
       <div className="dialog-actions"><button>Crea corso</button></div>
     </fieldset>
   </form>;
@@ -92,9 +92,9 @@ function TableForm({ courseId, onCreated }: { courseId: string; onCreated: (tabl
   return <form onSubmit={submit}>{error && <p role="alert" className="error">{error}</p>}
     <fieldset disabled={pending}>
       <RequiredLegend />
-      <label><span>Nome della tabella<Required /></span><input value={name} onChange={event => setName(event.target.value)} required maxLength={200} autoFocus placeholder="Primo compitino" /></label>
+      <label><span>Nome della tabella<Required /></span><input value={name} onChange={event => setName(event.target.value)} required maxLength={200} autoFocus /></label>
       <label>Data<input type="date" value={date} onChange={event => setDate(event.target.value)} min="1000-01-01" max="9999-12-31" /></label>
-      <label>Luogo<input value={location} onChange={event => setLocation(event.target.value)} maxLength={200} placeholder="Aula A" /></label>
+      <label>Luogo<input value={location} onChange={event => setLocation(event.target.value)} maxLength={200} /></label>
       <div className="dialog-actions"><button>Crea tabella</button></div>
     </fieldset>
   </form>;
@@ -118,7 +118,7 @@ function ExamForm({ courseId, onCreated }: { courseId: string; onCreated: (exam:
   return <form onSubmit={submit}>{error && <p role="alert" className="error">{error}</p>}
     <fieldset disabled={pending}>
       <RequiredLegend />
-      <label><span>Titolo del compito<Required /></span><input value={title} onChange={event => setTitle(event.target.value)} required maxLength={200} autoFocus placeholder="Primo compitino" /></label>
+      <label><span>Titolo del compito<Required /></span><input value={title} onChange={event => setTitle(event.target.value)} required maxLength={200} autoFocus /></label>
       <p className="hint">Il compito è indipendente dalle tabelle: puoi prepararlo anche prima di importare gli iscritti.</p>
       <div className="dialog-actions"><button>Crea compito</button></div>
     </fieldset>
