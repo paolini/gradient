@@ -72,6 +72,23 @@ type Course {
   degreeProgram: String
 }
 
+"""
+Invito monouso, non ancora usato né scaduto, a diventare docente del corso.
+"""
+type CourseInvitation {
+  id: ID!
+  createdAt: DateTime!
+  expiresAt: DateTime!
+
+  """Nome di chi l'ha creato, se l'account esiste ancora."""
+  createdBy: String
+}
+
+type CourseInvitationResult {
+  invitation: CourseInvitation
+  errors: [FieldError!]!
+}
+
 type CourseResult {
   course: Course
   errors: [FieldError!]!
@@ -83,6 +100,18 @@ type CourseTable {
   name: String!
   date: Date
   location: String
+}
+
+"""Docente del corso; tutti i docenti hanno gli stessi permessi."""
+type CourseTeacher {
+  userId: ID!
+  name: String!
+  email: String!
+  provider: String!
+
+  """Vero per l'utente autenticato."""
+  me: Boolean!
+  since: DateTime!
 }
 
 input CreateApiTokenInput {
@@ -116,6 +145,16 @@ type CreatedApiToken {
 
   """Valore da usare come Bearer; restituito soltanto alla creazione."""
   secret: String
+  errors: [FieldError!]!
+}
+
+type CreatedCourseInvitation {
+  invitation: CourseInvitation
+
+  """
+  Segreto dell'invito da inserire nel link; restituito soltanto alla creazione.
+  """
+  token: String
   errors: [FieldError!]!
 }
 
@@ -529,6 +568,12 @@ input ImportCsvIntoTableInput {
   file: PreviewCsvInput!
 }
 
+"""Corso di un invito, mostrato prima di accettarlo."""
+type InvitationPreview {
+  course: Course!
+  alreadyTeacher: Boolean!
+}
+
 input LinkExerciseInput {
   """Esercizio da collegare."""
   id: ID!
@@ -551,6 +596,25 @@ type Mutation {
   importCsvIntoTable(input: ImportCsvIntoTableInput!): CsvMergeResult!
   importCsvTable(input: ImportCsvInput!): CsvImportResult!
   createCourse(input: CreateCourseInput!): CourseResult!
+
+  """
+  Crea un invito monouso, valido 7 giorni, a diventare docente del corso; il segreto è restituito una sola volta.
+  """
+  createCourseInvitation(courseId: ID!): CreatedCourseInvitation!
+  revokeCourseInvitation(id: ID!): CourseInvitationResult!
+
+  """Diventa docente del corso dell'invito, che viene consumato."""
+  acceptCourseInvitation(token: String!): CourseResult!
+
+  """
+  Abbandona il corso; non consentito all'ultimo docente, che può soltanto eliminarlo.
+  """
+  leaveCourse(courseId: ID!): CourseResult!
+
+  """
+  Elimina il corso con tabelle, compiti ed esercizi del corso; consentito soltanto all'ultimo docente.
+  """
+  deleteCourse(id: ID!): CourseResult!
   createTable(input: CreateTableInput!): TableResult!
 
   """
@@ -648,6 +712,11 @@ input PreviewCsvInput {
 type Query {
   me: User!
   courses: [Course!]!
+  courseTeachers(courseId: ID!): [CourseTeacher!]!
+  courseInvitations(courseId: ID!): [CourseInvitation!]!
+
+  """Corso a cui invita il link, per mostrarlo prima di accettare."""
+  invitationPreview(token: String!): InvitationPreview!
   courseTables(courseId: ID!): [CourseTable!]!
   studentRows(tableId: ID!): [StudentRow!]!
   tableColumns(tableId: ID!): [TableColumn!]!

@@ -13,7 +13,7 @@ from sqlalchemy import delete, select, update
 from gradient.app import create_app
 from gradient.auth import COOKIE, digest, now, profile_data, save_login
 from gradient.config import Settings
-from gradient.models import Course, CourseTable, LoginSession, StudentRow, User, HistoryEntry
+from gradient.models import Course, CourseTeacher, CourseTable, LoginSession, StudentRow, User, HistoryEntry
 from gradient.services import InputError, Store
 from test_details import MemoryDatabase
 
@@ -66,7 +66,7 @@ def test_course_and_table_access_checks():
         other = Store(db, 'other')
         course = await owner.create_course('Analisi', '2026/27')
         table = await owner.create_table(course.id, 'Prova')
-        assert course.owner_id == 'owner'
+        assert (course.id, 'owner') in db.sessions.records
         for model, record in [(Course, course), (CourseTable, table)]:
             await owner.require(db.sessions, model, record.id, 'id')
             with pytest.raises(InputError, match='Elemento non trovato'):
@@ -130,12 +130,12 @@ def test_real_sessions_ownership_logout_and_expiry():
         async def cleanup():
             async with db.sessions.begin() as session:
                 ids = select(User.id).where(User.subject == subject)
-                courses = select(Course.id).where(Course.owner_id.in_(ids))
+                courses = list(await session.scalars(select(CourseTeacher.course_id).where(CourseTeacher.user_id.in_(ids))))
                 tables = select(CourseTable.id).where(CourseTable.course_id.in_(courses))
                 await session.execute(delete(StudentRow).where(StudentRow.table_id.in_(tables)))
                 await session.execute(delete(CourseTable).where(CourseTable.course_id.in_(courses)))
                 await session.execute(delete(HistoryEntry).where(HistoryEntry.course_id.in_(courses)))
-                await session.execute(delete(Course).where(Course.owner_id.in_(ids)))
+                await session.execute(delete(Course).where(Course.id.in_(courses)))
                 await session.execute(delete(LoginSession).where(LoginSession.user_id.in_(ids)))
                 await session.execute(delete(User).where(User.subject == subject))
         try:

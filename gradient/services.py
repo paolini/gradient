@@ -18,7 +18,7 @@ from gradient.cells import (
 )
 from gradient.database import Database
 from gradient.models import (
-    ApiToken, Cell, Container, ContainerRef, Course, CourseTable, Exam, ExamCode, ExamExercise, ExamPrint, ExamScan, ExamScanSheet, Revision,
+    ApiToken, Cell, Container, ContainerRef, Course, CourseInvitation, CourseTable, CourseTeacher, Exam, ExamCode, ExamExercise, ExamPrint, ExamScan, ExamScanSheet, Revision,
     StudentRow, TableColumn, TableView, User, new_id,
 )
 from gradient.csv_import import ImportedStudent, Preview
@@ -40,6 +40,8 @@ API_TOKEN_PREFIX = "gradient_"
 MAX_EXAM_EXERCISES = 100
 MAX_ANONYMOUS_CODES = 500
 MAX_EXAM_MINUTES = 1440
+INVITATION_DAYS = 7
+MAX_PENDING_INVITATIONS = 20
 DEFAULT_POINTS = (Decimal(1), Decimal(0), Decimal(0))
 # Modelli di stampa: a4 risposta multipla, a3 due esercizi aperti a libretto.
 EXAM_TEMPLATES = ("a4", "a3")
@@ -208,7 +210,7 @@ class Store:
 
     async def courses(self):
         async with self.sessions() as session:
-            return list(await session.scalars(select(Course).where(Course.owner_id == self.user_id).order_by(Course.academic_year.desc(), Course.name, Course.id)))
+            return list(await session.scalars(select(Course).where(Course.id.in_(teaching_courses(self.user_id))).order_by(Course.academic_year.desc(), Course.name, Course.id)))
 
     async def tables(self, course_id: str):
         course_id = identifier(course_id, "courseId")
@@ -243,7 +245,7 @@ class Store:
             course = await session.get(Course, table.course_id) if table else None
         else:
             course = entity if model is Course else await session.get(Course, entity.course_id) if entity else None
-        if course is None or course.owner_id != self.user_id:
+        if course is None or not self.user_id or await session.get(CourseTeacher, (course.id, self.user_id)) is None:
             raise InputError(field, "Elemento non trovato.", "NOT_FOUND")
         return entity
 
@@ -256,12 +258,120 @@ class Store:
         start = int(match[1])
         if start < 1000 or start >= 9999 or match[2] not in (str(start + 1), str(start + 1)[-2:]):
             raise InputError("academicYear", "L'anno accademico deve comprendere due anni consecutivi.")
+        self.require_user()
         course = Course(
-            owner_id=self.user_id, name=name, academic_year=f"{start}/{start + 1}",
+            id=new_id(), name=name, academic_year=f"{start}/{start + 1}",
             degree_program=text(degree_program or "", "degreeProgram", required=False) or None,
         )
         async with self.sessions.begin() as session:
             session.add(course)
+            await session.flush()
+            # Chi crea il corso ne è il primo docente.
+            session.add(CourseTeacher(course_id=course.id, user_id=self.user_id, created_at=now()))
+        return course
+
+    # Docenti del corso e inviti
+
+    async def course_teachers(self, course_id: str) -> list[tuple[CourseTeacher, User]]:
+        course_id = identifier(course_id, "courseId")
+        async with self.sessions() as session:
+            await self.require(session, Course, course_id, "courseId")
+            return [tuple(row) for row in await session.execute(
+                select(CourseTeacher, User).join(User, User.id == CourseTeacher.user_id)
+                .where(CourseTeacher.course_id == course_id).order_by(CourseTeacher.created_at, User.name, User.id))]
+
+    async def course_invitations(self, course_id: str) -> list[tuple[CourseInvitation, str | None]]:
+        """Inviti non ancora usati e non scaduti, con il nome di chi li ha creati."""
+        course_id = identifier(course_id, "courseId")
+        async with self.sessions() as session:
+            await self.require(session, Course, course_id, "courseId")
+            return [tuple(row) for row in await session.execute(
+                select(CourseInvitation, User.name).outerjoin(User, User.id == CourseInvitation.created_by)
+                .where(CourseInvitation.course_id == course_id, CourseInvitation.expires_at > now())
+                .order_by(CourseInvitation.created_at.desc(), CourseInvitation.id))]
+
+    async def create_course_invitation(self, course_id: str) -> tuple[CourseInvitation, str]:
+        """Restituisce l'invito e il segreto in chiaro, mostrato una sola volta e mai salvato."""
+        course_id = identifier(course_id, "courseId")
+        secret = secrets.token_urlsafe(32)
+        created = now()
+        invitation = CourseInvitation(id=new_id(), course_id=course_id, token_hash=digest(secret), created_by=self.user_id,
+                                      created_at=created, expires_at=created + timedelta(days=INVITATION_DAYS))
+        async with self.sessions.begin() as session:
+            await self.require(session, Course, course_id, "courseId")
+            pending = await session.scalar(select(func.count()).select_from(CourseInvitation).where(
+                CourseInvitation.course_id == course_id, CourseInvitation.expires_at > created))
+            if pending >= MAX_PENDING_INVITATIONS:
+                raise InputError("courseId", f"Al massimo {MAX_PENDING_INVITATIONS} inviti in attesa per corso: revocarne qualcuno.")
+            # Gli inviti scaduti non servono più.
+            await session.execute(delete(CourseInvitation).where(CourseInvitation.course_id == course_id, CourseInvitation.expires_at <= created))
+            session.add(invitation)
+        return invitation, secret
+
+    async def revoke_course_invitation(self, invitation_id: str) -> CourseInvitation:
+        async with self.sessions.begin() as session:
+            invitation = await session.get(CourseInvitation, identifier(invitation_id, "id"))
+            if invitation is None:
+                raise InputError("id", "Invito non trovato.", "NOT_FOUND")
+            await self.require(session, Course, invitation.course_id, "id")
+            await session.delete(invitation)
+        return invitation
+
+    async def find_invitation(self, session, token: str) -> CourseInvitation:
+        invitation = await session.scalar(select(CourseInvitation).where(CourseInvitation.token_hash == digest(token.strip())))
+        if invitation is None or invitation.expires_at <= now():
+            raise InputError("token", "Invito non valido, già usato o scaduto: chiederne uno nuovo.", "NOT_FOUND")
+        return invitation
+
+    async def invitation_course(self, token: str) -> tuple[Course, bool]:
+        """Corso dell'invito, per mostrarlo prima di accettare, e se l'utente ne è già docente."""
+        self.require_user()
+        async with self.sessions() as session:
+            invitation = await self.find_invitation(session, token)
+            course = await session.get(Course, invitation.course_id)
+            return course, await session.get(CourseTeacher, (course.id, self.user_id)) is not None
+
+    async def accept_course_invitation(self, token: str) -> Course:
+        """Rende l'utente docente del corso e consuma l'invito; chi è già docente non lo consuma."""
+        self.require_user()
+        async with self.sessions.begin() as session:
+            invitation = await self.find_invitation(session, token)
+            course = await session.get(Course, invitation.course_id)
+            if await session.get(CourseTeacher, (course.id, self.user_id)) is None:
+                session.add(CourseTeacher(course_id=course.id, user_id=self.user_id, created_at=now()))
+                await session.delete(invitation)
+        return course
+
+    async def teacher_count(self, session, course_id: str) -> int:
+        return await session.scalar(select(func.count()).select_from(CourseTeacher).where(CourseTeacher.course_id == course_id))
+
+    async def leave_course(self, course_id: str) -> Course:
+        """Il docente abbandona il corso; l'ultimo docente non può, può soltanto eliminarlo."""
+        course_id = identifier(course_id, "courseId")
+        async with self.sessions.begin() as session:
+            course = await self.require(session, Course, course_id, "courseId")
+            # Il blocco della riga del corso serializza abbandoni concorrenti degli ultimi due docenti.
+            await session.execute(select(Course.id).where(Course.id == course_id).with_for_update())
+            if await self.teacher_count(session, course_id) <= 1:
+                raise InputError("courseId", "Sei l'unico docente del corso: puoi eliminarlo, ma non abbandonarlo.", "LAST_TEACHER")
+            await session.delete(await session.get(CourseTeacher, (course_id, self.user_id)))
+        return course
+
+    async def delete_course(self, course_id: str) -> Course:
+        """Elimina il corso con tabelle, compiti, scansioni, esercizi del corso e inviti, ma
+        soltanto se l'utente ne è l'ultimo docente. Le revisioni degli esercizi restano."""
+        course_id = identifier(course_id, "id")
+        async with self.sessions.begin() as session:
+            course = await self.require(session, Course, course_id, "id")
+            await session.execute(select(Course.id).where(Course.id == course_id).with_for_update())
+            if await self.teacher_count(session, course_id) > 1:
+                raise InputError("id", "Il corso ha altri docenti: può eliminarlo soltanto l'ultimo docente rimasto.", "OTHER_TEACHERS")
+            for table in list(await session.scalars(select(CourseTable).where(CourseTable.course_id == course_id))):
+                await self.delete_table_records(session, table)
+            await session.flush()
+            # Compiti (con codici, stampe e scansioni), contenitore del corso, docenti e inviti
+            # si eliminano in cascata nel database.
+            await session.delete(course)
         return course
 
     async def create_table(self, course_id: str, name: str, date: DateValue | None = None, location: str | None = None):
@@ -454,14 +564,18 @@ class Store:
         table_id = identifier(table_id, "id")
         async with self.sessions.begin() as session:
             table = await self.require(session, CourseTable, table_id, "id")
-            rows = list(await session.scalars(select(StudentRow).where(StudentRow.table_id == table_id)))
-            await self.delete_all(session, await session.scalars(select(Cell).join(StudentRow, Cell.row_id == StudentRow.id).where(StudentRow.table_id == table_id)))
-            await self.delete_all(session, rows)
-            await self.delete_all(session, await session.scalars(select(TableColumn).where(TableColumn.table_id == table_id)))
-            # Le viste sono preferenze personali e non entrano nello storico.
-            await session.execute(delete(TableView).where(TableView.table_id == table_id))
-            await session.delete(table)
+            await self.delete_table_records(session, table)
         return table
+
+    async def delete_table_records(self, session, table: CourseTable):
+        table_id = table.id
+        rows = list(await session.scalars(select(StudentRow).where(StudentRow.table_id == table_id)))
+        await self.delete_all(session, await session.scalars(select(Cell).join(StudentRow, Cell.row_id == StudentRow.id).where(StudentRow.table_id == table_id)))
+        await self.delete_all(session, rows)
+        await self.delete_all(session, await session.scalars(select(TableColumn).where(TableColumn.table_id == table_id)))
+        # Le viste sono preferenze personali e non entrano nello storico.
+        await session.execute(delete(TableView).where(TableView.table_id == table_id))
+        await session.delete(table)
 
     @staticmethod
     async def delete_all(session, records):

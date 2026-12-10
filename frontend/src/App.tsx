@@ -11,10 +11,11 @@ import ScanPage from './ScanPage';
 import TablePage from './TablePage';
 import { ExerciseEditor, ExercisesPage, exercisesHref } from './Exercises';
 import ApiTokensPage from './ApiTokens';
+import { InvitationPage, TeachersSection } from './Teachers';
 
 type Route = { page: 'home' } | { page: 'course'; courseId: string } | { page: 'table'; courseId: string; tableId: string }
   | { page: 'exam'; courseId: string; examId: string } | { page: 'scan'; courseId: string; examId: string; scanId: string }
-  | { page: 'exercises'; courseId: string | null } | { page: 'exercise'; courseId: string | null; exerciseId: string | null; kind: ExerciseKind } | { page: 'tokens' };
+  | { page: 'exercises'; courseId: string | null } | { page: 'exercise'; courseId: string | null; exerciseId: string | null; kind: ExerciseKind } | { page: 'tokens' } | { page: 'invitation'; token: string };
 
 /** Pagina dell'esercizio dall'ultima parte dell'indirizzo: nuovo, nuovo-aperto o l'identificativo. */
 const exerciseRoute = (courseId: string | null, part: string): Route =>
@@ -31,6 +32,7 @@ function parseRoute(hash: string): Route {
   if (parts[0] === 'esercizi' && parts[1]) return exerciseRoute(null, parts[1]);
   if (parts[0] === 'esercizi') return { page: 'exercises', courseId: null };
   if (parts[0] === 'token') return { page: 'tokens' };
+  if (parts[0] === 'invito' && parts[1]) return { page: 'invitation', token: parts[1] };
   return { page: 'home' };
 }
 
@@ -190,6 +192,7 @@ function CoursePage({ courseId }: { courseId: string }) {
         <span>{exercises.loading ? 'Caricamento…' : exercises.items.length === 1 ? '1 esercizio' : `${exercises.items.length} esercizi`} · da cui scegliere per i compiti del corso</span>
         <span aria-hidden="true">›</span></a></li></ul>
     </section>
+    <TeachersSection course={course} />
     {dialog === 'table' && <Dialog title="Nuova tabella" onClose={() => setDialog('')}>
       <TableForm courseId={courseId} onCreated={table => { window.location.hash = tableHref(courseId, table.id); }} />
     </Dialog>}
@@ -212,6 +215,7 @@ export default function App() {
     {route.page === 'scan' && <ScanPage key={route.scanId} courseId={route.courseId} examId={route.examId} scanId={route.scanId} />}
     {route.page === 'exercises' && <ExercisesPage key={route.courseId ?? 'personal'} courseId={route.courseId} />}
     {route.page === 'tokens' && <ApiTokensPage />}
+    {route.page === 'invitation' && <InvitationPage key={route.token} token={route.token} />}
     {route.page === 'exercise' && <ExerciseEditor key={`${route.courseId}-${route.exerciseId ?? `nuovo-${route.kind}`}`} exerciseId={route.exerciseId} newKind={route.kind} courseId={route.courseId} />}
   </main>;
 }

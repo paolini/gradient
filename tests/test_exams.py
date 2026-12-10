@@ -8,7 +8,7 @@ from sqlalchemy import delete, func, select
 
 from gradient.app import create_app
 from gradient.auth import COOKIE, save_login
-from gradient.models import ContainerRef, Course, CourseTable, ExamPrint, LoginSession, StudentRow, User, HistoryEntry
+from gradient.models import ContainerRef, Course, CourseTeacher, CourseTable, ExamPrint, LoginSession, StudentRow, User, HistoryEntry
 from gradient.services import InputError, Store, digest
 from revision_cleanup import delete_user_exercises
 
@@ -45,13 +45,13 @@ def users():
         async def cleanup():
             async with db.sessions.begin() as session:
                 ids = select(User.id).where(User.subject == subject)
-                courses = select(Course.id).where(Course.owner_id.in_(ids))
+                courses = list(await session.scalars(select(CourseTeacher.course_id).where(CourseTeacher.user_id.in_(ids))))
                 tables = select(CourseTable.id).where(CourseTable.course_id.in_(courses))
                 await session.execute(delete(StudentRow).where(StudentRow.table_id.in_(tables)))
                 await session.execute(delete(CourseTable).where(CourseTable.course_id.in_(courses)))
                 # Compiti, esercizi copiati e codici sono eliminati in cascata con il corso.
                 await session.execute(delete(HistoryEntry).where(HistoryEntry.course_id.in_(courses)))
-                await session.execute(delete(Course).where(Course.owner_id.in_(ids)))
+                await session.execute(delete(Course).where(Course.id.in_(courses)))
                 await delete_user_exercises(session, ids)
                 await session.execute(delete(LoginSession).where(LoginSession.user_id.in_(ids)))
                 await session.execute(delete(User).where(User.subject == subject))
@@ -625,3 +625,73 @@ def test_course_exercises(users):
     removed = gql(client, "mutation($id: ID!) { deleteExercise(id: $id) { errors { code } } }", id=proposal["id"])["deleteExercise"]
     assert removed["errors"] == [] and list_exercises(client, course_id) == []
     assert read_exam_revisions(client, exam_id)["exercises"][0]["revisionId"]
+
+
+def call_errors(client, document, **variables):
+    """Errori GraphQL di primo livello (codici), per le operazioni che non restituiscono errori strutturati."""
+    response = client.post("/graphql", json={"query": document, "variables": variables}).json()
+    return [error["extensions"]["code"] for error in response.get("errors", [])]
+
+
+INVITE = "mutation($c: ID!) { createCourseInvitation(courseId: $c) { token invitation { id createdBy } errors { code } } }"
+ACCEPT = "mutation($t: String!) { acceptCourseInvitation(token: $t) { course { id } errors { code } } }"
+LEAVE = "mutation($c: ID!) { leaveCourse(courseId: $c) { course { id } errors { code } } }"
+DELETE_COURSE = "mutation($c: ID!) { deleteCourse(id: $c) { course { id } errors { code } } }"
+
+
+def course_ids(client):
+    return [course["id"] for course in gql(client, "{ courses { id } }")["courses"]]
+
+
+def test_course_teachers(users):
+    client, owner, other = users
+    client.cookies.set(COOKIE, owner)
+    course_id = create_course(client)
+    create_table(client, course_id, [("001", "Rossi")])
+    exam_id = create_exam(client, course_id)["exam"]["id"]
+    proposal = course_exercise(client, course_id, "Proposta", [variant("x", ["a", "b"], 0)])
+    teachers = gql(client, "query($c: ID!) { courseTeachers(courseId: $c) { me name } }", c=course_id)["courseTeachers"]
+    assert [teacher["me"] for teacher in teachers] == [True]
+    assert gql(client, LEAVE, c=course_id)["leaveCourse"]["errors"] == [{"code": "LAST_TEACHER"}]
+
+    invited = gql(client, INVITE, c=course_id)["createCourseInvitation"]
+    assert invited["errors"] == [] and invited["token"] and invited["invitation"]["createdBy"]
+    pending = gql(client, "query($c: ID!) { courseInvitations(courseId: $c) { id } }", c=course_id)["courseInvitations"]
+    assert [item["id"] for item in pending] == [invited["invitation"]["id"]]
+
+    # Chi riceve il link vede il corso e lo accetta; l'invito non si può riusare.
+    client.cookies.set(COOKIE, other)
+    assert course_id not in course_ids(client)
+    preview = gql(client, "query($t: String!) { invitationPreview(token: $t) { course { id } alreadyTeacher } }", t=invited["token"])["invitationPreview"]
+    assert preview == {"course": {"id": course_id}, "alreadyTeacher": False}
+    assert gql(client, ACCEPT, t=invited["token"])["acceptCourseInvitation"] == {"course": {"id": course_id}, "errors": []}
+    assert gql(client, ACCEPT, t=invited["token"])["acceptCourseInvitation"]["errors"] == [{"code": "NOT_FOUND"}]
+    assert call_errors(client, "query($t: String!) { invitationPreview(token: $t) { alreadyTeacher } }", t=invited["token"]) == ["NOT_FOUND"]
+
+    # Il nuovo docente ha accesso a tutto il corso, compresi compiti ed esercizi del corso.
+    assert course_id in course_ids(client)
+    assert read_exam(client, exam_id)["id"] == exam_id
+    assert list_exercises(client, course_id) == [proposal["id"]]
+    create_table(client, course_id)
+    assert len(gql(client, "query($c: ID!) { courseTeachers(courseId: $c) { userId } }", c=course_id)["courseTeachers"]) == 2
+
+    # Un invito revocato non vale più; con più docenti il corso non si elimina.
+    revoked = gql(client, INVITE, c=course_id)["createCourseInvitation"]
+    assert gql(client, "mutation($id: ID!) { revokeCourseInvitation(id: $id) { errors { code } } }", id=revoked["invitation"]["id"])["revokeCourseInvitation"]["errors"] == []
+    assert gql(client, ACCEPT, t=revoked["token"])["acceptCourseInvitation"]["errors"] == [{"code": "NOT_FOUND"}]
+    assert gql(client, DELETE_COURSE, c=course_id)["deleteCourse"]["errors"] == [{"code": "OTHER_TEACHERS"}]
+
+    # Un token API non gestisce docenti e inviti.
+    secret = gql(client, 'mutation { createApiToken(input: {name: "prova"}) { secret } }')["createApiToken"]["secret"]
+    bearer = {"Authorization": f"Bearer {secret}", "Cookie": ""}
+    response = client.post("/graphql", headers=bearer, json={"query": INVITE, "variables": {"c": course_id}}).json()
+    assert response["errors"][0]["extensions"]["code"] == "SESSION_REQUIRED"
+
+    # Chi abbandona perde l'accesso; l'ultimo docente elimina il corso con tutto il contenuto.
+    assert gql(client, LEAVE, c=course_id)["leaveCourse"]["errors"] == []
+    assert course_id not in course_ids(client)
+    assert call_errors(client, "query($id: ID!) { exam(id: $id) { id } }", id=exam_id) == ["NOT_FOUND"]
+    client.cookies.set(COOKIE, owner)
+    assert gql(client, DELETE_COURSE, c=course_id)["deleteCourse"] == {"course": {"id": course_id}, "errors": []}
+    assert course_id not in course_ids(client)
+    assert call_errors(client, "query($id: ID!) { exam(id: $id) { id } }", id=exam_id) == ["NOT_FOUND"]

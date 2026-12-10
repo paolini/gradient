@@ -965,15 +965,60 @@ class CreatedApiToken:
     errors: list[FieldError] = strawberry.field(default_factory=list)
 
 
+@strawberry.type(description="Docente del corso; tutti i docenti hanno gli stessi permessi.")
+class CourseTeacher:
+    user_id: strawberry.ID
+    name: str
+    email: str
+    provider: str
+    me: bool = strawberry.field(description="Vero per l'utente autenticato.")
+    since: datetime
+
+
+@strawberry.type(description="Invito monouso, non ancora usato né scaduto, a diventare docente del corso.")
+class CourseInvitation:
+    id: strawberry.ID
+    created_at: datetime
+    expires_at: datetime
+    created_by: str | None = strawberry.field(description="Nome di chi l'ha creato, se l'account esiste ancora.")
+
+
+@strawberry.type
+class CourseInvitationResult:
+    invitation: CourseInvitation | None = None
+    errors: list[FieldError] = strawberry.field(default_factory=list)
+
+
+@strawberry.type
+class CreatedCourseInvitation:
+    invitation: CourseInvitation | None = None
+    token: str | None = strawberry.field(default=None, description="Segreto dell'invito da inserire nel link; restituito soltanto alla creazione.")
+    errors: list[FieldError] = strawberry.field(default_factory=list)
+
+
+@strawberry.type(description="Corso di un invito, mostrato prima di accettarlo.")
+class InvitationPreview:
+    course: Course
+    already_teacher: bool
+
+
+def invitation_type(row):
+    invitation, created_by = row
+    return CourseInvitation(id=strawberry.ID(invitation.id), created_at=invitation.created_at, expires_at=invitation.expires_at, created_by=created_by)
+
+
 def api_token_type(row):
     return ApiToken(id=strawberry.ID(row.id), name=row.name, read_only=row.read_only, created_at=row.created_at,
                     expires_at=row.expires_at, last_used_at=row.last_used_at)
 
 
-def require_browser_session(info: Info):
-    # Un token non può crearne altri: la gestione richiede il login interattivo.
+def require_browser_session(info: Info, message: str = "I token API si gestiscono soltanto dall'interfaccia web."):
+    # Un token non può crearne altri né cambiare chi accede a un corso: serve il login interattivo.
     if info.context.get("api_token") is not None:
-        raise HandledError("I token API si gestiscono soltanto dall'interfaccia web.", extensions={"code": "SESSION_REQUIRED"})
+        raise HandledError(message, extensions={"code": "SESSION_REQUIRED"})
+
+
+TEACHERS_FROM_BROWSER = "I docenti e gli inviti del corso si gestiscono soltanto dall'interfaccia web."
 
 
 @strawberry.type
@@ -986,6 +1031,21 @@ class Query:
     @strawberry.field
     async def courses(self, info: Info) -> list[Course]:
         return [course_type(row) for row in await execute(info.context["store"].courses())]
+
+    @strawberry.field
+    async def course_teachers(self, info: Info, course_id: strawberry.ID) -> list[CourseTeacher]:
+        me = info.context["user"].id
+        return [CourseTeacher(user_id=strawberry.ID(user.id), name=user.name, email=user.email, provider=user.provider, me=user.id == me, since=teacher.created_at)
+                for teacher, user in await execute(info.context["store"].course_teachers(str(course_id)))]
+
+    @strawberry.field
+    async def course_invitations(self, info: Info, course_id: strawberry.ID) -> list[CourseInvitation]:
+        return [invitation_type(row) for row in await execute(info.context["store"].course_invitations(str(course_id)))]
+
+    @strawberry.field(description="Corso a cui invita il link, per mostrarlo prima di accettare.")
+    async def invitation_preview(self, info: Info, token: str) -> InvitationPreview:
+        course, already = await execute(info.context["store"].invitation_course(token))
+        return InvitationPreview(course=course_type(course), already_teacher=already)
 
     @strawberry.field
     async def course_tables(self, info: Info, course_id: strawberry.ID) -> list[CourseTable]:
@@ -1101,6 +1161,35 @@ class Mutation:
     @strawberry.mutation
     async def create_course(self, info: Info, input: CreateCourseInput) -> CourseResult:
         return await mutate(info.context["store"].create_course(input.name, input.academic_year, input.degree_program), CourseResult, "course", course_type)
+
+    @strawberry.mutation(description="Crea un invito monouso, valido 7 giorni, a diventare docente del corso; il segreto è restituito una sola volta.")
+    async def create_course_invitation(self, info: Info, course_id: strawberry.ID) -> CreatedCourseInvitation:
+        require_browser_session(info, TEACHERS_FROM_BROWSER)
+        result = await mutate(info.context["store"].create_course_invitation(str(course_id)), CreatedCourseInvitation, "invitation", lambda pair: pair)
+        if result.invitation is None:
+            return result
+        row, secret = result.invitation
+        return CreatedCourseInvitation(invitation=invitation_type((row, info.context["user"].name)), token=secret)
+
+    @strawberry.mutation
+    async def revoke_course_invitation(self, info: Info, id: strawberry.ID) -> CourseInvitationResult:
+        require_browser_session(info, TEACHERS_FROM_BROWSER)
+        return await mutate(info.context["store"].revoke_course_invitation(str(id)), CourseInvitationResult, "invitation", lambda row: invitation_type((row, None)))
+
+    @strawberry.mutation(description="Diventa docente del corso dell'invito, che viene consumato.")
+    async def accept_course_invitation(self, info: Info, token: str) -> CourseResult:
+        require_browser_session(info, TEACHERS_FROM_BROWSER)
+        return await mutate(info.context["store"].accept_course_invitation(token), CourseResult, "course", course_type)
+
+    @strawberry.mutation(description="Abbandona il corso; non consentito all'ultimo docente, che può soltanto eliminarlo.")
+    async def leave_course(self, info: Info, course_id: strawberry.ID) -> CourseResult:
+        require_browser_session(info, TEACHERS_FROM_BROWSER)
+        return await mutate(info.context["store"].leave_course(str(course_id)), CourseResult, "course", course_type)
+
+    @strawberry.mutation(description="Elimina il corso con tabelle, compiti ed esercizi del corso; consentito soltanto all'ultimo docente.")
+    async def delete_course(self, info: Info, id: strawberry.ID) -> CourseResult:
+        require_browser_session(info, TEACHERS_FROM_BROWSER)
+        return await mutate(info.context["store"].delete_course(str(id)), CourseResult, "course", course_type)
 
     @strawberry.mutation
     async def create_table(self, info: Info, input: CreateTableInput) -> TableResult:
