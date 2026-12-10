@@ -10,7 +10,7 @@ from sqlalchemy import delete, select, update
 
 from gradient.app import create_app
 from gradient.auth import COOKIE, now, save_login
-from gradient.models import ApiToken, Course, LoginSession, User
+from gradient.models import ApiToken, Course, CourseTeacher, LoginSession, User
 from gradient.schema import schema
 from test_auth import settings
 
@@ -62,7 +62,7 @@ def test_real_api_tokens():
             async with db.sessions.begin() as session:
                 ids = select(User.id).where(User.subject == subject)
                 await session.execute(delete(ApiToken).where(ApiToken.user_id.in_(ids)))
-                await session.execute(delete(Course).where(Course.owner_id.in_(ids)))
+                await session.execute(delete(Course).where(Course.id.in_(list(await session.scalars(select(CourseTeacher.course_id).where(CourseTeacher.user_id.in_(ids)))))))
                 await session.execute(delete(LoginSession).where(LoginSession.user_id.in_(ids)))
                 await session.execute(delete(User).where(User.subject == subject))
         try:

@@ -4,6 +4,7 @@ from uuid import uuid4
 
 import pytest
 
+from gradient.models import CourseTeacher
 from gradient.schema import schema
 from gradient.services import Store
 
@@ -22,8 +23,16 @@ class MemorySession:
         return record if isinstance(record, model) else None
 
     def add(self, entity):
-        entity.id = str(uuid4())
+        # I docenti hanno una chiave composta (corso, utente), gli altri record un id.
+        if isinstance(entity, CourseTeacher):
+            self.records[(entity.course_id, entity.user_id)] = entity
+            return
+        if getattr(entity, "id", None) is None:
+            entity.id = str(uuid4())
         self.records[entity.id] = entity
+
+    async def flush(self):
+        pass
 
 
 class MemoryDatabase:
@@ -42,7 +51,7 @@ class MemoryDatabase:
 ])
 def test_details_graphql_round_trip(details, expected):
     async def run():
-        store = Store(MemoryDatabase())
+        store = Store(MemoryDatabase(), "user")
         result = await schema.execute('''mutation($input: CreateCourseInput!) {
           createCourse(input: $input) { course { id degreeProgram } errors { field } }
         }''', variable_values={"input": {
@@ -80,7 +89,7 @@ def test_invalid_date_is_rejected_before_database(value):
      {"courseId": str(uuid4()), "name": "Prova", "location": "x" * 201}, "location"),
 ])
 def test_details_length_validation(operation, variables, field):
-    result = asyncio.run(schema.execute(operation, variable_values={"input": variables}, context_value={"store": Store(MemoryDatabase())}))
+    result = asyncio.run(schema.execute(operation, variable_values={"input": variables}, context_value={"store": Store(MemoryDatabase(), "user")}))
     assert not result.errors
     payload = next(iter(result.data.values()))
     assert payload["errors"] == [{"field": field}]

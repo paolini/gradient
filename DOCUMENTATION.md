@@ -12,7 +12,7 @@ Applicazione web per inserire e gestire i risultati di compitini, esami scritti 
 
 Sono implementati:
 
-- login Google e UniPi, sessioni revocabili e isolamento dei corsi per proprietario;
+- login Google e UniPi, sessioni revocabili, più docenti per corso con inviti tramite link e isolamento dei corsi per docente;
 - creazione e lettura di corsi, tabelle e righe studente tramite GraphQL e interfaccia React;
 - importazione iniziale CSV con anteprima, associazione delle colonne e salvataggio atomico, con email e flag DSA/DIS;
 - caricamento di un CSV in una tabella esistente, con aggiunta delle matricole nuove e aggiornamento dell'anagrafica di quelle presenti;
@@ -25,11 +25,24 @@ Sono implementati:
 - token API personali per l'accesso programmatico a GraphQL, con permessi completi o in sola lettura;
 - storico delle modifiche e delle eliminazioni nelle tabelle dei corsi, memorizzato nel database e non ancora consultabile dall'interfaccia.
 
-Non sono ancora implementati condivisione dei corsi, collegamento account, pannello amministrativo, collegamento della correzione alle tabelle, importazione ed esportazione dei compiti, formule, riepilogo del corso e collegamenti tra tabelle.
+Non sono ancora implementati collegamento account, pannello amministrativo, collegamento della correzione alle tabelle, importazione ed esportazione dei compiti, formule, riepilogo del corso e collegamenti tra tabelle.
 
 ## Accesso
 
-Chiunque completi il login con **Google** o **UniPi (WSO2)** può accedere e creare corsi; ciascun utente può leggere e modificare soltanto i propri corsi, comprese tabelle e righe studente. I controlli sono applicati dal backend anche quando vengono inviati direttamente gli ID. La condivisione dei corsi e ulteriori ruoli restano da progettare. Un eventuale accesso per gli studenti sarà discusso in seguito.
+Chiunque completi il login con **Google** o **UniPi (WSO2)** può accedere e creare corsi; ciascun utente può leggere e modificare soltanto i corsi di cui è docente, comprese tabelle e righe studente. I controlli sono applicati dal backend anche quando vengono inviati direttamente gli ID. Un eventuale accesso per gli studenti sarà discusso in seguito.
+
+### Docenti del corso
+
+Decisioni concordate il 10 dicembre 2026, implementate lo stesso giorno (migrazione `0016`):
+
+- un corso può avere più **docenti**, con un unico ruolo: non c'è distinzione fra proprietario e docente. Tutti i docenti hanno gli stessi permessi su tutto il corso: dettagli, tabelle, voti, compiti, stampe, scansioni ed esercizi del corso. Chi crea il corso ne è il primo docente;
+- un docente ne aggiunge altri con un **link di invito**, dalla sezione «Docenti» della pagina del corso. Il link vale una sola volta e scade dopo 7 giorni; è mostrato una sola volta e Gradient ne conserva soltanto un'impronta. Gli inviti in attesa sono elencati con autore e scadenza e ogni docente può revocarli. Chi apre il link, dopo il login con l'account che vuole usare (Google o UniPi), vede il nome del corso e diventa docente confermando con «Accetta l'invito». L'invito non dipende dall'email, quindi funziona anche per chi non ha mai fatto accesso e non rivela chi è registrato;
+- nessun docente può rimuovere gli altri: ognuno può soltanto **abbandonare** il corso. L'ultimo docente non può abbandonarlo, così un corso ha sempre almeno un docente;
+- soltanto l'ultimo docente rimasto può **eliminare** il corso, dopo aver scritto il nome del corso per conferma. L'eliminazione rimuove tabelle, righe, colonne, celle e viste (registrate nello storico), compiti con codici, stampe e scansioni, esercizi del corso e inviti; le revisioni degli esercizi restano, come sempre;
+- docenti e inviti si gestiscono soltanto dall'interfaccia web, non con un token API, perché cambiano chi accede al corso;
+- le viste delle tabelle restano personali, lo storico registra l'utente di ogni modifica e l'elenco delle versioni degli esercizi ne mostra l'autore.
+
+Restano aperti eventuali ruoli ulteriori (per esempio tutor in sola lettura o soltanto per l'inserimento dei voti) e la condivisione delle viste tra docenti.
 
 L'account viene creato al primo login ed è identificato dalla coppia provider/subject, indipendentemente dagli studenti valutati. Nome ed email sono aggiornati dai dati del provider a ogni accesso. Account Google e UniPi restano separati anche con la stessa email; il collegamento di più identità non è implementato.
 
@@ -39,20 +52,20 @@ Le sessioni durano sette giorni e sono revocabili: il logout invalida la session
 
 Per usare GraphQL da script e programmi ogni utente può creare token API personali dalla pagina «Token API» del menu utente. Decisioni concordate:
 
-- il token agisce come l'utente che lo ha creato e vede soltanto i suoi corsi ed esercizi;
+- il token agisce come l'utente che lo ha creato e vede soltanto i corsi di cui è docente e i suoi esercizi;
 - alla creazione si sceglie fra accesso completo e sola lettura; un token in sola lettura non può eseguire alcuna mutation;
 - alla creazione si sceglie la scadenza fra 30 giorni, 90 giorni, un anno o nessuna scadenza; ogni token è revocabile in qualsiasi momento;
 - il token è mostrato una sola volta alla creazione; Gradient ne conserva soltanto un'impronta e, per ciascuno, nome, permessi, date di creazione e scadenza e l'ultimo utilizzo approssimato all'ora;
 - i token si creano, elencano e revocano soltanto dall'interfaccia web dopo il login, non tramite un altro token;
 - il logout non revoca i token, che restano validi fino a scadenza o revoca.
 
-La migrazione `0004` ha aggiunto utenti, sessioni e proprietario dei corsi. I corsi precedenti sono conservati con proprietario mancante e non sono visibili a nessun account. La loro assegnazione deve essere esplicita, dopo aver identificato il corso e l'ID dell'utente; non vengono attribuiti automaticamente al primo accesso. Non è ancora presente un pannello amministrativo di gestione o assegnazione.
+La migrazione `0004` ha aggiunto utenti, sessioni e proprietario dei corsi; la migrazione `0016` ha reso il proprietario il primo docente di ogni corso. I corsi precedenti alla `0004` sono conservati senza docenti e non sono visibili a nessun account. La loro assegnazione deve essere esplicita, dopo aver identificato il corso e l'ID dell'utente; non vengono attribuiti automaticamente al primo accesso. Non è ancora presente un pannello amministrativo di gestione o assegnazione.
 
 ## Entità e organizzazione dei dati
 
 - **Utente**: persona che accede all'applicazione.
 - **Corso**: una specifica edizione dell'insegnamento, per esempio Analisi 1 nell'anno accademico 2026/27; raccoglie studenti, tabelle e prove. Comprende il corso di laurea come campo testuale facoltativo.
-- **Partecipazione al corso**: collega un utente a un corso con il relativo ruolo. I ruoli e i permessi restano da definire.
+- **Docente del corso**: collega un utente a un corso; un solo ruolo, con gli stessi permessi per tutti i docenti (vedi «Docenti del corso»).
 - **Studente**: persona valutata, identificata dalla matricola; non richiede un account utente. Un eventuale collegamento a un account sarà discusso con l'accesso degli studenti.
 - **Tabella**: appartiene a un corso e contiene colonne configurabili; ogni riga rappresenta uno studente del corso. Tabelle diverse possono includere sottoinsiemi diversi di studenti. I collegamenti tra tabelle usano l'identità dello studente, non la posizione della riga.
 - **Prova**: informazioni specifiche di un compitino, scritto o orale, associate a una tabella.
@@ -256,7 +269,7 @@ Decisioni concordate il 3 dicembre 2026, implementate il 6 dicembre per contenit
 Decisioni del 6 dicembre 2026 per la prima realizzazione:
 
 - la revisione comprende anche tipo dell'esercizio (risposta multipla o aperta), punteggio massimo e soluzioni delle varianti;
-- finché la condivisione dei corsi non è progettata, il contenitore del corso è accessibile soltanto al proprietario del corso; in seguito vi accederanno i docenti del corso, senza cambiare il modello;
+- il contenitore del corso è accessibile ai docenti del corso (fino al 10 dicembre 2026 soltanto al proprietario, prima che i docenti fossero introdotti);
 - in questa fase si realizzano revisioni, contenitore personale e contenitore del corso; il contenitore pubblico è rinviato a una fase successiva, con il modello già predisposto;
 - migrazione dei dati esistenti: ogni esercizio d'archivio diventa una revisione radice con un riferimento nel contenitore personale del proprietario. Una copia in un compito identica al suo esercizio d'archivio punta alla stessa revisione; se ne differisce diventa una revisione figlia di quella d'archivio; se l'esercizio d'archivio non esiste più diventa una radice. In ogni caso diventa un riferimento del compito nel contenitore del corso, conservando l'identificativo usato dai codici;
 - il pulsante «Aggiorna» del compito diventa un avviso «disponibile una versione più recente» con la scelta della revisione da usare; «Elimina esercizio» nell'archivio toglie il riferimento: le revisioni restano, i compiti che le usano non cambiano e la storia resta consultabile da lì.
@@ -267,7 +280,7 @@ Decisioni del 10 dicembre 2026, implementate lo stesso giorno, sugli **esercizi 
 - il contenitore del corso è distinto dagli esercizi dei compiti: aggiungere un esercizio del corso a un compito crea un riferimento del compito alla stessa revisione, senza copie; togliere l'esercizio dal corso non cambia i compiti. Nel compito, «Aggiungi esercizi» sceglie fra esercizi del corso (predefinito) e archivio personale, e ogni esercizio indica se è presente negli esercizi del corso o nel proprio archivio;
 - «Collega…» aggiunge un esercizio a un altro contenitore a cui si accede (l'archivio personale o gli esercizi di un altro corso) senza copiarlo, come previsto per i contenitori; un esercizio, cioè un albero di revisioni, compare al più una volta per contenitore;
 - il tipo dell'esercizio può cambiare in una nuova revisione (vedi «Esercizi a risposta aperta e modello A3»), così una proposta può diventare un esercizio a risposta multipla o aperto restando lo stesso esercizio, con la storia delle versioni;
-- il corso avrà più docenti, e tutti accederanno agli esercizi del corso con gli stessi permessi. L'accesso è definito in un solo punto, l'insieme dei corsi in cui l'utente insegna, che oggi coincide con i corsi posseduti e che la condivisione dei corsi estenderà ai docenti aggiunti. Ogni revisione registra l'autore, quindi l'elenco delle versioni mostra chi ha proposto o modificato un esercizio.
+- il corso avrà più docenti, e tutti accederanno agli esercizi del corso con gli stessi permessi. L'accesso è definito in un solo punto, l'insieme dei corsi in cui l'utente insegna, cioè i corsi di cui è docente (vedi «Docenti del corso»). Ogni revisione registra l'autore, quindi l'elenco delle versioni mostra chi ha proposto o modificato un esercizio.
 
 Stato al 6 dicembre 2026: sono implementati dati, backend, operazioni GraphQL e interfaccia (migrazione `0015`); il contenitore pubblico no. Il 10 dicembre si aggiungono la pagina degli esercizi del corso, il collegamento tra contenitori e il cambio di tipo, senza nuove migrazioni.
 
@@ -278,7 +291,7 @@ Stato al 6 dicembre 2026: sono implementati dati, backend, operazioni GraphQL e 
 
 Questioni aperte:
 
-- contenitori di gruppo e loro gestione; ruoli e aggiunta dei docenti del corso, insieme alla condivisione dei corsi;
+- contenitori di gruppo e loro gestione;
 - eventuale stato delle proposte negli esercizi del corso (per esempio approvata o scartata) e discussione tra docenti;
 - utilizzo registrato per esercizio o anche per variante effettivamente stampata;
 - interfaccia del contenitore pubblico.
@@ -321,7 +334,7 @@ La proposta prevede inoltre l'aggiunta di più colonne di esercizi in un'unica o
 Questioni aperte:
 
 - sintassi delle formule e valutazione esclusivamente lato server;
-- se le viste potranno essere condivise tra utenti, quando sarà introdotta la condivisione dei corsi, e se dovranno anche filtrare le righe;
+- se le viste potranno essere condivise tra i docenti del corso, e se dovranno anche filtrare le righe;
 - se la lode debba essere ammessa soltanto sul massimo della scala.
 
 ## Riepilogo del corso
@@ -419,7 +432,7 @@ La gestione dei tentativi ripetuti non rientra nella prima fase. Quando sarà af
 Restano da discutere in particolare:
 
 - librerie ulteriori, modalità di distribuzione e schema del database MariaDB;
-- condivisione dei corsi, ruoli e collegamento tra identità di accesso;
+- ruoli ulteriori dei docenti e collegamento tra identità di accesso;
 - eventuale accesso degli studenti;
 - eventuali altre politiche di reimportazione, per esempio la scelta di non aggiornare l'anagrafica o la rimozione degli studenti assenti dal CSV;
 - configurazione delle colonne e delle informazioni delle prove;

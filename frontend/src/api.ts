@@ -1,4 +1,6 @@
 export type Course = { id: string; name: string; academicYear: string; degreeProgram: string | null };
+export type CourseTeacher = { userId: string; name: string; email: string; provider: string; me: boolean; since: string };
+export type CourseInvitation = { id: string; createdAt: string; expiresAt: string; createdBy: string | null };
 export type CourseTable = { id: string; courseId: string; name: string; date: string | null; location: string | null };
 export type Cell = { columnId: string; display: string; flag: boolean | null; gradeBase: string | null; gradeModifier: string; text: string | null };
 export type StudentRow = { id: string; tableId: string; matricola: string | null; firstName: string; lastName: string; email: string | null; dsa: boolean; dis: boolean; cells: Cell[] };
@@ -70,6 +72,13 @@ export const operations = {
   tableData: `query TableData($tableId: ID!) { tableColumns(tableId: $tableId) { ${COLUMN} } studentRows(tableId: $tableId) { ${ROW} } tableViews(tableId: $tableId) { ${VIEW} } }`,
   createCourse: 'mutation CreateCourse($input: CreateCourseInput!) { createCourse(input: $input) { course { id name academicYear degreeProgram } errors { field code message } } }',
   createTable: 'mutation CreateTable($input: CreateTableInput!) { createTable(input: $input) { table { id courseId name date location } errors { field code message } } }',
+  courseTeachers: 'query CourseTeachers($courseId: ID!) { courseTeachers(courseId: $courseId) { userId name email provider me since } courseInvitations(courseId: $courseId) { id createdAt expiresAt createdBy } }',
+  invitationPreview: 'query InvitationPreview($token: String!) { invitationPreview(token: $token) { course { id name academicYear degreeProgram } alreadyTeacher } }',
+  createCourseInvitation: 'mutation CreateCourseInvitation($courseId: ID!) { createCourseInvitation(courseId: $courseId) { token invitation { id createdAt expiresAt createdBy } errors { field code message } } }',
+  revokeCourseInvitation: 'mutation RevokeCourseInvitation($id: ID!) { revokeCourseInvitation(id: $id) { invitation { id } errors { field code message } } }',
+  acceptCourseInvitation: 'mutation AcceptCourseInvitation($token: String!) { acceptCourseInvitation(token: $token) { course { id } errors { field code message } } }',
+  leaveCourse: 'mutation LeaveCourse($courseId: ID!) { leaveCourse(courseId: $courseId) { course { id } errors { field code message } } }',
+  deleteCourse: 'mutation DeleteCourse($id: ID!) { deleteCourse(id: $id) { course { id } errors { field code message } } }',
   deleteTable: 'mutation DeleteTable($id: ID!) { deleteTable(id: $id) { table { id } errors { field code message } } }',
   addStudent: `mutation AddStudent($input: AddStudentInput!) { addStudent(input: $input) { row { ${ROW} } errors { field code message } } }`,
   deleteStudents: 'mutation DeleteStudents($input: DeleteStudentsInput!) { deleteStudents(input: $input) { deletedIds errors { field code message } } }',

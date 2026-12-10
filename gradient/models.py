@@ -24,10 +24,32 @@ class Course(Base):
     __tablename__ = "courses"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
-    owner_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), index=True)
     name: Mapped[str] = mapped_column(String(200))
     academic_year: Mapped[str] = mapped_column(String(9))
     degree_program: Mapped[str | None] = mapped_column(String(200))
+
+
+class CourseTeacher(Base):
+    """Docente del corso. Un solo ruolo: ogni docente gestisce tutto il corso, invita altri
+    docenti e può abbandonarlo; soltanto l'ultimo docente può eliminare il corso. Un corso
+    senza docenti è invisibile a tutti, in attesa di assegnazione esplicita."""
+    __tablename__ = "course_teachers"
+
+    course_id: Mapped[str] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class CourseInvitation(Base):
+    """Invito monouso a diventare docente del corso; si conserva soltanto l'hash del segreto."""
+    __tablename__ = "course_invitations"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    course_id: Mapped[str] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_by: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
 
 
 class CourseTable(Base):

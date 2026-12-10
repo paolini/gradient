@@ -6,17 +6,14 @@ Tutte le letture di revisioni devono passare da visible_revisions, così ciò ch
 visibile non trapela, nemmeno nei conteggi."""
 from sqlalchemy import literal, or_, select, union
 
-from gradient.models import Container, ContainerRef, Course, Exam, ExamExercise, Revision
+from gradient.models import Container, ContainerRef, CourseTeacher, Exam, ExamExercise, Revision
 
 PERSONAL, COURSE, PUBLIC = "personal", "course", "public"
 
 
 def teaching_courses(user_id: str | None):
-    """Corsi di cui l'utente è docente, che danno accesso agli esercizi del corso e dei suoi compiti.
-
-    Finché la condivisione dei corsi non esiste il docente è soltanto il proprietario; i docenti
-    aggiunti in seguito andranno inclusi qui, senza cambiare contenitori e visibilità."""
-    return select(Course.id).where(Course.owner_id == user_id)
+    """Corsi di cui l'utente è docente, che danno accesso agli esercizi del corso e dei suoi compiti."""
+    return select(CourseTeacher.course_id).where(CourseTeacher.user_id == user_id)
 
 
 def accessible_containers(user_id: str | None):

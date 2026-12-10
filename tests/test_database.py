@@ -11,7 +11,9 @@ from sqlalchemy.exc import OperationalError
 from types import SimpleNamespace
 from gradient.auth import require_user
 from gradient.app import create_app
-from gradient.models import Course, CourseTable, StudentRow, HistoryEntry
+from datetime import datetime
+
+from gradient.models import Course, CourseTable, StudentRow, HistoryEntry, User, new_id
 
 pytestmark = [
     pytest.mark.database,
@@ -19,10 +21,14 @@ pytestmark = [
 ]
 
 
+# Utente di prova reale (i corsi richiedono un docente), creato e rimosso dalla fixture database.
+TEST_USER: dict[str, str | None] = {"id": None}
+
+
 def authenticated_client():
     # Questi test preesistenti verificano la persistenza; l'accesso reale è in test_auth.py.
     app = create_app()
-    app.dependency_overrides[require_user] = lambda: SimpleNamespace(id=None)
+    app.dependency_overrides[require_user] = lambda: SimpleNamespace(id=TEST_USER["id"])
     return TestClient(app, headers={"X-Gradient-Request": "1"})
 
 
@@ -37,7 +43,13 @@ def query(client, document, **variables):
 @pytest.fixture
 def database():
     owned_courses = []
+    TEST_USER["id"] = new_id()
     with authenticated_client() as client:
+        async def create_user():
+            async with client.app.state.store.database.sessions.begin() as session:
+                session.add(User(id=TEST_USER["id"], provider="google", subject=f"test-{TEST_USER['id']}", email="test@example.invalid",
+                                 name="Test", created_at=datetime.now(), last_login=datetime.now()))
+        client.portal.call(create_user)
         try:
             yield client, owned_courses
         finally:
@@ -48,6 +60,7 @@ def database():
                     await session.execute(delete(CourseTable).where(CourseTable.course_id.in_(owned_courses)))
                     await session.execute(delete(HistoryEntry).where(HistoryEntry.course_id.in_(owned_courses)))
                     await session.execute(delete(Course).where(Course.id.in_(owned_courses)))
+                    await session.execute(delete(User).where(User.id == TEST_USER["id"]))
             client.portal.call(cleanup)
 
 
