@@ -8,7 +8,9 @@ input AddColumnInput {
 input AddExamExercisesInput {
   examId: ID!
 
-  """Esercizi dell'archivio da copiare in fondo al compito."""
+  """
+  Esercizi dell'archivio personale o di un corso da aggiungere in fondo al compito.
+  """
   exerciseIds: [ID!]!
 }
 
@@ -285,6 +287,11 @@ type ExamExercise {
   """
   sourceId: ID
 
+  """
+  Esercizio del corso del compito con lo stesso esercizio (stesso albero di revisioni), se esiste.
+  """
+  courseSourceId: ID
+
   """Revisione usata dal compito."""
   revisionId: ID!
 
@@ -374,12 +381,15 @@ type ExamVariant {
 
 type Exercise {
   """
-  Riferimento dell'archivio personale; il contenuto è quello della revisione a cui punta.
+  Riferimento dell'archivio personale o degli esercizi di un corso; il contenuto è quello della revisione a cui punta.
   """
   id: ID!
 
   """Revisione attuale del riferimento; ogni modifica ne crea una nuova."""
   revisionId: ID!
+
+  """Corso di cui fa parte l'esercizio; null nell'archivio personale."""
+  courseId: ID
   title: String!
   kind: ExerciseKind!
 
@@ -519,6 +529,14 @@ input ImportCsvIntoTableInput {
   file: PreviewCsvInput!
 }
 
+input LinkExerciseInput {
+  """Esercizio da collegare."""
+  id: ID!
+
+  """Corso di destinazione; null per l'archivio personale."""
+  courseId: ID = null
+}
+
 type Mutation {
   previewCsv(input: PreviewCsvInput!): CsvPreview!
 
@@ -562,7 +580,12 @@ type Mutation {
   saveExercise(input: SaveExerciseInput!): ExerciseResult!
 
   """
-  Toglie l'esercizio dall'archivio personale; le revisioni restano e i compiti che le usano non cambiano.
+  Collega l'esercizio agli esercizi di un corso o all'archivio personale: un nuovo riferimento alla stessa revisione, senza copiarla.
+  """
+  linkExercise(input: LinkExerciseInput!): ExerciseResult!
+
+  """
+  Toglie l'esercizio dal suo contenitore (archivio personale o corso); le revisioni restano e i compiti che le usano non cambiano.
   """
   deleteExercise(id: ID!): ExerciseResult!
 
@@ -630,9 +653,9 @@ type Query {
   tableColumns(tableId: ID!): [TableColumn!]!
 
   """
-  Esercizi dell'archivio personale, dal più recente; la ricerca considera titolo, testi e risposte.
+  Esercizi dell'archivio personale o, con courseId, del corso, dal più recente; la ricerca considera titolo, testi e risposte.
   """
-  exercises(search: String = null, kind: ExerciseKind = null): [ExerciseSummary!]!
+  exercises(search: String = null, kind: ExerciseKind = null, courseId: ID = null): [ExerciseSummary!]!
   exercise(id: ID!): Exercise!
 
   """
@@ -693,6 +716,9 @@ input ReviseExamExerciseInput {
   title: String!
   variants: [ExerciseVariantInput!]!
   points: String = null
+
+  """Nuovo tipo; assente per mantenere quello attuale."""
+  kind: ExerciseKind = null
 }
 
 type RowSort {
@@ -711,13 +737,20 @@ input SaveExerciseInput {
   title: String!
   variants: [ExerciseVariantInput!]!
 
-  """Tipo, scelto alla creazione (predefinito CHOICE); poi non cambia."""
+  """
+  Tipo (alla creazione predefinito CHOICE, poi quello attuale); cambiarlo crea una nuova revisione come ogni altra modifica.
+  """
   kind: ExerciseKind = null
 
   """
   Punteggio massimo, soltanto negli esercizi aperti; assente o vuoto per nessun punteggio. Il salvataggio sostituisce tutto l'esercizio.
   """
   points: String = null
+
+  """
+  Soltanto alla creazione: crea l'esercizio fra gli esercizi del corso anziché nell'archivio personale.
+  """
+  courseId: ID = null
 }
 
 input SaveViewInput {

@@ -11,22 +11,28 @@ from gradient.models import Container, ContainerRef, Course, Exam, ExamExercise,
 PERSONAL, COURSE, PUBLIC = "personal", "course", "public"
 
 
+def teaching_courses(user_id: str | None):
+    """Corsi di cui l'utente è docente, che danno accesso agli esercizi del corso e dei suoi compiti.
+
+    Finché la condivisione dei corsi non esiste il docente è soltanto il proprietario; i docenti
+    aggiunti in seguito andranno inclusi qui, senza cambiare contenitori e visibilità."""
+    return select(Course.id).where(Course.owner_id == user_id)
+
+
 def accessible_containers(user_id: str | None):
-    """Contenitori a cui l'utente accede: il proprio personale e quelli dei corsi che possiede.
+    """Contenitori a cui l'utente accede: il proprio personale e quelli dei corsi in cui insegna.
     Il contenitore pubblico non è ancora in uso."""
-    owned = select(Course.id).where(Course.owner_id == user_id)
     return select(Container.id).where(or_(
         (Container.kind == PERSONAL) & (Container.user_id == user_id),
-        (Container.kind == COURSE) & Container.course_id.in_(owned),
+        (Container.kind == COURSE) & Container.course_id.in_(teaching_courses(user_id)),
     ))
 
 
 def visible_revisions(user_id: str | None):
     """CTE con la colonna id delle revisioni visibili all'utente."""
-    owned = select(Course.id).where(Course.owner_id == user_id)
     starts = union(
         select(ContainerRef.revision_id.label("id")).where(ContainerRef.container_id.in_(accessible_containers(user_id))),
-        select(ExamExercise.revision_id.label("id")).join(Exam, Exam.id == ExamExercise.exam_id).where(Exam.course_id.in_(owned)),
+        select(ExamExercise.revision_id.label("id")).join(Exam, Exam.id == ExamExercise.exam_id).where(Exam.course_id.in_(teaching_courses(user_id))),
     ).subquery("starts")
     seeds = select(starts.c.id).cte("visible_revisions", recursive=True)
     parents = select(Revision.parent_id.label("id")).join(seeds, Revision.id == seeds.c.id).where(Revision.parent_id.is_not(None))
