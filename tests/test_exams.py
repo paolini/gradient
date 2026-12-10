@@ -109,6 +109,11 @@ def read_exam(client, exam_id):
     return gql(client, f"query($id: ID!) {{ exam(id: $id) {{ {EXAM} }} }}", id=exam_id)["exam"]
 
 
+def pair(item):
+    """Riferimento e revisione di un esercizio restituito dallo Store."""
+    return item.ref, item.revision
+
+
 def check_keys(exam):
     exercises = {item["id"]: item for item in exam["exercises"]}
     for code in exam["codes"]:
@@ -346,8 +351,9 @@ def test_open_exercises_and_a3_print(users):
     second_id = open_exercise(client, "Serie", points="", solution=" ")["exercise"]["id"]
     choice_id = save_exercise(client, "Limite", [variant("$lim_(x->0) x$", ["$0$", "$1$"], 0)])
 
-    # Il tipo non cambia; risposte e punteggio sono controllati secondo il tipo.
-    assert gql(client, SAVE, input={"id": first_id, "title": "Integrale", "kind": "CHOICE", "variants": [{"text": "x", "options": ["a", "b"], "correct": 0}]})["saveExercise"]["errors"][0]["field"] == "kind"
+    # Risposte e punteggio sono controllati secondo il tipo, anche quando una modifica lo cambia.
+    assert gql(client, SAVE, input={"id": first_id, "title": "Integrale", "kind": "CHOICE", "points": "7,5",
+                                    "variants": [{"text": "x", "options": ["a", "b"], "correct": 0}]})["saveExercise"]["errors"][0]["field"] == "points"
     assert gql(client, SAVE, input={"title": "Aperto", "kind": "OPEN", "variants": [{"text": "x", "options": ["a"]}]})["saveExercise"]["errors"][0]["field"] == "variants.0.options"
     assert gql(client, SAVE, input={"title": "Chiuso", "points": "3", "variants": [{"text": "x", "options": ["a", "b"], "correct": 0}]})["saveExercise"]["errors"][0]["field"] == "points"
     assert gql(client, SAVE, input={"title": "Chiuso", "variants": [{"text": "x", "options": ["a", "b"]}]})["saveExercise"]["errors"][0]["field"] == "variants.0.correct"
@@ -409,12 +415,12 @@ def test_revisions_archive_and_exam(users):
     client.cookies.set(COOKIE, owner)
     store = Store(client.app.state.store.database, client.portal.call(session_user, client, owner))
     call = client.portal.call
-    ref, root = call(store.save_exercise, None, "Limite", [choice("Primo")])
+    ref, root = pair(call(store.save_exercise, None, "Limite", [choice("Primo")]))
     assert root.parent_id is None and ref.revision_id == root.id
     # Salvare senza cambiare nulla non crea revisioni; una modifica crea una figlia e sposta il riferimento.
-    assert call(store.save_exercise, ref.id, "Limite", [choice("Primo")])[1].id == root.id
-    _, second = call(store.save_exercise, ref.id, "Limite", [choice("Secondo")])
-    assert second.parent_id == root.id and call(store.exercise, ref.id)[0].revision_id == second.id
+    assert call(store.save_exercise, ref.id, "Limite", [choice("Primo")]).revision.id == root.id
+    _, second = pair(call(store.save_exercise, ref.id, "Limite", [choice("Secondo")]))
+    assert second.parent_id == root.id and call(store.exercise, ref.id).ref.revision_id == second.id
 
     course_id = create_course(client)
     exam_id = create_exam(client, course_id)["exam"]["id"]
@@ -427,21 +433,21 @@ def test_revisions_archive_and_exam(users):
     call(store.delete_exercise, other_ref)
 
     # La modifica dell'archivio non tocca il compito, che propone la versione più recente.
-    _, third = call(store.save_exercise, ref.id, "Limite", [choice("Terzo")])
+    _, third = pair(call(store.save_exercise, ref.id, "Limite", [choice("Terzo")]))
     assert call(store.exam, exam_id).exercises[0].revision_id == second.id
     assert call(store.exam, exam_id).exercises[0].newer_count == 1
     assert [node.revision.id for node in call(store.exam_exercise_revisions, item_id)] == [third.id, second.id, root.id]
     # Si può scegliere una revisione dello stesso esercizio, non di un altro.
     assert call(store.update_exam_exercise, item_id, None, False, root.id).exercises[0].revision_id == root.id
-    unrelated, _ = call(store.save_exercise, None, "Altro", [choice("Altro")])
+    unrelated, _ = pair(call(store.save_exercise, None, "Altro", [choice("Altro")]))
     with pytest.raises(InputError):
-        call(store.update_exam_exercise, item_id, None, False, call(store.exercise, unrelated.id)[1].id)
+        call(store.update_exam_exercise, item_id, None, False, call(store.exercise, unrelated.id).revision.id)
     assert call(store.update_exam_exercise, item_id, None, True).exercises[0].revision_id == third.id
 
     # Ritocco per il compito: figlia propria, l'archivio non cambia.
     data = call(store.revise_exam_exercise, item_id, "Limite per il compito", [choice("Terzo, ritoccato")])
     retouched = data.exercises[0].revision_id
-    assert retouched != third.id and call(store.exercise, ref.id)[0].revision_id == third.id
+    assert retouched != third.id and call(store.exercise, ref.id).ref.revision_id == third.id
 
     # Storia: antenati e discendenti visibili, con i compiti che usano ciascuna revisione.
     _, history = call(store.exercise_history, ref.id)
@@ -466,11 +472,11 @@ def test_revisions_do_not_leak(users):
     call = client.portal.call
     alice = Store(client.app.state.store.database, call(session_user, client, owner))
     bob = Store(client.app.state.store.database, call(session_user, client, other))
-    shared_ref, shared = call(alice.save_exercise, None, "Condiviso", [choice("Testo comune")])
+    shared_ref, shared = pair(call(alice.save_exercise, None, "Condiviso", [choice("Testo comune")]))
     bob_ref = call(link_to_personal, client, bob.user_id, shared.id)
 
     # A modifica il proprio riferimento e ritocca l'esercizio in un proprio compito.
-    _, private = call(alice.save_exercise, shared_ref.id, "Condiviso", [choice("Segreto di Alice")])
+    _, private = pair(call(alice.save_exercise, shared_ref.id, "Condiviso", [choice("Segreto di Alice")]))
     client.cookies.set(COOKIE, owner)
     alice_exam = create_exam(client, create_course(client, "Corso di A"))["exam"]["id"]
     alice_ref2 = call(link_to_personal, client, alice.user_id, shared.id)
@@ -504,7 +510,7 @@ def test_revisions_do_not_leak(users):
     with pytest.raises(InputError):
         call(bob.exam_exercise_revisions, alice_item)
     # B modifica la revisione comune dal proprio riferimento: A non vede la figlia di B.
-    _, bobs = call(bob.save_exercise, bob_ref, "Condiviso", [choice("Versione di B")])
+    _, bobs = pair(call(bob.save_exercise, bob_ref, "Condiviso", [choice("Versione di B")]))
     _, alice_history = call(alice.exercise_history, shared_ref.id)
     assert bobs.id not in {node.revision.id for node in alice_history}
     assert bobs.id not in {node.revision.id for node in call(alice.exam_exercise_revisions, alice_item)}
@@ -547,3 +553,75 @@ def test_revisions_graphql(users):
 
 def read_exam_revisions(client, exam_id):
     return gql(client, "query($id: ID!) { exam(id: $id) { exercises { id revisionId newerCount } } }", id=exam_id)["exam"]
+
+
+COURSE_EXERCISE = "id revisionId courseId kind title"
+
+
+def course_exercise(client, course_id, title, variants, kind=None):
+    data = gql(client, f"mutation($input: SaveExerciseInput!) {{ saveExercise(input: $input) {{ exercise {{ {COURSE_EXERCISE} }} errors {{ field code message }} }} }}",
+               input={"title": title, "variants": variants, "kind": kind, "courseId": course_id})["saveExercise"]
+    assert data["errors"] == []
+    return data["exercise"]
+
+
+def list_exercises(client, course_id=None):
+    return [item["id"] for item in gql(client, "query($c: ID) { exercises(courseId: $c) { id } }", c=course_id)["exercises"]]
+
+
+def link(client, exercise_id, course_id=None):
+    return gql(client, f"mutation($input: LinkExerciseInput!) {{ linkExercise(input: $input) {{ exercise {{ {COURSE_EXERCISE} }} errors {{ field code }} }} }}",
+               input={"id": exercise_id, "courseId": course_id})["linkExercise"]
+
+
+def test_course_exercises(users):
+    client, owner, other = users
+    client.cookies.set(COOKIE, owner)
+    course_id = create_course(client)
+    proposal = course_exercise(client, course_id, "Proposta", [variant("Quanto vale $2+2$?", ["$4$", "$5$"], 0)])
+    assert proposal["courseId"] == course_id and proposal["kind"] == "CHOICE"
+    assert list_exercises(client, course_id) == [proposal["id"]] and proposal["id"] not in list_exercises(client)
+
+    # Il compito sceglie fra gli esercizi del corso senza copiarli.
+    exam_id = create_exam(client, course_id)["exam"]["id"]
+    item = gql(client, "mutation($input: AddExamExercisesInput!) { addExamExercises(input: $input) { exam { exercises { id revisionId sourceId courseSourceId } } } }",
+               input={"examId": exam_id, "exerciseIds": [proposal["id"]]})["addExamExercises"]["exam"]["exercises"][0]
+    assert item == {"id": item["id"], "revisionId": proposal["revisionId"], "sourceId": None, "courseSourceId": proposal["id"]}
+
+    # Collegamento all'archivio personale: stesso contenuto, nessuna copia, al più una volta.
+    linked = link(client, proposal["id"])
+    assert linked["errors"] == [] and linked["exercise"]["courseId"] is None and linked["exercise"]["revisionId"] == proposal["revisionId"]
+    assert link(client, proposal["id"])["errors"][0]["code"] == "DUPLICATE_EXERCISE"
+    assert link(client, linked["exercise"]["id"], course_id)["errors"][0]["code"] == "DUPLICATE_EXERCISE"
+    other_course = create_course(client, "Fisica")
+    assert link(client, linked["exercise"]["id"], other_course)["exercise"]["courseId"] == other_course
+
+    # Il tipo cambia in una nuova revisione, che sposta soltanto il riferimento del corso.
+    changed = gql(client, f"mutation($input: SaveExerciseInput!) {{ saveExercise(input: $input) {{ exercise {{ {COURSE_EXERCISE} }} errors {{ field }} }} }}",
+                  input={"id": proposal["id"], "title": "Proposta", "kind": "OPEN", "points": "6", "variants": [{"text": "Calcolare $2+2$.", "solution": "$4$"}]})["saveExercise"]
+    assert changed["errors"] == [] and changed["exercise"]["kind"] == "OPEN" and changed["exercise"]["revisionId"] != proposal["revisionId"]
+    assert gql(client, "query($id: ID!) { exercise(id: $id) { kind revisionId } }", id=linked["exercise"]["id"])["exercise"] == {"kind": "CHOICE", "revisionId": proposal["revisionId"]}
+    history = gql(client, "query($id: ID!) { exerciseHistory(id: $id) { kind parentId } }", id=proposal["id"])["exerciseHistory"]
+    assert [node["kind"] for node in history] == ["OPEN", "CHOICE"] and history[0]["parentId"] == proposal["revisionId"]
+    assert read_exam_revisions(client, exam_id)["exercises"][0]["newerCount"] == 1
+
+    # Anche il ritocco per il compito può cambiare il tipo.
+    revised = gql(client, "mutation($input: ReviseExamExerciseInput!) { reviseExamExercise(input: $input) { exam { exercises { kind courseSourceId } } errors { field } } }",
+                  input={"id": item["id"], "title": "Proposta", "kind": "OPEN", "variants": [{"text": "Calcolare $2+2$."}]})["reviseExamExercise"]
+    assert revised["errors"] == [] and revised["exam"]["exercises"] == [{"kind": "OPEN", "courseSourceId": proposal["id"]}]
+
+    # Chi non insegna nel corso non vede né modifica gli esercizi del corso.
+    client.cookies.set(COOKIE, other)
+    response = client.post("/graphql", json={"query": "query($c: ID) { exercises(courseId: $c) { id } }", "variables": {"c": course_id}}).json()
+    assert response["errors"][0]["extensions"]["code"] == "NOT_FOUND"
+    response = client.post("/graphql", json={"query": "query($id: ID!) { exercise(id: $id) { id } }", "variables": {"id": proposal["id"]}}).json()
+    assert response["errors"][0]["extensions"]["code"] == "NOT_FOUND"
+    denied = gql(client, "mutation($input: SaveExerciseInput!) { saveExercise(input: $input) { errors { field code } } }",
+                 input={"title": "Intrusa", "variants": [variant("x", ["a", "b"], 0)], "courseId": course_id})["saveExercise"]
+    assert denied["errors"] == [{"field": "courseId", "code": "NOT_FOUND"}]
+    assert link(client, proposal["id"])["errors"][0]["code"] == "NOT_FOUND"
+
+    client.cookies.set(COOKIE, owner)
+    removed = gql(client, "mutation($id: ID!) { deleteExercise(id: $id) { errors { code } } }", id=proposal["id"])["deleteExercise"]
+    assert removed["errors"] == [] and list_exercises(client, course_id) == []
+    assert read_exam_revisions(client, exam_id)["exercises"][0]["revisionId"]

@@ -19,6 +19,7 @@ Sono implementati:
 - colonne personalizzate di tipo flag, voto e testo, con modifica delle celle nella griglia da tastiera, comprese le colonne anagrafiche;
 - viste personali con nome: ordine e visibilità delle colonne, ordinamento delle righe;
 - archivio personale degli esercizi a risposta multipla e a risposta aperta, con varianti, testi Typst, risposta corretta o soluzione, punteggio degli esercizi aperti, ricerca e anteprima;
+- esercizi del corso: proposte di esercizi da cui scegliere per i compiti del corso, accessibili a chi insegna nel corso, con le stesse funzioni dell'archivio personale;
 - preparazione dei compiti a risposta multipla nel corso, con esercizi copiati dall'archivio, schema di punteggio e generazione dei codici compito, personali o anonimi, con chiave di correzione, e stampa in PDF con un foglio per codice;
 - compiti con due esercizi a risposta aperta, stampati su un A3 fronte-retro piegato a libretto, con codici facoltativi;
 - token API personali per l'accesso programmatico a GraphQL, con permessi completi o in sola lettura;
@@ -191,7 +192,7 @@ Proposta approvata nelle linee generali, con dettagli da definire durante l'impl
 È implementata la preparazione del compito (sezione «Compiti» della pagina del corso):
 
 - il compito ha un titolo, una data facoltativa senza orario, un tempo a disposizione facoltativo in minuti e uno schema di punteggio per risposta giusta, sbagliata e vuota, predefinito 1, 0, 0; i punteggi sono decimali esatti, anche negativi, e restano modificabili dopo la generazione dei codici;
-- gli esercizi si aggiungono scegliendoli dall'archivio: il compito usa la versione attuale, che non cambia se l'esercizio d'archivio viene poi modificato o tolto. Un esercizio compare al più una volta per compito. Se esistono versioni più recenti visibili il compito lo segnala; finché non ha codici, «Versioni» permette di scegliere quale versione usare e «Ritocca» crea una versione modificata soltanto per il compito, senza cambiare l'archivio;
+- gli esercizi si aggiungono scegliendoli dagli esercizi del corso o dall'archivio personale: il compito usa la versione attuale, che non cambia se l'esercizio d'archivio viene poi modificato o tolto. Un esercizio compare al più una volta per compito. Se esistono versioni più recenti visibili il compito lo segnala; finché non ha codici, «Versioni» permette di scegliere quale versione usare e «Ritocca» crea una versione modificata soltanto per il compito, senza cambiare l'archivio;
 - gli esercizi del compito hanno un ordine di riferimento, modificabile, e si possono rimuovere senza toccare l'archivio;
 - per ogni esercizio si può scegliere «risposte in ordine fisso»: le risposte non vengono permutate, per esempio quando l'ultima è «nessuna delle precedenti»;
 - i codici compito sono numeri progressivi per compito a partire da 101; nuove generazioni proseguono la numerazione;
@@ -217,7 +218,7 @@ Il modello di stampa descritto sopra è quello «A4 risposta multipla». Ogni co
 
 Decisioni concordate il 6 dicembre 2026, implementate:
 
-- l'archivio contiene due tipi di esercizio, **a risposta multipla** e **a risposta aperta**. Il tipo si sceglie alla creazione («+ Risposta multipla», «+ Risposta aperta») e poi non cambia; l'elenco si può filtrare per tipo;
+- l'archivio contiene due tipi di esercizio, **a risposta multipla** e **a risposta aperta**. Il tipo si sceglie alla creazione («+ Risposta multipla», «+ Risposta aperta») e si può cambiare in seguito: il cambio è una modifica come le altre e crea una nuova versione, conservando il testo delle varianti e togliendo risposte o soluzioni (con conferma se non sono vuote). Anche il ritocco per un compito può cambiare il tipo. L'elenco si può filtrare per tipo;
 - l'esercizio aperto ha un titolo, un punteggio massimo facoltativo (decimale, maggiore di zero) e da 1 a 20 varianti; ogni variante ha un testo Typst obbligatorio e una soluzione Typst facoltativa, entrambi con anteprima. La soluzione non viene stampata nel compito; la ricerca la considera;
 - un compito può contenere esercizi dei due tipi. Nella composizione dei codici si permutano soltanto gli esercizi a risposta multipla e le loro risposte; gli esercizi aperti seguono nell'ordine del compito, con la variante scelta dal codice in modo bilanciato. La chiave di correzione e la lettura ottica considerano soltanto le domande a risposta multipla: gli esercizi aperti non hanno caselle;
 - la copia nel compito conserva tipo, punteggio e soluzioni;
@@ -260,7 +261,15 @@ Decisioni del 6 dicembre 2026 per la prima realizzazione:
 - migrazione dei dati esistenti: ogni esercizio d'archivio diventa una revisione radice con un riferimento nel contenitore personale del proprietario. Una copia in un compito identica al suo esercizio d'archivio punta alla stessa revisione; se ne differisce diventa una revisione figlia di quella d'archivio; se l'esercizio d'archivio non esiste più diventa una radice. In ogni caso diventa un riferimento del compito nel contenitore del corso, conservando l'identificativo usato dai codici;
 - il pulsante «Aggiorna» del compito diventa un avviso «disponibile una versione più recente» con la scelta della revisione da usare; «Elimina esercizio» nell'archivio toglie il riferimento: le revisioni restano, i compiti che le usano non cambiano e la storia resta consultabile da lì.
 
-Stato al 6 dicembre 2026: sono implementati dati, backend, operazioni GraphQL e interfaccia (migrazione `0015`); il contenitore pubblico no.
+Decisioni del 10 dicembre 2026, implementate lo stesso giorno, sugli **esercizi del corso**:
+
+- il contenitore del corso ha una propria pagina, «Esercizi del corso» (`#/corsi/{id}/esercizi`, raggiungibile dalla pagina del corso): raccoglie le proposte di esercizi da cui scegliere per i compiti, prima di decidere in quale compito o parte (risposta multipla o aperta) usarle. Gli esercizi si scrivono, cercano, modificano e tolgono come nell'archivio personale, con l'elenco delle versioni;
+- il contenitore del corso è distinto dagli esercizi dei compiti: aggiungere un esercizio del corso a un compito crea un riferimento del compito alla stessa revisione, senza copie; togliere l'esercizio dal corso non cambia i compiti. Nel compito, «Aggiungi esercizi» sceglie fra esercizi del corso (predefinito) e archivio personale, e ogni esercizio indica se è presente negli esercizi del corso o nel proprio archivio;
+- «Collega…» aggiunge un esercizio a un altro contenitore a cui si accede (l'archivio personale o gli esercizi di un altro corso) senza copiarlo, come previsto per i contenitori; un esercizio, cioè un albero di revisioni, compare al più una volta per contenitore;
+- il tipo dell'esercizio può cambiare in una nuova revisione (vedi «Esercizi a risposta aperta e modello A3»), così una proposta può diventare un esercizio a risposta multipla o aperto restando lo stesso esercizio, con la storia delle versioni;
+- il corso avrà più docenti, e tutti accederanno agli esercizi del corso con gli stessi permessi. L'accesso è definito in un solo punto, l'insieme dei corsi in cui l'utente insegna, che oggi coincide con i corsi posseduti e che la condivisione dei corsi estenderà ai docenti aggiunti. Ogni revisione registra l'autore, quindi l'elenco delle versioni mostra chi ha proposto o modificato un esercizio.
+
+Stato al 6 dicembre 2026: sono implementati dati, backend, operazioni GraphQL e interfaccia (migrazione `0015`); il contenitore pubblico no. Il 10 dicembre si aggiungono la pagina degli esercizi del corso, il collegamento tra contenitori e il cambio di tipo, senza nuove migrazioni.
 
 - Gli esercizi d'archivio sono riferimenti del contenitore personale, con lo stesso identificativo di prima; gli esercizi dei compiti sono riferimenti a revisioni e conservano il proprio identificativo, quindi i codici già generati restano validi. I dati esistenti sono convertiti come deciso.
 - Salvare un esercizio crea una revisione figlia e sposta il riferimento, ma soltanto se il contenuto cambia; eliminarlo toglie il riferimento. Aggiungere un esercizio a un compito non copia nulla; lo stesso esercizio (lo stesso albero) compare al più una volta per compito.
@@ -269,8 +278,8 @@ Stato al 6 dicembre 2026: sono implementati dati, backend, operazioni GraphQL e 
 
 Questioni aperte:
 
-- contenitori di gruppo e loro gestione; accesso dei docenti al contenitore del corso, insieme alla condivisione dei corsi;
-- flusso delle proposte di esercizi per un compito da parte di più docenti, tramite il contenitore del corso;
+- contenitori di gruppo e loro gestione; ruoli e aggiunta dei docenti del corso, insieme alla condivisione dei corsi;
+- eventuale stato delle proposte negli esercizi del corso (per esempio approvata o scartata) e discussione tra docenti;
 - utilizzo registrato per esercizio o anche per variante effettivamente stampata;
 - interfaccia del contenitore pubblico.
 

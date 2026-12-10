@@ -545,8 +545,9 @@ class ExerciseVariant:
 
 @strawberry.type
 class Exercise:
-    id: strawberry.ID = strawberry.field(description="Riferimento dell'archivio personale; il contenuto è quello della revisione a cui punta.")
+    id: strawberry.ID = strawberry.field(description="Riferimento dell'archivio personale o degli esercizi di un corso; il contenuto è quello della revisione a cui punta.")
     revision_id: strawberry.ID = strawberry.field(description="Revisione attuale del riferimento; ogni modifica ne crea una nuova.")
+    course_id: strawberry.ID | None = strawberry.field(description="Corso di cui fa parte l'esercizio; null nell'archivio personale.")
     title: str
     kind: ExerciseKind
     points: str | None = strawberry.field(description="Punteggio massimo degli esercizi aperti, facoltativo.")
@@ -604,8 +605,15 @@ class SaveExerciseInput:
     id: strawberry.ID | None = strawberry.field(default=None, description="Assente per creare un nuovo esercizio.")
     title: str
     variants: list[ExerciseVariantInput]
-    kind: ExerciseKind | None = strawberry.field(default=None, description="Tipo, scelto alla creazione (predefinito CHOICE); poi non cambia.")
+    kind: ExerciseKind | None = strawberry.field(default=None, description="Tipo (alla creazione predefinito CHOICE, poi quello attuale); cambiarlo crea una nuova revisione come ogni altra modifica.")
     points: str | None = strawberry.field(default=None, description="Punteggio massimo, soltanto negli esercizi aperti; assente o vuoto per nessun punteggio. Il salvataggio sostituisce tutto l'esercizio.")
+    course_id: strawberry.ID | None = strawberry.field(default=None, description="Soltanto alla creazione: crea l'esercizio fra gli esercizi del corso anziché nell'archivio personale.")
+
+
+@strawberry.input
+class LinkExerciseInput:
+    id: strawberry.ID = strawberry.field(description="Esercizio da collegare.")
+    course_id: strawberry.ID | None = strawberry.field(default=None, description="Corso di destinazione; null per l'archivio personale.")
 
 
 @strawberry.type
@@ -622,11 +630,12 @@ class TypstPreview:
     errors: list[TypstIssue]
 
 
-def exercise_type(pair):
-    """Esercizio dell'archivio: l'identificativo è quello del riferimento, il contenuto quello della sua revisione."""
-    ref, revision = pair
+def exercise_type(item):
+    """Esercizio di un contenitore: l'identificativo è quello del riferimento, il contenuto quello della sua revisione."""
+    ref, revision = item.ref, item.revision
     return Exercise(
-        id=strawberry.ID(ref.id), revision_id=strawberry.ID(revision.id), title=revision.title, kind=ExerciseKind(revision.kind),
+        id=strawberry.ID(ref.id), revision_id=strawberry.ID(revision.id), course_id=strawberry.ID(item.course_id) if item.course_id else None,
+        title=revision.title, kind=ExerciseKind(revision.kind),
         points=optional_decimal(revision.points), created_at=ref.created_at, updated_at=ref.updated_at,
         variants=variants_type(revision.id, revision.variants),
     )
@@ -678,6 +687,7 @@ class ExamVariant:
 class ExamExercise:
     id: strawberry.ID
     source_id: strawberry.ID | None = strawberry.field(description="Esercizio dell'archivio personale con lo stesso esercizio (stesso albero di revisioni), se esiste.")
+    course_source_id: strawberry.ID | None = strawberry.field(description="Esercizio del corso del compito con lo stesso esercizio (stesso albero di revisioni), se esiste.")
     revision_id: strawberry.ID = strawberry.field(description="Revisione usata dal compito.")
     newer_count: int = strawberry.field(description="Revisioni più recenti visibili dello stesso esercizio, proposte per aggiornare il compito.")
     title: str
@@ -771,7 +781,7 @@ class UpdateExamInput:
 @strawberry.input
 class AddExamExercisesInput:
     exam_id: strawberry.ID
-    exercise_ids: list[strawberry.ID] = strawberry.field(description="Esercizi dell'archivio da copiare in fondo al compito.")
+    exercise_ids: list[strawberry.ID] = strawberry.field(description="Esercizi dell'archivio personale o di un corso da aggiungere in fondo al compito.")
 
 
 @strawberry.input
@@ -788,6 +798,7 @@ class ReviseExamExerciseInput:
     title: str
     variants: list[ExerciseVariantInput]
     points: str | None = None
+    kind: ExerciseKind | None = strawberry.field(default=None, description="Nuovo tipo; assente per mantenere quello attuale.")
 
 
 @strawberry.input
@@ -816,7 +827,8 @@ def exam_type(data):
         points_correct=format_decimal(exam.points_correct), points_wrong=format_decimal(exam.points_wrong),
         points_blank=format_decimal(exam.points_blank), header=exam.header or "", date=exam.date, duration_minutes=exam.duration_minutes, complement_correction=exam.complement_correction, template=ExamTemplate(exam.template), created_at=exam.created_at, updated_at=exam.updated_at,
         exercises=[ExamExercise(
-            id=strawberry.ID(item.id), source_id=strawberry.ID(item.source_id) if item.source_id else None, title=item.title,
+            id=strawberry.ID(item.id), source_id=strawberry.ID(item.source_id) if item.source_id else None,
+            course_source_id=strawberry.ID(item.course_source_id) if item.course_source_id else None, title=item.title,
             revision_id=strawberry.ID(item.revision_id), newer_count=item.newer_count,
             kind=ExerciseKind(item.kind), points=optional_decimal(item.points), fixed_options=item.fixed_options,
             variants=[ExamVariant(text=v["text"], options=list(v["options"]), correct=v["correct"], solution=v.get("solution")) for v in item.variants],
@@ -987,9 +999,10 @@ class Query:
     async def table_columns(self, info: Info, table_id: strawberry.ID) -> list[TableColumn]:
         return [column_type(column) for column in await execute(info.context["store"].columns(str(table_id)))]
 
-    @strawberry.field(description="Esercizi dell'archivio personale, dal più recente; la ricerca considera titolo, testi e risposte.")
-    async def exercises(self, info: Info, search: str | None = None, kind: ExerciseKind | None = None) -> list[ExerciseSummary]:
-        rows = await execute(info.context["store"].exercises(search, kind.value if kind else None))
+    @strawberry.field(description="Esercizi dell'archivio personale o, con courseId, del corso, dal più recente; la ricerca considera titolo, testi e risposte.")
+    async def exercises(self, info: Info, search: str | None = None, kind: ExerciseKind | None = None,
+                        course_id: strawberry.ID | None = None) -> list[ExerciseSummary]:
+        rows = await execute(info.context["store"].exercises(search, kind.value if kind else None, str(course_id) if course_id else None))
         return [ExerciseSummary(id=strawberry.ID(ref.id), title=revision.title, kind=ExerciseKind(revision.kind), points=optional_decimal(revision.points),
                                 updated_at=ref.updated_at, variant_count=len(revision.variants)) for ref, revision in rows]
 
@@ -1136,10 +1149,16 @@ class Mutation:
     @strawberry.mutation
     async def save_exercise(self, info: Info, input: SaveExerciseInput) -> ExerciseResult:
         operation = info.context["store"].save_exercise(str(input.id) if input.id else None, input.title, variant_input(input.variants),
-                                                        input.kind.value if input.kind else None, input.points)
+                                                        input.kind.value if input.kind else None, input.points,
+                                                        str(input.course_id) if input.course_id else None)
         return await mutate(operation, ExerciseResult, "exercise", exercise_type)
 
-    @strawberry.mutation(description="Toglie l'esercizio dall'archivio personale; le revisioni restano e i compiti che le usano non cambiano.")
+    @strawberry.mutation(description="Collega l'esercizio agli esercizi di un corso o all'archivio personale: un nuovo riferimento alla stessa revisione, senza copiarla.")
+    async def link_exercise(self, info: Info, input: LinkExerciseInput) -> ExerciseResult:
+        operation = info.context["store"].link_exercise(str(input.id), str(input.course_id) if input.course_id else None)
+        return await mutate(operation, ExerciseResult, "exercise", exercise_type)
+
+    @strawberry.mutation(description="Toglie l'esercizio dal suo contenitore (archivio personale o corso); le revisioni restano e i compiti che le usano non cambiano.")
     async def delete_exercise(self, info: Info, id: strawberry.ID) -> ExerciseResult:
         return await mutate(info.context["store"].delete_exercise(str(id)), ExerciseResult, "exercise", exercise_type)
 
@@ -1181,7 +1200,8 @@ class Mutation:
     @strawberry.mutation(description="Ritocca l'esercizio per questo compito: crea una revisione figlia usata soltanto dal compito; "
                                      "l'archivio non cambia. Non consentito se il compito ha già codici.")
     async def revise_exam_exercise(self, info: Info, input: ReviseExamExerciseInput) -> ExamResult:
-        operation = info.context["store"].revise_exam_exercise(str(input.id), input.title, variant_input(input.variants), input.points)
+        operation = info.context["store"].revise_exam_exercise(str(input.id), input.title, variant_input(input.variants), input.points,
+                                                               input.kind.value if input.kind else None)
         return await mutate(operation, ExamResult, "exam", exam_type)
 
     @strawberry.mutation

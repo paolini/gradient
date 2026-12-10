@@ -13,7 +13,7 @@ export function useList<T>(query: string, field: string, parent: string | null, 
   useEffect(() => {
     let active = true;
     setState({ key, items: [], loading: true, error: '' });
-    const variables = field === 'courseTables' || field === 'exams' ? { courseId: parent } : field === 'studentRows' ? { tableId: parent } : {};
+    const variables = field === 'courseTables' || field === 'exams' || field === 'exercises' ? { courseId: parent } : field === 'studentRows' ? { tableId: parent } : {};
     graphql<Record<string, T[]>>(query, variables).then(
       data => { if (active) setState({ key, items: data[field], loading: false, error: '' }); },
       error => { if (active) setState({ key, items: [], loading: false, error: String(error.message) }); },

@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import { graphql, operations, requireSuccess } from './api';
 import type { Course, CourseTable, Exam, ExamCode, ExamExercise, ExamScan, ExamTemplate, ExerciseKind, ExerciseRevision, ExerciseSummary, ExerciseVariant, MutationResult } from './api';
 import Dialog from './Dialog';
-import { KIND_NAMES, OpenVariantEditor, Preview, RevisionList, VariantEditor, emptyVariant, withoutErrors } from './Exercises';
+import { KIND_NAMES, KindSelect, OpenVariantEditor, Preview, RevisionList, VariantEditor, emptyVariant, exerciseHref, exercisesHref, withoutErrors } from './Exercises';
 import { LoadError, NotFound, courseDetails, courseHref, formatDate, formatDateTime, message, scanHref, useList, Required, RequiredLegend } from './common';
 
 type ExamMutation = MutationResult<{ exam: Exam | null }>;
@@ -93,9 +93,11 @@ function AddExercisesDialog({ exam, onAdded, onClose }: { exam: Exam; onAdded: (
   const [loadError, setLoadError] = useState('');
   const [chosen, setChosen] = useState<string[]>([]);
   const [kind, setKind] = useState<ExerciseKind | ''>(exam.template === 'A3' ? 'OPEN' : '');
+  // Esercizi del corso del compito oppure archivio personale.
+  const [source, setSource] = useState<'course' | 'personal'>('course');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
-  const present = new Set(exam.exercises.map(item => item.sourceId));
+  const present = new Set(exam.exercises.map(item => source === 'course' ? item.courseSourceId : item.sourceId));
 
   useEffect(() => {
     const timer = setTimeout(() => setQuery(search.trim()), 250);
@@ -104,12 +106,13 @@ function AddExercisesDialog({ exam, onAdded, onClose }: { exam: Exam; onAdded: (
 
   useEffect(() => {
     let active = true;
-    graphql<{ exercises: ExerciseSummary[] }>(operations.exercises, { search: query || null, kind: kind || null }).then(
+    setItems(null);
+    graphql<{ exercises: ExerciseSummary[] }>(operations.exercises, { search: query || null, kind: kind || null, courseId: source === 'course' ? exam.courseId : null }).then(
       data => { if (active) { setItems(data.exercises); setLoadError(''); } },
       failure => { if (active) setLoadError(message(failure, 'Caricamento non riuscito.')); },
     );
     return () => { active = false; };
-  }, [query, kind]);
+  }, [query, kind, source, exam.courseId]);
 
   const toggle = (id: string) => setChosen(current => current.includes(id) ? current.filter(item => item !== id) : [...current, id]);
 
@@ -121,8 +124,11 @@ function AddExercisesDialog({ exam, onAdded, onClose }: { exam: Exam; onAdded: (
     } catch (failure) { setError(message(failure, 'Aggiunta non riuscita.')); setPending(false); }
   }
 
-  return <Dialog title="Aggiungi esercizi dall'archivio" wide onClose={() => { if (!pending) onClose(); }}>
+  return <Dialog title="Aggiungi esercizi" wide onClose={() => { if (!pending) onClose(); }}>
     <div className="search-row">
+      <label>Da<select value={source} disabled={pending} onChange={event => { setSource(event.target.value as 'course' | 'personal'); setChosen([]); }}>
+        <option value="course">Esercizi del corso</option><option value="personal">Archivio personale</option>
+      </select></label>
       <label className="search">Cerca<input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Titolo, testo o risposte" autoFocus /></label>
       <label>Tipo<select value={kind} onChange={event => setKind(event.target.value as ExerciseKind | '')}>
         <option value="">Tutti</option><option value="CHOICE">{KIND_NAMES.CHOICE}</option><option value="OPEN">{KIND_NAMES.OPEN}</option>
@@ -131,7 +137,9 @@ function AddExercisesDialog({ exam, onAdded, onClose }: { exam: Exam; onAdded: (
     {loadError && <p role="alert" className="error">{loadError}</p>}
     {error && <p role="alert" className="error">{error}</p>}
     {items === null ? <p role="status">Caricamento…</p> : !items.length
-      ? <p className="muted-text">{query || kind ? 'Nessun esercizio corrisponde alla ricerca.' : 'L\'archivio è vuoto: scrivi prima qualche esercizio nella sezione Esercizi.'}</p>
+      ? <p className="muted-text">{query || kind ? 'Nessun esercizio corrisponde alla ricerca.'
+          : source === 'course' ? <>Il corso non ha ancora esercizi: scrivili in <a href={exercisesHref(exam.courseId)}>Esercizi del corso</a> o scegli l'archivio personale.</>
+            : 'L\'archivio è vuoto: scrivi prima qualche esercizio nella sezione Esercizi.'}</p>
       : <ul className="pick-list">{items.map(item => {
           const already = present.has(item.id);
           return <li key={item.id}><label className="check">
@@ -177,10 +185,11 @@ function ReviseDialog({ item, onChange, onClose }: { item: ExamExercise; onChang
   const [title, setTitle] = useState(item.title);
   const [points, setPoints] = useState(item.points ?? '');
   const [variants, setVariants] = useState<ExerciseVariant[]>(item.variants.map(({ text, options, correct, solution }) => ({ text, options: [...options], correct, solution })));
+  const [kind, setKind] = useState<ExerciseKind>(item.kind);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
-  const Editor = item.kind === 'OPEN' ? OpenVariantEditor : VariantEditor;
+  const Editor = kind === 'OPEN' ? OpenVariantEditor : VariantEditor;
   function edited(field: string) {
     const remaining = withoutErrors(errors, field);
     setErrors(remaining);
@@ -191,7 +200,7 @@ function ReviseDialog({ item, onChange, onClose }: { item: ExamExercise; onChang
     event.preventDefault();
     setPending(true); setError(''); setErrors({});
     try {
-      const data = await graphql<{ reviseExamExercise: ExamMutation }>(operations.reviseExamExercise, { input: { id: item.id, title, variants, points: item.kind === 'OPEN' ? points : null } });
+      const data = await graphql<{ reviseExamExercise: ExamMutation }>(operations.reviseExamExercise, { input: { id: item.id, title, variants, kind, points: kind === 'OPEN' ? points : null } });
       const result = data.reviseExamExercise;
       if (result.errors.length) {
         setErrors(Object.fromEntries(result.errors.map(entry => [entry.field, entry.message])));
@@ -206,27 +215,28 @@ function ReviseDialog({ item, onChange, onClose }: { item: ExamExercise; onChang
   }
   return <Dialog title={`Ritocca «${item.title}» per questo compito`} wide onClose={() => { if (!pending) onClose(); }}>
     <form onSubmit={submit} className="exercise-editor">
-      <p className="hint">Il ritocco crea una nuova versione usata soltanto da questo compito: l'esercizio nell'archivio non cambia.</p>
+      <p className="hint">Il ritocco crea una nuova versione usata soltanto da questo compito: l'esercizio nell'archivio e negli esercizi del corso non cambia.</p>
       {error && <p role="alert" className="error">{error}</p>}
       <fieldset disabled={pending}>
         <RequiredLegend />
         <div className="title-row">
           <label><span>Titolo<Required /></span><input value={title} onChange={event => { setTitle(event.target.value); edited('title'); }} required maxLength={200} /></label>
-          {item.kind === 'OPEN' && <label>Punteggio massimo<input value={points} onChange={event => { setPoints(event.target.value); edited('points'); }} inputMode="decimal" /></label>}
+          <KindSelect kind={kind} variants={variants} onChange={(next, converted) => { setKind(next); setVariants(converted); if (next === 'CHOICE') setPoints(''); edited('variants'); }} />
+          {kind === 'OPEN' && <label>Punteggio massimo<input value={points} onChange={event => { setPoints(event.target.value); edited('points'); }} inputMode="decimal" /></label>}
         </div>
         {variants.map((variant, index) => <Editor key={index} variant={variant} index={index} count={variants.length} errors={errors}
           onChange={next => change(variants.map((entry, current) => current === index ? next : entry), `variants.${index}`)}
           onDuplicate={() => change([...variants.slice(0, index + 1), { ...variant, options: [...variant.options] }, ...variants.slice(index + 1)])}
           onRemove={() => change(variants.filter((_, current) => current !== index))} />)}
-        <button type="button" className="secondary" onClick={() => change([...variants, emptyVariant(item.kind)])}>+ Variante</button>
+        <button type="button" className="secondary" onClick={() => change([...variants, emptyVariant(kind)])}>+ Variante</button>
         <div className="dialog-actions"><button type="button" className="secondary" onClick={onClose}>Annulla</button><button>Salva per questo compito</button></div>
       </fieldset>
     </form>
   </Dialog>;
 }
 
-function ExerciseItem({ item, index, count, locked, busy, onAction, onExam }: {
-  item: ExamExercise; index: number; count: number; locked: boolean; busy: boolean;
+function ExerciseItem({ item, courseId, index, count, locked, busy, onAction, onExam }: {
+  item: ExamExercise; courseId: string; index: number; count: number; locked: boolean; busy: boolean;
   onAction: (action: 'up' | 'down' | 'remove' | 'fixed') => void; onExam: (exam: Exam) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -236,7 +246,10 @@ function ExerciseItem({ item, index, count, locked, busy, onAction, onExam }: {
     <div className="exam-exercise-row">
       <span className="position">{index + 1}</span>
       <div className="exam-exercise-title"><strong>{item.title}</strong>
-        <small>{KIND_NAMES[item.kind]}{item.points ? ` · ${pointsLabel(item.points)}` : ''} · {variantsLabel(item.variants.length)}{item.sourceId ? '' : ' · non presente nel tuo archivio'}</small>
+        <small>{KIND_NAMES[item.kind]}{item.points ? ` · ${pointsLabel(item.points)}` : ''} · {variantsLabel(item.variants.length)}
+          {item.courseSourceId ? <> · <a href={exerciseHref(item.courseSourceId, courseId)}>negli esercizi del corso</a></> : null}
+          {item.sourceId ? <> · <a href={exerciseHref(item.sourceId)}>nel tuo archivio</a></> : null}
+          {!item.sourceId && !item.courseSourceId ? ' · non presente negli esercizi del corso né nel tuo archivio' : ''}</small>
         {item.newerCount > 0 && <small className="newer-note">{item.newerCount === 1 ? 'È disponibile una versione più recente.' : `Sono disponibili ${item.newerCount} versioni più recenti.`}</small>}</div>
       {item.kind === 'CHOICE' ? <label className="check" title="Le risposte vengono stampate nell'ordine scritto, per esempio con «nessuna delle precedenti».">
         <input type="checkbox" checked={item.fixedOptions} disabled={disabled} onChange={() => onAction('fixed')} />Risposte in ordine fisso</label> : <span />}
@@ -293,7 +306,7 @@ function ExercisesSection({ exam, onChange }: { exam: Exam; onChange: (exam: Exa
     {!exam.exercises.length
       ? <p className="muted-text">Nessun esercizio. Aggiungili dall'archivio: il compito usa la versione attuale di ciascuno, che non cambia se poi modifichi l'archivio.</p>
       : <>
-        <ol className="exam-exercises">{exam.exercises.map((item, index) => <ExerciseItem key={item.id} item={item} index={index} count={exam.exercises.length}
+        <ol className="exam-exercises">{exam.exercises.map((item, index) => <ExerciseItem key={item.id} item={item} courseId={exam.courseId} index={index} count={exam.exercises.length}
           locked={locked} busy={busy} onAction={action => void act(item, index, action)} onExam={onChange} />)}</ol>
         <p className="hint">Nei fogli l'ordine degli esercizi a risposta multipla e delle loro risposte viene permutato per ogni codice; gli esercizi a risposta aperta seguono in quest'ordine, che è quello di riferimento.</p>
       </>}

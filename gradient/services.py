@@ -22,7 +22,9 @@ from gradient.models import (
     StudentRow, TableColumn, TableView, User, new_id,
 )
 from gradient.csv_import import ImportedStudent, Preview
-from gradient.revisions import PERSONAL, accessible_containers, ancestors, descendants, is_visible, roots, same_content, visible_revisions
+from gradient.revisions import (
+    COURSE, PERSONAL, accessible_containers, ancestors, descendants, is_visible, roots, same_content, teaching_courses, visible_revisions,
+)
 from gradient.exams import CHOICE, FIRST_CODE, LETTERS, MAX_CODES_PER_EXAM, OPEN, ExerciseCopy, answer_key, choice_items, copy_of, generate_layouts
 
 DEFAULT_SORT = [{"column": "last_name", "descending": False}, {"column": "first_name", "descending": False}]
@@ -97,8 +99,19 @@ class ExamItem:
     variants: list[dict]
     # Riferimento dell'archivio personale con lo stesso esercizio (stesso albero), se c'è.
     source_id: str | None = None
+    # Riferimento degli esercizi del corso del compito con lo stesso esercizio, se c'è.
+    course_source_id: str | None = None
     # Revisioni discendenti visibili, proposte per aggiornare il compito.
     newer_count: int = 0
+
+
+@dataclass
+class ArchiveExercise:
+    """Esercizio di un contenitore: il riferimento, la sua revisione e il corso del contenitore
+    (None per l'archivio personale)."""
+    ref: ContainerRef
+    revision: Revision
+    course_id: str | None
 
 
 @dataclass
@@ -691,28 +704,54 @@ class Store:
             await session.flush()
         return container
 
-    async def exercises(self, search: str | None = None, kind: str | None = None) -> list[tuple[ContainerRef, Revision]]:
-        """Esercizi dell'archivio personale: i riferimenti del contenitore personale con le loro revisioni."""
+    async def require_teaching(self, session, course_id: str, field: str = "courseId") -> str:
+        """Corso in cui l'utente insegna, che dà accesso ai suoi esercizi."""
         self.require_user()
-        query = (select(ContainerRef, Revision).join(Revision, Revision.id == ContainerRef.revision_id)
-                 .join(Container, Container.id == ContainerRef.container_id)
-                 .where(Container.kind == PERSONAL, Container.user_id == self.user_id)
-                 .order_by(ContainerRef.updated_at.desc(), ContainerRef.id))
-        if kind is not None:
-            query = query.where(Revision.kind == exercise_kind(kind))
-        for word in (search or "").split()[:10]:
-            pattern = "%" + word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-            # I valori estratti dal JSON hanno una collazione binaria: si confrontano in minuscolo.
-            query = query.where(or_(Revision.title.like(pattern), *(
-                func.lower(func.json_unquote(func.json_extract(Revision.variants, path))).like(pattern.lower())
-                for path in ("$[*].text", "$[*].options", "$[*].solution"))))
+        course_id = identifier(course_id, field)
+        if not await session.scalar(select(func.count()).where(Course.id == course_id, Course.id.in_(teaching_courses(self.user_id)))):
+            raise InputError(field, "Corso non trovato.", "NOT_FOUND")
+        return course_id
+
+    async def container_for(self, session, course_id: str | None, create: bool = False, field: str = "courseId") -> Container | None:
+        """Contenitore degli esercizi del corso indicato, oppure l'archivio personale se course_id è None."""
+        if course_id is None:
+            return await self.personal_container(session, create)
+        course_id = await self.require_teaching(session, course_id, field)
+        container = await session.scalar(select(Container).where(Container.kind == COURSE, Container.course_id == course_id))
+        if container is None and create:
+            container = Container(id=new_id(), kind=COURSE, course_id=course_id, created_at=now())
+            session.add(container)
+            await session.flush()
+        return container
+
+    async def archive_exercise(self, session, ref: ContainerRef, revision: Revision | None = None) -> ArchiveExercise:
+        container = await session.get(Container, ref.container_id)
+        return ArchiveExercise(ref, revision or await session.get(Revision, ref.revision_id), container.course_id if container.kind == COURSE else None)
+
+    async def exercises(self, search: str | None = None, kind: str | None = None, course_id: str | None = None) -> list[tuple[ContainerRef, Revision]]:
+        """Esercizi di un contenitore, con le loro revisioni: l'archivio personale oppure, con
+        course_id, gli esercizi del corso, accessibili a chi vi insegna."""
+        self.require_user()
         async with self.sessions() as session:
+            container = await self.container_for(session, course_id)
+            if container is None:
+                return []
+            query = (select(ContainerRef, Revision).join(Revision, Revision.id == ContainerRef.revision_id)
+                     .where(ContainerRef.container_id == container.id)
+                     .order_by(ContainerRef.updated_at.desc(), ContainerRef.id))
+            if kind is not None:
+                query = query.where(Revision.kind == exercise_kind(kind))
+            for word in (search or "").split()[:10]:
+                pattern = "%" + word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+                # I valori estratti dal JSON hanno una collazione binaria: si confrontano in minuscolo.
+                query = query.where(or_(Revision.title.like(pattern), *(
+                    func.lower(func.json_unquote(func.json_extract(Revision.variants, path))).like(pattern.lower())
+                    for path in ("$[*].text", "$[*].options", "$[*].solution"))))
             return [(ref, revision) for ref, revision in await session.execute(query)]
 
-    async def exercise(self, ref_id: str) -> tuple[ContainerRef, Revision]:
+    async def exercise(self, ref_id: str) -> ArchiveExercise:
         async with self.sessions() as session:
-            ref = await self.require_ref(session, ref_id)
-            return ref, await session.get(Revision, ref.revision_id)
+            return await self.archive_exercise(session, await self.require_ref(session, ref_id))
 
     @staticmethod
     def validate_variants(variants: list[dict], kind: str = CHOICE) -> list[dict]:
@@ -768,16 +807,17 @@ class Store:
                         created_at=datetime.now(UTC).replace(tzinfo=None), kind=kind, title=title, points=points, variants=variants)
 
     async def save_exercise(self, ref_id: str | None, title: str, variants: list[dict], kind: str | None = None,
-                            points: str | None = None) -> tuple[ContainerRef, Revision]:
-        """Crea un esercizio (revisione radice e riferimento nell'archivio personale) oppure lo
-        modifica: una revisione figlia su cui si sposta soltanto questo riferimento. Il tipo si
-        sceglie alla creazione; salvare senza cambiare nulla non crea revisioni."""
+                            points: str | None = None, course_id: str | None = None) -> ArchiveExercise:
+        """Crea un esercizio (revisione radice e riferimento nell'archivio personale o, con
+        course_id, negli esercizi del corso) oppure lo modifica: una revisione figlia su cui si
+        sposta soltanto questo riferimento. Il tipo può cambiare in una nuova revisione; salvare
+        senza cambiare nulla non crea revisioni."""
         self.require_user()
         kind = exercise_kind(kind) if kind is not None else None
         async with self.sessions.begin() as session:
             if ref_id is None:
                 title, cleaned, value = self.exercise_content(title, variants, kind or CHOICE, points)
-                container = await self.personal_container(session, create=True)
+                container = await self.container_for(session, course_id, create=True)
                 revision = self.child_revision(None, kind or CHOICE, title, value, cleaned)
                 created = now()
                 ref = ContainerRef(id=new_id(), container_id=container.id, revision_id=revision.id, created_at=created, updated_at=created)
@@ -785,27 +825,47 @@ class Store:
                 session.add(revision)
                 await session.flush()
                 session.add(ref)
-                return ref, revision
+                await session.flush()
+                return await self.archive_exercise(session, ref, revision)
+            if course_id is not None:
+                raise InputError("courseId", "Il contenitore si sceglie alla creazione; per usare l'esercizio altrove collegarlo.")
             ref = await self.require_ref(session, ref_id)
             current = await session.get(Revision, ref.revision_id)
-            if kind is not None and kind != current.kind:
-                raise InputError("kind", "Il tipo di un esercizio non si può cambiare dopo la creazione.")
-            title, cleaned, value = self.exercise_content(title, variants, current.kind, points)
-            if same_content(current, current.kind, title, value, cleaned):
-                return ref, current
-            revision = self.child_revision(current, current.kind, title, value, cleaned)
+            kind = kind or current.kind
+            title, cleaned, value = self.exercise_content(title, variants, kind, points)
+            if same_content(current, kind, title, value, cleaned):
+                return await self.archive_exercise(session, ref, current)
+            revision = self.child_revision(current, kind, title, value, cleaned)
             session.add(revision)
             await session.flush()
             ref.revision_id, ref.updated_at = revision.id, now()
-            return ref, revision
+            return await self.archive_exercise(session, ref, revision)
 
-    async def delete_exercise(self, ref_id: str) -> tuple[ContainerRef, Revision]:
-        """Toglie il riferimento dall'archivio: le revisioni restano, e i compiti che le usano non cambiano."""
+    async def link_exercise(self, ref_id: str, course_id: str | None) -> ArchiveExercise:
+        """Collega l'esercizio a un altro contenitore (gli esercizi di un corso oppure, senza
+        course_id, l'archivio personale): un nuovo riferimento alla stessa revisione, senza copie.
+        Un esercizio (un albero) compare al più una volta per contenitore."""
         async with self.sessions.begin() as session:
             ref = await self.require_ref(session, ref_id)
-            revision = await session.get(Revision, ref.revision_id)
+            target = await self.container_for(session, course_id, create=True)
+            present = list(await session.scalars(select(ContainerRef.revision_id).where(ContainerRef.container_id == target.id)))
+            tree = await roots(session, {ref.revision_id, *present})
+            if tree[ref.revision_id] in {tree[revision_id] for revision_id in present}:
+                where = "negli esercizi del corso" if course_id else "nel tuo archivio"
+                raise InputError("courseId", f"L'esercizio è già {where}.", "DUPLICATE_EXERCISE")
+            created = now()
+            linked = ContainerRef(id=new_id(), container_id=target.id, revision_id=ref.revision_id, created_at=created, updated_at=created)
+            session.add(linked)
+            await session.flush()
+            return await self.archive_exercise(session, linked)
+
+    async def delete_exercise(self, ref_id: str) -> ArchiveExercise:
+        """Toglie il riferimento dal suo contenitore: le revisioni restano, e i compiti che le usano non cambiano."""
+        async with self.sessions.begin() as session:
+            ref = await self.require_ref(session, ref_id)
+            item = await self.archive_exercise(session, ref)
             await session.delete(ref)
-        return ref, revision
+        return item
 
     async def exercise_history(self, ref_id: str) -> tuple[ContainerRef, list[HistoryNode]]:
         """Albero visibile attorno al riferimento: la revisione, i suoi antenati e le discendenti
@@ -826,8 +886,7 @@ class Store:
         usage: dict[str, list[Exam]] = {}
         for revision_id, exam in await session.execute(
                 select(ExamExercise.revision_id, Exam).join(Exam, Exam.id == ExamExercise.exam_id)
-                .join(Course, Course.id == Exam.course_id)
-                .where(ExamExercise.revision_id.in_(ids), Course.owner_id == self.user_id)
+                .where(ExamExercise.revision_id.in_(ids), Exam.course_id.in_(teaching_courses(self.user_id)))
                 .order_by(Exam.created_at.desc(), Exam.id)):
             if all(exam.id != known.id for known in usage.get(revision_id, [])):
                 usage.setdefault(revision_id, []).append(exam)
@@ -883,17 +942,25 @@ class Store:
             raise InputError("examId", "Il compito ha già dei codici: eliminarli prima di modificare gli esercizi.", "EXAM_LOCKED")
 
     async def exam_items(self, session, exam_id: str) -> list[ExamItem]:
-        """Esercizi del compito con il contenuto delle loro revisioni e il riferimento
-        dell'archivio personale dello stesso albero, se c'è (il più recente)."""
+        """Esercizi del compito con il contenuto delle loro revisioni e i riferimenti dello stesso
+        albero, se ci sono (i più recenti), nell'archivio personale e negli esercizi del corso."""
         rows = list(await session.execute(select(ExamExercise, Revision).join(Revision, Revision.id == ExamExercise.revision_id)
                                           .where(ExamExercise.exam_id == exam_id).order_by(ExamExercise.position, ExamExercise.id)))
-        archive = list(await session.execute(select(ContainerRef.id, ContainerRef.revision_id).join(Container, Container.id == ContainerRef.container_id)
-                                             .where(Container.kind == PERSONAL, Container.user_id == self.user_id)
-                                             .order_by(ContainerRef.updated_at, ContainerRef.id))) if rows and self.user_id else []
-        tree = await roots(session, {revision.id for _, revision in rows} | {revision_id for _, revision_id in archive})
-        sources = {tree[revision_id]: ref_id for ref_id, revision_id in archive}
+        exam = await session.get(Exam, exam_id)
+
+        async def refs(condition):
+            if not rows or not self.user_id:
+                return []
+            return list(await session.execute(select(ContainerRef.id, ContainerRef.revision_id).join(Container, Container.id == ContainerRef.container_id)
+                                              .where(condition).order_by(ContainerRef.updated_at, ContainerRef.id)))
+        personal = await refs((Container.kind == PERSONAL) & (Container.user_id == self.user_id))
+        course = await refs((Container.kind == COURSE) & (Container.course_id == exam.course_id))
+        tree = await roots(session, {revision.id for _, revision in rows} | {revision_id for _, revision_id in personal + course})
+        sources = {tree[revision_id]: ref_id for ref_id, revision_id in personal}
+        course_sources = {tree[revision_id]: ref_id for ref_id, revision_id in course}
         return [ExamItem(item.id, item.position, item.fixed_options, revision.id, revision.title, revision.kind, revision.points,
-                         revision.variants, sources.get(tree.get(revision.id)), len(await self.newer_revisions(session, revision.id)))
+                         revision.variants, sources.get(tree.get(revision.id)), course_sources.get(tree.get(revision.id)),
+                         len(await self.newer_revisions(session, revision.id)))
                 for item, revision in rows]
 
     async def load_exam(self, session, exam: Exam) -> ExamData:
@@ -1036,16 +1103,20 @@ class Store:
             await session.flush()
             return await self.load_exam(session, exam)
 
-    async def revise_exam_exercise(self, item_id: str, title: str, variants: list[dict], points: str | None = None) -> ExamData:
+    async def revise_exam_exercise(self, item_id: str, title: str, variants: list[dict], points: str | None = None,
+                                   kind: str | None = None) -> ExamData:
         """Ritocco per il compito: una revisione figlia su cui si sposta soltanto il riferimento del
-        compito, visibile soltanto a chi vede il compito e non a chi vede l'esercizio di partenza."""
+        compito, visibile soltanto a chi vede il compito e non a chi vede l'esercizio di partenza.
+        Anche il tipo può cambiare."""
+        kind = exercise_kind(kind) if kind is not None else None
         async with self.sessions.begin() as session:
             exam, item = await self.require_exam_exercise(session, item_id)
             await self.ensure_without_codes(session, exam)
             current = await session.get(Revision, item.revision_id)
-            title, cleaned, value = self.exercise_content(title, variants, current.kind, points)
-            if not same_content(current, current.kind, title, value, cleaned):
-                revision = self.child_revision(current, current.kind, title, value, cleaned)
+            kind = kind or current.kind
+            title, cleaned, value = self.exercise_content(title, variants, kind, points)
+            if not same_content(current, kind, title, value, cleaned):
+                revision = self.child_revision(current, kind, title, value, cleaned)
                 session.add(revision)
                 await session.flush()
                 item.revision_id = revision.id

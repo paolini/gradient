@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { graphql, operations, requireSuccess } from './api';
-import type { Course, CourseTable, Exam, ExamSummary, ExerciseKind, MutationResult } from './api';
+import type { Course, CourseTable, Exam, ExamSummary, ExerciseKind, ExerciseSummary, MutationResult } from './api';
 import './style.css';
 import CsvImport from './CsvImport';
 import Dialog from './Dialog';
@@ -9,21 +9,27 @@ import { LoadError, NotFound, courseDetails, courseHref, examHref, formatDateTim
 import ExamPage from './ExamPage';
 import ScanPage from './ScanPage';
 import TablePage from './TablePage';
-import { ExerciseEditor, ExercisesPage } from './Exercises';
+import { ExerciseEditor, ExercisesPage, exercisesHref } from './Exercises';
 import ApiTokensPage from './ApiTokens';
 
 type Route = { page: 'home' } | { page: 'course'; courseId: string } | { page: 'table'; courseId: string; tableId: string }
   | { page: 'exam'; courseId: string; examId: string } | { page: 'scan'; courseId: string; examId: string; scanId: string }
-  | { page: 'exercises' } | { page: 'exercise'; exerciseId: string | null; kind: ExerciseKind } | { page: 'tokens' };
+  | { page: 'exercises'; courseId: string | null } | { page: 'exercise'; courseId: string | null; exerciseId: string | null; kind: ExerciseKind } | { page: 'tokens' };
+
+/** Pagina dell'esercizio dall'ultima parte dell'indirizzo: nuovo, nuovo-aperto o l'identificativo. */
+const exerciseRoute = (courseId: string | null, part: string): Route =>
+  ({ page: 'exercise', courseId, exerciseId: part.startsWith('nuovo') ? null : part, kind: part === 'nuovo-aperto' ? 'OPEN' : 'CHOICE' });
 
 function parseRoute(hash: string): Route {
   const parts = hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
   if (parts[0] === 'corsi' && parts[1] && parts[2] === 'tabelle' && parts[3]) return { page: 'table', courseId: parts[1], tableId: parts[3] };
   if (parts[0] === 'corsi' && parts[1] && parts[2] === 'compiti' && parts[3] && parts[4] === 'scansioni' && parts[5]) return { page: 'scan', courseId: parts[1], examId: parts[3], scanId: parts[5] };
   if (parts[0] === 'corsi' && parts[1] && parts[2] === 'compiti' && parts[3]) return { page: 'exam', courseId: parts[1], examId: parts[3] };
+  if (parts[0] === 'corsi' && parts[1] && parts[2] === 'esercizi' && parts[3]) return exerciseRoute(parts[1], parts[3]);
+  if (parts[0] === 'corsi' && parts[1] && parts[2] === 'esercizi') return { page: 'exercises', courseId: parts[1] };
   if (parts[0] === 'corsi' && parts[1]) return { page: 'course', courseId: parts[1] };
-  if (parts[0] === 'esercizi' && parts[1]) return { page: 'exercise', exerciseId: parts[1].startsWith('nuovo') ? null : parts[1], kind: parts[1] === 'nuovo-aperto' ? 'OPEN' : 'CHOICE' };
-  if (parts[0] === 'esercizi') return { page: 'exercises' };
+  if (parts[0] === 'esercizi' && parts[1]) return exerciseRoute(null, parts[1]);
+  if (parts[0] === 'esercizi') return { page: 'exercises', courseId: null };
   if (parts[0] === 'token') return { page: 'tokens' };
   return { page: 'home' };
 }
@@ -150,8 +156,9 @@ function CoursePage({ courseId }: { courseId: string }) {
   const courses = useList<Course>(operations.courses, 'courses', null, revision);
   const tables = useList<CourseTable>(operations.tables, 'courseTables', courseId, revision);
   const exams = useList<ExamSummary>(operations.exams, 'exams', courseId, revision);
+  const exercises = useList<ExerciseSummary>(operations.exercises, 'exercises', courseId, revision);
   const course = courses.items.find(item => item.id === courseId);
-  const loadError = courses.error || tables.error || exams.error;
+  const loadError = courses.error || tables.error || exams.error || exercises.error;
   if (loadError) return <><a className="back" href="#/">‹ Corsi</a><LoadError text={loadError} onRetry={() => setRevision(value => value + 1)} /></>;
   if (courses.loading) return <p role="status">Caricamento…</p>;
   if (!course) return <NotFound text="Corso non trovato." />;
@@ -171,10 +178,17 @@ function CoursePage({ courseId }: { courseId: string }) {
       <div className="section-heading"><h2>Compiti</h2>
         <button type="button" className="secondary" onClick={() => setDialog('exam')}>+ Nuovo compito</button></div>
       {exams.loading ? <p role="status">Caricamento…</p> : !exams.items.length
-        ? <p className="muted-text">Nessun compito. Un compito raccoglie esercizi dall'archivio e genera i codici per i fogli.</p>
+        ? <p className="muted-text">Nessun compito. Un compito raccoglie esercizi del corso o dell'archivio e genera i codici per i fogli.</p>
         : <ul className="link-list">{exams.items.map(exam => <li key={exam.id}><a href={examHref(courseId, exam.id)}>
             <strong>{exam.title}</strong>
             <span>{exam.exerciseCount} esercizi · {exam.codeCount} codici · {formatDateTime(exam.updatedAt)}</span><span aria-hidden="true">›</span></a></li>)}</ul>}
+    </section>
+    <section className="course-section">
+      <h2>Esercizi del corso</h2>
+      <ul className="link-list"><li><a href={exercisesHref(courseId)}>
+        <strong>Proposte di esercizi</strong>
+        <span>{exercises.loading ? 'Caricamento…' : exercises.items.length === 1 ? '1 esercizio' : `${exercises.items.length} esercizi`} · da cui scegliere per i compiti del corso</span>
+        <span aria-hidden="true">›</span></a></li></ul>
     </section>
     {dialog === 'table' && <Dialog title="Nuova tabella" onClose={() => setDialog('')}>
       <TableForm courseId={courseId} onCreated={table => { window.location.hash = tableHref(courseId, table.id); }} />
@@ -196,8 +210,8 @@ export default function App() {
     {route.page === 'table' && <TablePage key={route.tableId} courseId={route.courseId} tableId={route.tableId} />}
     {route.page === 'exam' && <ExamPage key={route.examId} courseId={route.courseId} examId={route.examId} />}
     {route.page === 'scan' && <ScanPage key={route.scanId} courseId={route.courseId} examId={route.examId} scanId={route.scanId} />}
-    {route.page === 'exercises' && <ExercisesPage />}
+    {route.page === 'exercises' && <ExercisesPage key={route.courseId ?? 'personal'} courseId={route.courseId} />}
     {route.page === 'tokens' && <ApiTokensPage />}
-    {route.page === 'exercise' && <ExerciseEditor key={route.exerciseId ?? `nuovo-${route.kind}`} exerciseId={route.exerciseId} newKind={route.kind} />}
+    {route.page === 'exercise' && <ExerciseEditor key={`${route.courseId}-${route.exerciseId ?? `nuovo-${route.kind}`}`} exerciseId={route.exerciseId} newKind={route.kind} courseId={route.courseId} />}
   </main>;
 }

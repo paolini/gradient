@@ -1,19 +1,22 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { graphql, operations, requireSuccess } from './api';
-import type { Exercise, ExerciseKind, ExerciseRevision, ExerciseSummary, ExerciseVariant, MutationResult, TypstIssue, TypstPreview } from './api';
-import { LoadError, NotFound, examHref, formatDateTime, message, Required, RequiredLegend } from './common';
+import type { Course, Exercise, ExerciseKind, ExerciseRevision, ExerciseSummary, ExerciseVariant, MutationResult, TypstIssue, TypstPreview } from './api';
+import Dialog from './Dialog';
+import { LoadError, NotFound, courseDetails, courseHref, examHref, formatDateTime, message, Required, RequiredLegend, useList } from './common';
 
 const LETTERS = 'ABCDEFGHIJ';
 const MAX_OPTIONS = 10;
 // Dopo la creazione l'editor viene ricreato con il nuovo indirizzo: la conferma passa da qui.
 let justCreated: string | null = null;
 
-export const exerciseHref = (id: string) => `#/esercizi/${encodeURIComponent(id)}`;
+/** Elenco degli esercizi di un corso oppure, senza corso, dell'archivio personale. */
+export const exercisesHref = (courseId?: string | null) => courseId ? `${courseHref(courseId)}/esercizi` : '#/esercizi';
+export const exerciseHref = (id: string, courseId?: string | null) => `${exercisesHref(courseId)}/${encodeURIComponent(id)}`;
 export const KIND_NAMES: Record<ExerciseKind, string> = { CHOICE: 'Risposta multipla', OPEN: 'Risposta aperta' };
 export const pointsText = (points: string) => points === '1' ? '1 punto' : `${points} punti`;
 
-export function ExercisesPage() {
+export function ExercisesPage({ courseId = null }: { courseId?: string | null }) {
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
   const [kind, setKind] = useState<ExerciseKind | ''>('');
@@ -28,18 +31,25 @@ export function ExercisesPage() {
   useEffect(() => {
     let active = true;
     setState(current => ({ ...current, loading: true, error: '' }));
-    graphql<{ exercises: ExerciseSummary[] }>(operations.exercises, { search: query || null, kind: kind || null }).then(
+    graphql<{ exercises: ExerciseSummary[] }>(operations.exercises, { search: query || null, kind: kind || null, courseId }).then(
       data => { if (active) setState({ items: data.exercises, loading: false, error: '' }); },
       failure => { if (active) setState({ items: [], loading: false, error: message(failure, 'Caricamento non riuscito.') }); },
     );
     return () => { active = false; };
-  }, [query, kind, revision]);
+  }, [query, kind, revision, courseId]);
   const filtered = Boolean(query || kind);
+  const courses = useList<Course>(operations.courses, 'courses', null, 0);
+  const course = courseId ? courses.items.find(item => item.id === courseId) : undefined;
+  if (courseId && !courses.loading && !courses.error && !course) return <NotFound text="Corso non trovato." />;
+  const base = exercisesHref(courseId);
 
   return <>
-    <div className="page-heading"><div><h1>Esercizi</h1><p>Archivio personale degli esercizi a risposta multipla e a risposta aperta, utilizzabile in tutti i tuoi corsi.</p></div>
-      <div className="actions"><a className="button secondary" href="#/esercizi/nuovo-aperto">+ Risposta aperta</a>
-        <a className="button" href="#/esercizi/nuovo">+ Risposta multipla</a></div></div>
+    {courseId && <a className="back" href={courseHref(courseId)}>‹ {course?.name ?? 'Corso'}</a>}
+    <div className="page-heading"><div>{courseId
+      ? <><h1>Esercizi del corso</h1><p>{course ? `${course.name} · ${courseDetails(course)}. ` : ''}Proposte di esercizi da cui scegliere per i compiti del corso, accessibili a chi vi insegna.</p></>
+      : <><h1>Esercizi</h1><p>Archivio personale degli esercizi a risposta multipla e a risposta aperta, utilizzabile in tutti i tuoi corsi.</p></>}</div>
+      <div className="actions"><a className="button secondary" href={`${base}/nuovo-aperto`}>+ Risposta aperta</a>
+        <a className="button" href={`${base}/nuovo`}>+ Risposta multipla</a></div></div>
     <div className="search-row">
       <label className="search">Cerca<input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Titolo, testo, risposte o soluzione" /></label>
       <label>Tipo<select value={kind} onChange={event => setKind(event.target.value as ExerciseKind | '')}>
@@ -49,8 +59,8 @@ export function ExercisesPage() {
     {state.error && <LoadError text={state.error} onRetry={() => setRevision(value => value + 1)} />}
     {state.loading && !state.items.length ? <p role="status">Caricamento…</p>
       : !state.items.length && !state.error
-        ? <div className="empty-state"><p>{filtered ? 'Nessun esercizio corrisponde alla ricerca.' : 'L\'archivio è vuoto.'}</p>{!filtered && <a className="button" href="#/esercizi/nuovo">Scrivi il primo esercizio</a>}</div>
-        : <section><ul className="link-list">{state.items.map(item => <li key={item.id}><a href={exerciseHref(item.id)}>
+        ? <div className="empty-state"><p>{filtered ? 'Nessun esercizio corrisponde alla ricerca.' : courseId ? 'Il corso non ha ancora esercizi. Puoi scriverne di nuovi o collegare quelli del tuo archivio.' : 'L\'archivio è vuoto.'}</p>{!filtered && <a className="button" href={`${base}/nuovo`}>Scrivi il primo esercizio</a>}</div>
+        : <section><ul className="link-list">{state.items.map(item => <li key={item.id}><a href={exerciseHref(item.id, courseId)}>
             <strong>{item.title}</strong>
             <span>{KIND_NAMES[item.kind]}{item.points ? ` · ${pointsText(item.points)}` : ''} · {item.variantCount === 1 ? '1 variante' : `${item.variantCount} varianti`} · {formatDateTime(item.updatedAt)}</span>
             <span aria-hidden="true">›</span></a></li>)}</ul></section>}
@@ -60,6 +70,34 @@ export function ExercisesPage() {
 export const emptyVariant = (kind: ExerciseKind): ExerciseVariant => kind === 'OPEN'
   ? { text: '', options: [], correct: null, solution: '' }
   : { text: '', options: ['', '', '', ''], correct: 0, solution: null };
+
+/** Varianti adattate a un altro tipo: il testo resta, risposte o soluzione si azzerano. */
+export function convertVariants(variants: ExerciseVariant[], kind: ExerciseKind): ExerciseVariant[] {
+  return variants.map(variant => kind === 'OPEN'
+    ? { text: variant.text, options: [], correct: null, solution: '' }
+    : { text: variant.text, options: ['', '', '', ''], correct: 0, solution: null });
+}
+
+/** Contenuto che il cambio di tipo farebbe perdere, per chiedere conferma. */
+function lostByConversion(variants: ExerciseVariant[], kind: ExerciseKind): string {
+  if (kind === 'OPEN') return variants.some(variant => variant.options.some(option => option.trim())) ? 'le risposte' : '';
+  return variants.some(variant => (variant.solution ?? '').trim()) ? 'le soluzioni' : '';
+}
+
+/** Scelta del tipo di esercizio; cambiarlo adatta le varianti, previa conferma se si perde del contenuto. */
+export function KindSelect({ kind, variants, disabled, onChange }: {
+  kind: ExerciseKind; variants: ExerciseVariant[]; disabled?: boolean; onChange: (kind: ExerciseKind, variants: ExerciseVariant[]) => void;
+}) {
+  function choose(next: ExerciseKind) {
+    if (next === kind) return;
+    const lost = lostByConversion(variants, next);
+    if (lost && !window.confirm(`Passando a ${KIND_NAMES[next].toLowerCase()} si perdono ${lost} di tutte le varianti; il testo resta. Continuare?`)) return;
+    onChange(next, convertVariants(variants, next));
+  }
+  return <label>Tipo<select value={kind} disabled={disabled} onChange={event => choose(event.target.value as ExerciseKind)}>
+    <option value="CHOICE">{KIND_NAMES.CHOICE}</option><option value="OPEN">{KIND_NAMES.OPEN}</option>
+  </select></label>;
+}
 
 /** Errori dei campi senza quelli del campo indicato e dei suoi sottocampi, che l'utente sta correggendo. */
 export function withoutErrors(errors: Record<string, string>, field: string): Record<string, string> {
@@ -209,7 +247,7 @@ export function RevisionList({ revisions, currentId, currentLabel, action, busy,
   })}</ol>;
 }
 
-function History({ exerciseId, currentId }: { exerciseId: string; currentId: string }) {
+function History({ exerciseId, currentId, currentLabel }: { exerciseId: string; currentId: string; currentLabel: string }) {
   const [revisions, setRevisions] = useState<ExerciseRevision[] | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
@@ -224,18 +262,55 @@ function History({ exerciseId, currentId }: { exerciseId: string; currentId: str
     <h2>Versioni</h2>
     <p className="hint">Ogni salvataggio con modifiche crea una nuova versione; le precedenti restano disponibili ai compiti che le usano. Sono elencate anche le versioni ricavate nei tuoi compiti.</p>
     {error && <p role="alert" className="error">{error}</p>}
-    {revisions === null ? !error && <p role="status">Caricamento…</p> : <RevisionList revisions={revisions} currentId={currentId} currentLabel="nell'archivio" />}
+    {revisions === null ? !error && <p role="status">Caricamento…</p> : <RevisionList revisions={revisions} currentId={currentId} currentLabel={currentLabel} />}
   </section>;
 }
 
-export function ExerciseEditor({ exerciseId, newKind = 'CHOICE' }: { exerciseId: string | null; newKind?: ExerciseKind }) {
+/** Collega l'esercizio a un altro contenitore: l'archivio personale o gli esercizi di un altro corso. */
+function LinkDialog({ exercise, onClose }: { exercise: Exercise; onClose: () => void }) {
+  const courses = useList<Course>(operations.courses, 'courses', null, 0);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  const [linked, setLinked] = useState<{ href: string; label: string } | null>(null);
+  const targets: { courseId: string | null; label: string }[] = [
+    ...(exercise.courseId ? [{ courseId: null, label: 'Il tuo archivio personale' }] : []),
+    ...courses.items.filter(course => course.id !== exercise.courseId).map(course => ({ courseId: course.id, label: `${course.name} · ${courseDetails(course)}` })),
+  ];
+  async function link(courseId: string | null, label: string) {
+    setPending(true); setError('');
+    try {
+      const data = await graphql<{ linkExercise: MutationResult<{ exercise: Exercise | null }> }>(operations.linkExercise, { input: { id: exercise.id, courseId } });
+      const result = requireSuccess(data.linkExercise);
+      if (!result.exercise) throw new Error('Esercizio non restituito dal server.');
+      setLinked({ href: exerciseHref(result.exercise.id, courseId), label });
+    } catch (failure) { setError(message(failure, 'Collegamento non riuscito.')); }
+    finally { setPending(false); }
+  }
+  return <Dialog title={`Collega «${exercise.title}»`} onClose={() => { if (!pending) onClose(); }}>
+    <p className="hint">L'esercizio viene aggiunto alla destinazione senza copiarlo. Da lì in poi le modifiche fatte in un posto creano una nuova versione soltanto lì; le altre versioni restano consultabili nell'elenco delle versioni.</p>
+    {error && <p role="alert" className="error">{error}</p>}
+    {linked ? <p role="status">Collegato a {linked.label}. <a href={linked.href}>Apri ›</a></p>
+      : courses.loading ? <p role="status">Caricamento…</p>
+        : courses.error ? <p role="alert" className="error">{courses.error}</p>
+          : !targets.length ? <p className="muted-text">Non ci sono altri corsi a cui collegarlo.</p>
+            : <ul className="pick-list">{targets.map(target => <li key={target.courseId ?? 'personal'}>
+                <button type="button" className="secondary" disabled={pending} onClick={() => void link(target.courseId, target.label)}>{target.label}</button></li>)}</ul>}
+    <div className="dialog-actions"><button type="button" className="secondary" disabled={pending} onClick={onClose}>Chiudi</button></div>
+  </Dialog>;
+}
+
+export function ExerciseEditor({ exerciseId, newKind = 'CHOICE', courseId = null }: { exerciseId: string | null; newKind?: ExerciseKind; courseId?: string | null }) {
   const [loaded, setLoaded] = useState<Exercise | null>(null);
   const [loadError, setLoadError] = useState('');
   const [notFound, setNotFound] = useState(false);
   const [title, setTitle] = useState('');
   const [points, setPoints] = useState('');
   const [variants, setVariants] = useState<ExerciseVariant[]>(exerciseId ? [] : [emptyVariant(newKind)]);
-  const kind: ExerciseKind = loaded?.kind ?? newKind;
+  const [kind, setKind] = useState<ExerciseKind>(newKind);
+  const [linking, setLinking] = useState(false);
+  // Il contenitore è quello dell'esercizio caricato; per un nuovo esercizio quello dell'indirizzo.
+  const container = exerciseId ? loaded?.courseId ?? null : courseId;
+  const listHref = exercisesHref(container);
   const [dirty, setDirty] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
@@ -253,7 +328,7 @@ export function ExerciseEditor({ exerciseId, newKind = 'CHOICE' }: { exerciseId:
     graphql<{ exercise: Exercise }>(operations.exercise, { id: exerciseId }).then(
       data => {
         if (!active) return;
-        setLoaded(data.exercise); setTitle(data.exercise.title); setPoints(data.exercise.points ?? '');
+        setLoaded(data.exercise); setTitle(data.exercise.title); setPoints(data.exercise.points ?? ''); setKind(data.exercise.kind);
         setVariants(data.exercise.variants.map(({ text, options, correct, solution }) => ({ text, options, correct, solution })));
         setDirty(false);
       },
@@ -284,7 +359,7 @@ export function ExerciseEditor({ exerciseId, newKind = 'CHOICE' }: { exerciseId:
     event.preventDefault();
     setPending(true); setError(''); setErrors({}); setNotice('');
     try {
-      const input = { id: exerciseId, title, variants, kind, points: kind === 'OPEN' ? points : null };
+      const input = { id: exerciseId, title, variants, kind, points: kind === 'OPEN' ? points : null, courseId: exerciseId ? null : courseId };
       const data = await graphql<{ saveExercise: MutationResult<{ exercise: Exercise | null }> }>(operations.saveExercise, { input });
       const result = data.saveExercise;
       if (result.errors.length) {
@@ -295,38 +370,41 @@ export function ExerciseEditor({ exerciseId, newKind = 'CHOICE' }: { exerciseId:
       if (!result.exercise) throw new Error('Esercizio non restituito dal server.');
       setDirty(false);
       setNotice('Esercizio salvato.');
-      if (!exerciseId) { justCreated = result.exercise.id; window.location.replace(exerciseHref(result.exercise.id)); }
-      else { setLoaded(result.exercise); setTitle(result.exercise.title); setPoints(result.exercise.points ?? ''); }
+      if (!exerciseId) { justCreated = result.exercise.id; window.location.replace(exerciseHref(result.exercise.id, result.exercise.courseId)); }
+      else { setLoaded(result.exercise); setTitle(result.exercise.title); setPoints(result.exercise.points ?? ''); setKind(result.exercise.kind); }
     } catch (failure) { setError(message(failure, 'Salvataggio non riuscito.')); }
     finally { setPending(false); }
   }
 
   async function remove() {
-    if (!exerciseId || !window.confirm(`Togliere l'esercizio «${loaded?.title ?? title}» dall'archivio? Le sue versioni restano disponibili ai compiti che le usano, che non cambiano.`)) return;
+    if (!exerciseId || !window.confirm(`Togliere l'esercizio «${loaded?.title ?? title}» ${container ? 'dagli esercizi del corso' : 'dall\'archivio'}? Le sue versioni restano disponibili ai compiti che le usano, che non cambiano.`)) return;
     setPending(true); setError('');
     try {
       const data = await graphql<{ deleteExercise: MutationResult<object> }>(operations.deleteExercise, { id: exerciseId });
       requireSuccess(data.deleteExercise);
       setDirty(false);
-      window.location.hash = '#/esercizi';
+      window.location.hash = listHref;
     } catch (failure) { setError(message(failure, 'Eliminazione non riuscita.')); setPending(false); }
   }
 
   const EditorFor = kind === 'OPEN' ? OpenVariantEditor : VariantEditor;
   if (notFound) return <NotFound text="Esercizio non trovato." />;
-  if (loadError) return <><a className="back" href="#/esercizi">‹ Esercizi</a><LoadError text={loadError} onRetry={() => setRevision(value => value + 1)} /></>;
+  if (loadError) return <><a className="back" href={exercisesHref(courseId)}>‹ Esercizi</a><LoadError text={loadError} onRetry={() => setRevision(value => value + 1)} /></>;
   if (exerciseId && !loaded) return <p role="status">Caricamento…</p>;
 
   return <form onSubmit={save} className="exercise-editor">
-    <a className="back" href="#/esercizi" onClick={leave}>‹ Esercizi</a>
+    <a className="back" href={listHref} onClick={leave}>‹ {container ? 'Esercizi del corso' : 'Esercizi'}</a>
     <div className="page-heading"><div><h1>{exerciseId ? title || 'Esercizio' : `Nuovo esercizio a ${kind === 'OPEN' ? 'risposta aperta' : 'risposta multipla'}`}</h1>
-      <p className="kind-label">{KIND_NAMES[kind]}</p>
+      <p className="kind-label">{KIND_NAMES[kind]}{container ? ' · esercizio del corso' : ' · archivio personale'}</p>
       <p>Testi in <a href="https://typst.app/docs/reference/math/" target="_blank" rel="noreferrer">Typst</a>: formule tra <code>$…$</code>, per esempio <code>$sqrt(2)$</code>, <code>$integral_0^1 f(x) dif x$</code>. Pacchetti disponibili: <code>@preview/cetz:0.5.3</code>, <code>@preview/cetz-plot:0.1.4</code>.</p></div></div>
     <RequiredLegend />
     <div className="title-row">
       <label><span>Titolo<Required /></span><input value={title} onChange={event => { setTitle(event.target.value); edited('title'); }} required maxLength={200} autoFocus={!exerciseId} className={errors.title ? 'invalid' : undefined} /></label>
+      <KindSelect kind={kind} variants={variants} disabled={pending} onChange={(next, converted) => {
+        setKind(next); setVariants(converted); if (next === 'CHOICE') setPoints(''); edited('variants'); }} />
       {kind === 'OPEN' && <label>Punteggio massimo<input value={points} onChange={event => { setPoints(event.target.value); edited('points'); }} inputMode="decimal" className={errors.points ? 'invalid' : undefined} /></label>}
     </div>
+    {loaded && kind !== loaded.kind && <p className="hint">Al salvataggio il cambio di tipo crea una nuova versione; le precedenti restano ai compiti che le usano.</p>}
     {variants.map((variant, index) => <EditorFor key={index} variant={variant} index={index} count={variants.length} errors={errors}
       onChange={next => change(variants.map((item, current) => current === index ? next : item), `variants.${index}`)}
       onDuplicate={() => change([...variants.slice(0, index + 1), { ...variant, options: [...variant.options] }, ...variants.slice(index + 1)])}
@@ -336,9 +414,11 @@ export function ExerciseEditor({ exerciseId, newKind = 'CHOICE' }: { exerciseId:
       {error && <p role="alert" className="error">{error}</p>}
       <span role="status" className="notice">{pending ? 'Salvataggio…' : notice || (dirty ? 'Modifiche non salvate' : '')}</span>
       <span className="spacer" />
-      {exerciseId && <button type="button" className="secondary danger" disabled={pending} onClick={() => void remove()}>Togli dall'archivio</button>}
+      {exerciseId && loaded && <button type="button" className="secondary" disabled={pending} onClick={() => setLinking(true)}>Collega…</button>}
+      {exerciseId && <button type="button" className="secondary danger" disabled={pending} onClick={() => void remove()}>{container ? 'Togli dal corso' : 'Togli dall\'archivio'}</button>}
       <button disabled={pending}>Salva esercizio</button>
     </div>
-    {exerciseId && loaded && <History exerciseId={exerciseId} currentId={loaded.revisionId} />}
+    {exerciseId && loaded && <History exerciseId={exerciseId} currentId={loaded.revisionId} currentLabel={container ? 'nel corso' : 'nell\'archivio'} />}
+    {linking && loaded && <LinkDialog exercise={loaded} onClose={() => setLinking(false)} />}
   </form>;
 }
