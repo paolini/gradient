@@ -165,7 +165,7 @@ label.search { max-width: 420px; }
 code { font-family: "DejaVu Sans Mono", ui-monospace, monospace; font-size: .92em; background: #e9efed; padding: 1px 4px; border-radius: 4px; }
 textarea { font: inherit; width: 100%; padding: 10px; border: 1px solid #b8c8c2; border-radius: 6px; resize: vertical; color: inherit; background: white; }
 textarea:focus { outline: 3px solid #8ec9b6; outline-offset: 2px; }
-textarea.typst { font-family: "DejaVu Sans Mono", ui-monospace, monospace; font-size: 13px; line-height: 1.45; }
+textarea.typst, textarea.notes { font-family: "DejaVu Sans Mono", ui-monospace, monospace; font-size: 13px; line-height: 1.45; }
 .invalid, textarea.invalid, input.invalid { border-color: #c4502e; background: #fffaf8; }
 .exercise-editor { padding-bottom: 90px; }
 .variant { margin-bottom: 20px; }

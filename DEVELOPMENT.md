@@ -109,6 +109,7 @@ Gli errori operativi riconosciuti sono intercettati e producono un solo messaggi
 - `0013`: storico (`history`) con stato precedente in JSON, data, utente, azione (`update` o `delete`), tabella MariaDB di provenienza (`source`), chiave del record (`record_id`, per le celle `row_id:column_id`), corso e tabella del corso. Senza chiavi esterne, perché le voci sopravvivono ai record eliminati.
 - `0014`, `0015`: esercizi a risposta aperta e revisioni con contenitori (vedi «Revisioni degli esercizi»).
 - `0016`: docenti del corso (`course_teachers`, chiave corso e utente) e inviti monouso (`course_invitations`, hash univoco del segreto, scadenza), eliminati in cascata con il corso; il proprietario di ogni corso diventa il primo docente e `courses.owner_id` viene rimossa. Il downgrade ripristina come proprietario il primo docente aggiunto.
+- `0017`: note del corso (`courses.notes`, testo facoltativo), lette e scritte con `courseNotes` e `updateCourseNotes` e non esposte dal tipo `Course`, per non mostrarle nell'anteprima degli inviti.
 
 ### Storico
 

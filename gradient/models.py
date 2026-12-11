@@ -27,6 +27,8 @@ class Course(Base):
     name: Mapped[str] = mapped_column(String(200))
     academic_year: Mapped[str] = mapped_column(String(9))
     degree_program: Mapped[str | None] = mapped_column(String(200))
+    # Testo libero visibile soltanto ai docenti del corso (per ora, per esempio, le email dei tutor).
+    notes: Mapped[str | None] = mapped_column(Text)
 
 
 class CourseTeacher(Base):

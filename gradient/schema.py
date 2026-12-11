@@ -211,6 +211,12 @@ class CourseResult:
 
 
 @strawberry.type
+class CourseNotesResult:
+    notes: str | None = None
+    errors: list[FieldError] = strawberry.field(default_factory=list)
+
+
+@strawberry.type
 class TableResult:
     table: CourseTable | None = None
     errors: list[FieldError] = strawberry.field(default_factory=list)
@@ -1032,6 +1038,10 @@ class Query:
     async def courses(self, info: Info) -> list[Course]:
         return [course_type(row) for row in await execute(info.context["store"].courses())]
 
+    @strawberry.field(description="Note libere del corso, visibili soltanto ai docenti; stringa vuota se assenti.")
+    async def course_notes(self, info: Info, course_id: strawberry.ID) -> str:
+        return await execute(info.context["store"].course_notes(str(course_id)))
+
     @strawberry.field
     async def course_teachers(self, info: Info, course_id: strawberry.ID) -> list[CourseTeacher]:
         me = info.context["user"].id
@@ -1190,6 +1200,10 @@ class Mutation:
     async def delete_course(self, info: Info, id: strawberry.ID) -> CourseResult:
         require_browser_session(info, TEACHERS_FROM_BROWSER)
         return await mutate(info.context["store"].delete_course(str(id)), CourseResult, "course", course_type)
+
+    @strawberry.mutation(description="Sostituisce le note del corso; il testo non viene interpretato.")
+    async def update_course_notes(self, info: Info, course_id: strawberry.ID, notes: str) -> CourseNotesResult:
+        return await mutate(info.context["store"].update_course_notes(str(course_id), notes), CourseNotesResult, "notes", lambda value: value)
 
     @strawberry.mutation
     async def create_table(self, info: Info, input: CreateTableInput) -> TableResult:

@@ -89,6 +89,11 @@ type CourseInvitationResult {
   errors: [FieldError!]!
 }
 
+type CourseNotesResult {
+  notes: String
+  errors: [FieldError!]!
+}
+
 type CourseResult {
   course: Course
   errors: [FieldError!]!
@@ -615,6 +620,9 @@ type Mutation {
   Elimina il corso con tabelle, compiti ed esercizi del corso; consentito soltanto all'ultimo docente.
   """
   deleteCourse(id: ID!): CourseResult!
+
+  """Sostituisce le note del corso; il testo non viene interpretato."""
+  updateCourseNotes(courseId: ID!, notes: String!): CourseNotesResult!
   createTable(input: CreateTableInput!): TableResult!
 
   """
@@ -712,6 +720,11 @@ input PreviewCsvInput {
 type Query {
   me: User!
   courses: [Course!]!
+
+  """
+  Note libere del corso, visibili soltanto ai docenti; stringa vuota se assenti.
+  """
+  courseNotes(courseId: ID!): String!
   courseTeachers(courseId: ID!): [CourseTeacher!]!
   courseInvitations(courseId: ID!): [CourseInvitation!]!
 

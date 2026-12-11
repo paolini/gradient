@@ -42,6 +42,7 @@ MAX_ANONYMOUS_CODES = 500
 MAX_EXAM_MINUTES = 1440
 INVITATION_DAYS = 7
 MAX_PENDING_INVITATIONS = 20
+MAX_COURSE_NOTES = 10000
 DEFAULT_POINTS = (Decimal(1), Decimal(0), Decimal(0))
 # Modelli di stampa: a4 risposta multipla, a3 due esercizi aperti a libretto.
 EXAM_TEMPLATES = ("a4", "a3")
@@ -269,6 +270,25 @@ class Store:
             # Chi crea il corso ne è il primo docente.
             session.add(CourseTeacher(course_id=course.id, user_id=self.user_id, created_at=now()))
         return course
+
+    async def course_notes(self, course_id: str) -> str:
+        course_id = identifier(course_id, "courseId")
+        async with self.sessions() as session:
+            course = await self.require(session, Course, course_id, "courseId")
+            return course.notes or ""
+
+    async def update_course_notes(self, course_id: str, notes: str) -> str:
+        """Testo libero, salvato com'è senza interpretarlo; un testo vuoto cancella le note."""
+        course_id = identifier(course_id, "courseId")
+        notes = notes.replace("\r\n", "\n")
+        if len(notes) > MAX_COURSE_NOTES:
+            raise InputError("notes", f"Inserire al massimo {MAX_COURSE_NOTES} caratteri.")
+        async with self.sessions.begin() as session:
+            course = await self.require(session, Course, course_id, "courseId")
+            value = notes if notes.strip() else None
+            if course.notes != value:
+                course.notes = value
+        return value or ""
 
     # Docenti del corso e inviti
 
