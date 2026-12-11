@@ -135,6 +135,7 @@ def test_open_exercises_follow_in_exam_order_and_have_no_key():
 
 
 def test_open_a3_booklet_pdf_and_overflow():
+    import numpy as np
     import pypdfium2
     from gradient.exams import PrintSheet, open_print_document
     from gradient.typst_render import OPEN_TEMPLATE, render_exam_pdf
@@ -149,7 +150,15 @@ def test_open_a3_booklet_pdf_and_overflow():
     # Due fogli A3 orizzontali per studente: fronte (4|1) e retro (2|3).
     assert summary == [] and bubbles == [] and len(document) == 4
     assert round(document[0].get_width() / 72 * 25.4) == 420 and round(document[0].get_height() / 72 * 25.4) == 297
-    data, files, _ = open_print_document("Analisi", "Scritto", "", "", pair, titles, {}, sheets[:1], paper="a4")
+    # Retro capovolto: il retro è lo stesso ruotato di 180°, il fronte non cambia.
+    data, files, _ = open_print_document("Analisi", "Scritto", "15/01/2027", "Istruzioni.", pair, titles, {"x": "8", "y": None}, sheets, duration=90, flip_back=True)
+    flipped = pypdfium2.PdfDocument(render_exam_pdf(data, files, OPEN_TEMPLATE)[0])
+    image = lambda doc, index: np.asarray(doc[index].render(scale=0.5, grayscale=True).to_pil().convert("L"), dtype=np.int16)
+    assert np.abs(image(flipped, 0) - image(document, 0)).mean() < 0.5
+    rotated = np.abs(image(flipped, 1) - image(document, 1)[::-1, ::-1]).mean()
+    assert rotated < np.abs(image(flipped, 1) - image(document, 1)).mean() / 5
+    data, files, _ = open_print_document("Analisi", "Scritto", "", "", pair, titles, {}, sheets[:1], paper="a4", flip_back=True)
+    assert '"flip_back": false' in data
     document = pypdfium2.PdfDocument(render_exam_pdf(data, files, OPEN_TEMPLATE)[0])
     assert len(document) == 4 and round(document[0].get_width() / 72 * 25.4) == 210
     long = [ExerciseCopy("x", [{"text": "Testo molto lungo. " * 1500, "options": [], "correct": None}], False, "open"), OPEN_EXERCISES[2]]

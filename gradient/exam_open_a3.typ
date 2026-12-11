@@ -94,7 +94,9 @@
     // Fronte: 4 a sinistra e 1 a destra; retro: 2 a sinistra e 3 a destra.
     grid(columns: 2, pages.at(3), pages.at(0))
     pagebreak()
-    grid(columns: 2, pages.at(1), pages.at(2))
+    // Retro capovolto, per le stampanti che ignorano il lato di rilegatura del fronte-retro.
+    let back = grid(columns: 2, pages.at(1), pages.at(2))
+    if data.flip_back { rotate(180deg, back) } else { back }
   } else {
     pages.join(pagebreak())
   }

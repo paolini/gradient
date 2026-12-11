@@ -58,7 +58,7 @@ class Prepared:
     open: bool
 
 
-def prepare(course, data, paper: str) -> Prepared | JSONResponse:
+def prepare(course, data, paper: str, flip_back: bool = False) -> Prepared | JSONResponse:
     """Dati e frammenti del modello del compito, oppure l'errore da restituire."""
     date = data.exam.date.strftime("%d/%m/%Y") if data.exam.date else ""
     heading = f"{course.name} · {course.academic_year}"
@@ -78,7 +78,7 @@ def prepare(course, data, paper: str) -> Prepared | JSONResponse:
         document, files, labels = open_print_document(
             heading, data.exam.title, date, data.exam.header or "", exercises, titles,
             {item.id: format_decimal(item.points) if item.points is not None else None for item in data.exercises},
-            sheets, duration=data.exam.duration_minutes, paper=paper)
+            sheets, duration=data.exam.duration_minutes, paper=paper, flip_back=flip_back)
         return Prepared(data.exam.title, document, files, labels, OPEN_TEMPLATE, True)
     if not data.codes:
         return problem("Il compito non ha codici: generarli prima di stampare.", "NO_CODES")
@@ -105,13 +105,14 @@ async def load(exam_id: str, request: Request, user):
 
 
 @router.get("/exams/{exam_id}/pdf", include_in_schema=False)
-async def exam_pdf(exam_id: str, request: Request, paper: str = "a3", user=Depends(require_user)):
-    """paper vale soltanto per il modello A3: a3 (fogli già imposti) oppure a4 (pagine in ordine)."""
+async def exam_pdf(exam_id: str, request: Request, paper: str = "a3", flip_back: bool = False, user=Depends(require_user)):
+    """paper vale soltanto per il modello A3: a3 (fogli già imposti) oppure a4 (pagine in ordine);
+    flip_back, soltanto con a3, ruota di 180° il retro dei fogli."""
     loaded = await load(exam_id, request, user)
     if isinstance(loaded, JSONResponse):
         return loaded
     store, course, data = loaded
-    prepared = prepare(course, data, paper)
+    prepared = prepare(course, data, paper, flip_back)
     if isinstance(prepared, JSONResponse):
         return prepared
     try:
@@ -154,13 +155,13 @@ Gradient: i fogli stampati da questo sorgente modificato potrebbero non essere l
 
 
 @router.get("/exams/{exam_id}/typst", include_in_schema=False)
-async def exam_typst(exam_id: str, request: Request, paper: str = "a3", user=Depends(require_user)):
+async def exam_typst(exam_id: str, request: Request, paper: str = "a3", flip_back: bool = False, user=Depends(require_user)):
     """Sorgente Typst del PDF in uno ZIP compilabile con typst compile main.typ; non registra stampe."""
     loaded = await load(exam_id, request, user)
     if isinstance(loaded, JSONResponse):
         return loaded
     _, course, data = loaded
-    prepared = prepare(course, data, paper)
+    prepared = prepare(course, data, paper, flip_back)
     if isinstance(prepared, JSONResponse):
         return prepared
     buffer = io.BytesIO()
