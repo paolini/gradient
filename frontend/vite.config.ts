@@ -16,6 +16,6 @@ export default defineConfig({
   define: { __APP_VERSION__: JSON.stringify(projectVersion()) },
   server: {
     host: '127.0.0.1',
-    proxy: { '/auth': 'http://127.0.0.1:8000', '/graphql': 'http://127.0.0.1:8000', '/exams': 'http://127.0.0.1:8000' },
+    proxy: { '/auth': 'http://127.0.0.1:8000', '/graphql': 'http://127.0.0.1:8000', '/exams': 'http://127.0.0.1:8000', '^/r/': 'http://127.0.0.1:8000' },
   },
 });

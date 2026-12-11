@@ -21,6 +21,7 @@ Sono implementati:
 - archivio personale degli esercizi a risposta multipla e a risposta aperta, con varianti, testi Typst, risposta corretta o soluzione, punteggio degli esercizi aperti, ricerca e anteprima;
 - esercizi del corso: proposte di esercizi da cui scegliere per i compiti del corso, accessibili a chi insegna nel corso, con le stesse funzioni dell'archivio personale;
 - preparazione dei compiti a risposta multipla nel corso, con esercizi copiati dall'archivio, schema di punteggio e generazione dei codici compito, personali o anonimi, con chiave di correzione, e stampa in PDF con un foglio per codice;
+- link pubblico, attivabile dal docente, con le risposte giuste di ogni codice compito;
 - compiti con due esercizi a risposta aperta, stampati su un A3 fronte-retro piegato a libretto, con codici facoltativi;
 - token API personali per l'accesso programmatico a GraphQL, con permessi completi o in sola lettura;
 - storico delle modifiche e delle eliminazioni nelle tabelle dei corsi, memorizzato nel database e non ancora consultabile dall'interfaccia.
@@ -46,7 +47,7 @@ Restano aperti eventuali ruoli ulteriori (per esempio tutor in sola lettura o so
 
 ### Note del corso
 
-Deciso e implementato l'11 dicembre 2026 (migrazione `0017`): ogni corso ha un campo di **note** a testo libero, visibile e modificabile soltanto dai docenti del corso, nella sezione «Note» della pagina del corso. Serve per ora a conservare informazioni varie, per esempio le email dei tutor. Il testo è salvato così com'è (fino a 10000 caratteri), senza interpretarlo: può essere scritto in YAML per convenzione, ma Gradient non ne controlla la sintassi. Le modifiche sono registrate nello storico come gli altri dati del corso. Le note non compaiono nell'anteprima degli inviti. Non ci sono informazioni pubbliche del corso, perché per ora niente del corso è visibile a chi non ne è docente. Quando servirà leggere dati strutturati dalle note (per esempio un elenco di tutor) si deciderà come validarli; un futuro ruolo di tutor userà comunque inviti come quelli dei docenti, non le email scritte nelle note.
+Deciso e implementato l'11 dicembre 2026 (migrazione `0017`): ogni corso ha un campo di **note** a testo libero, visibile e modificabile soltanto dai docenti del corso, nella sezione «Note» della pagina del corso. Serve per ora a conservare informazioni varie, per esempio le email dei tutor. Il testo è salvato così com'è (fino a 10000 caratteri), senza interpretarlo: può essere scritto in YAML per convenzione, ma Gradient non ne controlla la sintassi. Le modifiche sono registrate nello storico come gli altri dati del corso. Le note non compaiono nell'anteprima degli inviti. Non ci sono informazioni pubbliche del corso, perché per ora niente del corso è visibile a chi non ne è docente, salvo nome, anno e dati del compito mostrati dal link pubblico delle risposte, se attivato. Quando servirà leggere dati strutturati dalle note (per esempio un elenco di tutor) si deciderà come validarli; un futuro ruolo di tutor userà comunque inviti come quelli dei docenti, non le email scritte nelle note.
 
 L'account viene creato al primo login ed è identificato dalla coppia provider/subject, indipendentemente dagli studenti valutati. Nome ed email sono aggiornati dai dati del provider a ogni accesso. Account Google e UniPi restano separati anche con la stessa email; il collegamento di più identità non è implementato.
 
@@ -218,13 +219,20 @@ Proposta approvata nelle linee generali, con dettagli da definire durante l'impl
 - la pagina del compito mostra per ogni codice lo studente, la chiave di correzione (le lettere corrette nell'ordine del foglio) e la composizione;
 - con codici generati gli esercizi del compito non si possono modificare: occorre prima eliminare tutti i codici, con conferma.
 
+Deciso e implementato l'11 dicembre 2026 (migrazione `0018`): il docente può attivare dalla pagina del compito, sezione «Risposte per gli studenti», un **link pubblico con le risposte giuste**:
+
+- il link ha la forma `/r/{codice}`, con un codice di sei caratteri corto e facile da trascrivere (cifre e lettere maiuscole senza 0, O, 1, I, L; le minuscole sono accettate);
+- chi apre il link, anche senza login, inserisce un codice compito e vede le lettere giuste nell'ordine del foglio, numerate come le domande stampate; gli esercizi aperti non compaiono. La pagina mostra corso, anno accademico, titolo e data del compito, ma non testi, punteggi o dati degli studenti, neanche per i codici personali;
+- il link resta attivo finché il docente non lo disattiva; riattivandolo il codice cambia. Il codice del link è conservato in chiaro, perché il docente deve poterlo rivedere e dettare; è responsabilità del docente attivarlo soltanto a prova conclusa;
+- la sezione compare se il compito ha codici e almeno un esercizio a risposta multipla, oppure se il link è attivo.
+
 È implementata la stampa («Scarica PDF» nella pagina del compito), con un unico PDF per tutti i codici:
 
 - ogni codice occupa **un solo foglio A4, stampato solo fronte**, per risparmiare carta: intestazione, griglia delle risposte e domande stanno nella stessa facciata;
 - in alto corso, anno accademico, data facoltativa del compito e titolo; sotto, cognome, nome e matricola, già stampati nei compiti personali e da compilare a mano in quelli anonimi;
 - a destra il codice in chiaro e, sotto, lo stesso codice in caselle già annerite, una colonna per cifra con le caselle da 0 a 9;
 - prima della griglia delle risposte sono stampati il tempo a disposizione, se indicato, e i punteggi, nella forma «Risposta giusta 2 punti, sbagliata 0 punti, vuota 1 punto»;
-- la griglia delle risposte ha una colonna per domanda e una riga per lettera, con una casella per ciascuna risposta della variante stampata: l'altezza dipende soltanto dal numero massimo di risposte, e oltre trenta domande la griglia va a capo. Quattro quadrati neri, a 7 mm dai bordi, fanno da riferimento per la lettura ottica;
+- la griglia delle risposte ha una colonna per domanda e una riga per lettera, con una casella per ciascuna risposta della variante stampata: l'altezza dipende soltanto dal numero massimo di risposte. Accanto alla griglia sono stampate le istruzioni per annerire e correggere le risposte; se le domande non stanno in una riga lasciando spazio alle istruzioni (circa 22), la griglia va a capo in righe di lunghezza bilanciata. Quattro quadrati neri, a 7 mm dai bordi, fanno da riferimento per la lettura ottica;
 - segue l'intestazione facoltativa del compito, un testo Typst modificabile nelle impostazioni, per esempio con le istruzioni;
 - le domande seguono su due colonne, nell'ordine del codice, separate da una riga orizzontale, con le risposte etichettate A, B, C… nell'ordine permutato. Un esercizio non viene diviso tra le colonne, salvo che sia più alto di una colonna;
 - se il compito di almeno un codice non sta nel foglio, il PDF non viene prodotto e il messaggio elenca i codici interessati; gli errori Typst indicano esercizio, variante e campo, oppure l'intestazione.

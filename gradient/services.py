@@ -43,6 +43,9 @@ MAX_EXAM_MINUTES = 1440
 INVITATION_DAYS = 7
 MAX_PENDING_INVITATIONS = 20
 MAX_COURSE_NOTES = 10000
+# Codice del link pubblico con le risposte: corto e trascrivibile, senza caratteri ambigui (0 O 1 I L).
+ANSWERS_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+ANSWERS_TOKEN_LENGTH = 6
 DEFAULT_POINTS = (Decimal(1), Decimal(0), Decimal(0))
 # Modelli di stampa: a4 risposta multipla, a3 due esercizi aperti a libretto.
 EXAM_TEMPLATES = ("a4", "a3")
@@ -136,6 +139,17 @@ class GeneratedCodes:
     data: ExamData
     created: int
     warnings: list[str]
+
+
+@dataclass
+class PublicAnswers:
+    """Ciò che mostra il link pubblico: compito e, se il codice esiste, la sua chiave."""
+    course: str
+    academic_year: str
+    title: str
+    date: DateValue | None
+    code: int | None
+    key: str | None = None
 
 
 @dataclass
@@ -1378,6 +1392,49 @@ class Store:
             await session.execute(delete(ExamCode).where(ExamCode.exam_id == exam.id))
             exam.updated_at = now()
             return await self.load_exam(session, exam)
+
+    # Link pubblico con le risposte giuste
+
+    async def set_exam_answers_link(self, exam_id: str, enabled: bool) -> ExamData:
+        """Attiva il link pubblico con un nuovo codice, se non è già attivo, oppure lo disattiva.
+        Riattivandolo dopo averlo disattivato il codice cambia."""
+        async with self.sessions.begin() as session:
+            exam = await self.require_exam(session, exam_id)
+            if not enabled:
+                exam.answers_token = None
+            elif exam.answers_token is None:
+                for _ in range(20):
+                    token = "".join(secrets.choice(ANSWERS_ALPHABET) for _ in range(ANSWERS_TOKEN_LENGTH))
+                    if not await session.scalar(select(func.count()).select_from(Exam).where(Exam.answers_token == token)):
+                        break
+                else:
+                    raise InputError("examId", "Impossibile generare un codice libero: riprovare.")
+                exam.answers_token = token
+            return await self.load_exam(session, exam)
+
+    async def public_answers(self, token: str, code: int | None) -> PublicAnswers | None:
+        """Risposte giuste di un codice compito tramite il link pubblico, senza utente.
+        None se il link non esiste o è disattivato; non restituisce dati degli studenti."""
+        token = token.strip().upper()
+        if not re.fullmatch(f"[{ANSWERS_ALPHABET}]{{{ANSWERS_TOKEN_LENGTH}}}", token):
+            return None
+        async with self.sessions() as session:
+            row = (await session.execute(select(Exam, Course).join(Course, Course.id == Exam.course_id)
+                                         .where(Exam.answers_token == token))).first()
+            if row is None:
+                return None
+            exam, course = row
+            result = PublicAnswers(course.name, course.academic_year, exam.title, exam.date, code)
+            if code is None:
+                return result
+            sheet = await session.scalar(select(ExamCode).where(ExamCode.exam_id == exam.id, ExamCode.code == code))
+            if sheet is None:
+                return result
+            items = await session.execute(select(ExamExercise, Revision.variants, Revision.kind)
+                                          .join(Revision, Revision.id == ExamExercise.revision_id).where(ExamExercise.exam_id == exam.id))
+            copies = {item.id: ExerciseCopy(item.id, variants, item.fixed_options, kind) for item, variants, kind in items}
+            result.key = answer_key(sheet.layout, copies)
+            return result
 
     # Lettura ottica delle scansioni
 
