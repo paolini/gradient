@@ -6,7 +6,7 @@
 // I dati arrivano da data.json; i testi Typst del docente sono file separati inclusi per nome,
 // mentre nomi e matricole sono stringhe e quindi stampati come testo, senza interpretarli.
 #let data = json("data.json")
-#let gray = luma(110)
+// Tutte le scritte sono nere: le stampanti retinano il grigio e il testo piccolo diventa illeggibile.
 #let page-width = 210mm
 #let page-height = 297mm
 #let margin = (x: 16mm, top: 15mm, bottom: 14mm)
@@ -19,13 +19,13 @@
 #set page(..if data.paper == "a3" { (paper: "a3", flipped: true) } else { (paper: "a4") }, margin: 0mm)
 
 #let field(label, value) = {
-  text(size: 7.5pt, fill: gray, label)
+  text(size: 7.5pt, label)
   v(1mm, weak: true)
   box(width: 100%, height: 6mm, stroke: (bottom: 0.5pt), inset: (bottom: 1mm),
     align(bottom, text(size: 11pt, value)))
 }
 
-#let note(body) = text(size: 8pt, fill: gray, style: "italic", body)
+#let note(body) = text(size: 8pt, style: "italic", body)
 
 #let exercise(number, item) = {
   text(size: 12pt, weight: "bold")[Esercizio #number]
@@ -43,7 +43,7 @@
     },
     if sheet.code != none {
       box(stroke: 0.8pt, inset: (x: 3mm, y: 2mm), align(center)[
-        #text(size: 7pt, fill: gray)[Codice] \
+        #text(size: 7pt)[Codice] \
         #text(size: 16pt, weight: "bold", str(sheet.code))
       ])
     },
@@ -68,7 +68,7 @@
 // Una pagina logica A4: il contenuto è ritagliato alla pagina e, se non ci sta, la pagina
 // viene segnalata nel riepilogo invece di sconfinare nella pagina accanto.
 #let logical(sheet, number, body) = {
-  let footer = text(size: 7.5pt, fill: gray,
+  let footer = text(size: 7.5pt,
     (if sheet.code != none { "Codice " + str(sheet.code) } else { none }, "pagina " + str(number)).filter(part => part != none).join(" · "))
   box(width: page-width, height: page-height, clip: true, inset: (x: margin.x, top: margin.top, bottom: margin.bottom), {
     context {
