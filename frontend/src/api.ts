@@ -72,6 +72,8 @@ export const operations = {
   tableData: `query TableData($tableId: ID!) { tableColumns(tableId: $tableId) { ${COLUMN} } studentRows(tableId: $tableId) { ${ROW} } tableViews(tableId: $tableId) { ${VIEW} } }`,
   createCourse: 'mutation CreateCourse($input: CreateCourseInput!) { createCourse(input: $input) { course { id name academicYear degreeProgram } errors { field code message } } }',
   createTable: 'mutation CreateTable($input: CreateTableInput!) { createTable(input: $input) { table { id courseId name date location } errors { field code message } } }',
+  courseNotes: 'query CourseNotes($courseId: ID!) { courseNotes(courseId: $courseId) }',
+  updateCourseNotes: 'mutation UpdateCourseNotes($courseId: ID!, $notes: String!) { updateCourseNotes(courseId: $courseId, notes: $notes) { notes errors { field code message } } }',
   courseTeachers: 'query CourseTeachers($courseId: ID!) { courseTeachers(courseId: $courseId) { userId name email provider me since } courseInvitations(courseId: $courseId) { id createdAt expiresAt createdBy } }',
   invitationPreview: 'query InvitationPreview($token: String!) { invitationPreview(token: $token) { course { id name academicYear degreeProgram } alreadyTeacher } }',
   createCourseInvitation: 'mutation CreateCourseInvitation($courseId: ID!) { createCourseInvitation(courseId: $courseId) { token invitation { id createdAt expiresAt createdBy } errors { field code message } } }',

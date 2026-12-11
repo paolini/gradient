@@ -34,6 +34,9 @@ class MemorySession:
     async def flush(self):
         pass
 
+    def __call__(self):
+        return self.begin()
+
 
 class MemoryDatabase:
     def __init__(self):
@@ -93,3 +96,32 @@ def test_details_length_validation(operation, variables, field):
     assert not result.errors
     payload = next(iter(result.data.values()))
     assert payload["errors"] == [{"field": field}]
+
+
+def test_course_notes_are_kept_verbatim_and_only_for_teachers():
+    async def run():
+        database = MemoryDatabase()
+        store = Store(database, "user")
+        created = await schema.execute('''mutation { createCourse(input: {name: "Analisi", academicYear: "2026/27"}) { course { id } } }''',
+                                       context_value={"store": store})
+        course_id = created.data["createCourse"]["course"]["id"]
+        update = '''mutation($courseId: ID!, $notes: String!) {
+          updateCourseNotes(courseId: $courseId, notes: $notes) { notes errors { field code } }
+        }'''
+        read = "query($courseId: ID!) { courseNotes(courseId: $courseId) }"
+        text = "tutor:\r\n  - a@example.org\r\n  - b@example.org\r\n"
+        result = await schema.execute(update, variable_values={"courseId": course_id, "notes": text}, context_value={"store": store})
+        assert result.data["updateCourseNotes"] == {"notes": text.replace("\r\n", "\n"), "errors": []}
+        result = await schema.execute(read, variable_values={"courseId": course_id}, context_value={"store": store})
+        assert result.data == {"courseNotes": "tutor:\n  - a@example.org\n  - b@example.org\n"}
+        result = await schema.execute(update, variable_values={"courseId": course_id, "notes": "x" * 10001}, context_value={"store": store})
+        assert result.data["updateCourseNotes"]["errors"] == [{"field": "notes", "code": "INVALID_INPUT"}]
+        other = Store(database, "other")
+        result = await schema.execute(read, variable_values={"courseId": course_id}, context_value={"store": other})
+        assert result.errors and result.errors[0].extensions["code"] == "NOT_FOUND"
+        result = await schema.execute(update, variable_values={"courseId": course_id, "notes": ""}, context_value={"store": other})
+        assert result.data["updateCourseNotes"]["errors"] == [{"field": "courseId", "code": "NOT_FOUND"}]
+        result = await schema.execute(update, variable_values={"courseId": course_id, "notes": "  \n "}, context_value={"store": store})
+        assert result.data["updateCourseNotes"] == {"notes": "", "errors": []}
+        assert database.sessions.records[course_id].notes is None
+    asyncio.run(run())

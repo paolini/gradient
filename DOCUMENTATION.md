@@ -44,6 +44,10 @@ Decisioni concordate il 10 dicembre 2026, implementate lo stesso giorno (migrazi
 
 Restano aperti eventuali ruoli ulteriori (per esempio tutor in sola lettura o soltanto per l'inserimento dei voti) e la condivisione delle viste tra docenti.
 
+### Note del corso
+
+Deciso e implementato l'11 dicembre 2026 (migrazione `0017`): ogni corso ha un campo di **note** a testo libero, visibile e modificabile soltanto dai docenti del corso, nella sezione «Note» della pagina del corso. Serve per ora a conservare informazioni varie, per esempio le email dei tutor. Il testo è salvato così com'è (fino a 10000 caratteri), senza interpretarlo: può essere scritto in YAML per convenzione, ma Gradient non ne controlla la sintassi. Le modifiche sono registrate nello storico come gli altri dati del corso. Le note non compaiono nell'anteprima degli inviti. Non ci sono informazioni pubbliche del corso, perché per ora niente del corso è visibile a chi non ne è docente. Quando servirà leggere dati strutturati dalle note (per esempio un elenco di tutor) si deciderà come validarli; un futuro ruolo di tutor userà comunque inviti come quelli dei docenti, non le email scritte nelle note.
+
 L'account viene creato al primo login ed è identificato dalla coppia provider/subject, indipendentemente dagli studenti valutati. Nome ed email sono aggiornati dai dati del provider a ogni accesso. Account Google e UniPi restano separati anche con la stessa email; il collegamento di più identità non è implementato.
 
 Le sessioni durano sette giorni e sono revocabili: il logout invalida la sessione corrente, senza disconnettere l'account Google/UniPi negli altri servizi.
@@ -64,7 +68,7 @@ La migrazione `0004` ha aggiunto utenti, sessioni e proprietario dei corsi; la m
 ## Entità e organizzazione dei dati
 
 - **Utente**: persona che accede all'applicazione.
-- **Corso**: una specifica edizione dell'insegnamento, per esempio Analisi 1 nell'anno accademico 2026/27; raccoglie studenti, tabelle e prove. Comprende il corso di laurea come campo testuale facoltativo.
+- **Corso**: una specifica edizione dell'insegnamento, per esempio Analisi 1 nell'anno accademico 2026/27; raccoglie studenti, tabelle e prove. Comprende il corso di laurea come campo testuale facoltativo e note libere riservate ai docenti.
 - **Docente del corso**: collega un utente a un corso; un solo ruolo, con gli stessi permessi per tutti i docenti (vedi «Docenti del corso»).
 - **Studente**: persona valutata, identificata dalla matricola; non richiede un account utente. Un eventuale collegamento a un account sarà discusso con l'accesso degli studenti.
 - **Tabella**: appartiene a un corso e contiene colonne configurabili; ogni riga rappresenta uno studente del corso. Tabelle diverse possono includere sottoinsiemi diversi di studenti. I collegamenti tra tabelle usano l'identità dello studente, non la posizione della riga.

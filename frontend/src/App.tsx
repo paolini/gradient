@@ -11,6 +11,7 @@ import ScanPage from './ScanPage';
 import TablePage from './TablePage';
 import { ExerciseEditor, ExercisesPage, exercisesHref } from './Exercises';
 import ApiTokensPage from './ApiTokens';
+import { NotesSection } from './CourseNotes';
 import { InvitationPage, TeachersSection } from './Teachers';
 
 type Route = { page: 'home' } | { page: 'course'; courseId: string } | { page: 'table'; courseId: string; tableId: string }
@@ -192,6 +193,7 @@ function CoursePage({ courseId }: { courseId: string }) {
         <span>{exercises.loading ? 'Caricamento…' : exercises.items.length === 1 ? '1 esercizio' : `${exercises.items.length} esercizi`} · da cui scegliere per i compiti del corso</span>
         <span aria-hidden="true">›</span></a></li></ul>
     </section>
+    <NotesSection courseId={courseId} />
     <TeachersSection course={course} />
     {dialog === 'table' && <Dialog title="Nuova tabella" onClose={() => setDialog('')}>
       <TableForm courseId={courseId} onCreated={table => { window.location.hash = tableHref(courseId, table.id); }} />
