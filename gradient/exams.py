@@ -128,11 +128,12 @@ def points_label(value: str) -> str:
 
 def open_print_document(course: str, title: str, date: str, header: str, exercises: list[ExerciseCopy], titles: dict[str, str],
                         points: dict[str, str | None], sheets: list[PrintSheet], duration: int | None = None,
-                        paper: str = "a3") -> tuple[str, dict[str, str], dict[str, str]]:
+                        paper: str = "a3", flip_back: bool = False) -> tuple[str, dict[str, str], dict[str, str]]:
     """data.json e frammenti Typst del modello A3 a libretto con due esercizi aperti.
 
     Senza codici sheets contiene un solo foglio senza codice, con la prima variante di ogni esercizio.
-    paper vale a3 (fogli A3 già imposti: 4|1 e 2|3) oppure a4 (quattro pagine A4 in ordine)."""
+    paper vale a3 (fogli A3 già imposti: 4|1 e 2|3) oppure a4 (quattro pagine A4 in ordine).
+    flip_back ruota di 180° il retro dei fogli A3, per le stampanti che lo stampano capovolto."""
     import json
 
     files: dict[str, str] = {}
@@ -145,7 +146,7 @@ def open_print_document(course: str, title: str, date: str, header: str, exercis
     if header.strip():
         files["header"], labels["header"] = header, "intestazione"
     data = {
-        "course": course, "title": title, "date": date, "duration": duration or 0, "header": bool(header.strip()), "paper": paper,
+        "course": course, "title": title, "date": date, "duration": duration or 0, "header": bool(header.strip()), "paper": paper, "flip_back": flip_back and paper == "a3",
         "sheets": [{
             "code": sheet.code, "last_name": sheet.last_name or "", "first_name": sheet.first_name or "", "matricola": sheet.matricola or "",
             "items": [{

@@ -1,4 +1,5 @@
 import io
+import json
 import os
 import tempfile
 import zipfile
@@ -439,6 +440,9 @@ def test_open_exercises_and_a3_print(users):
     assert client.get(url + "?paper=a4").status_code == 200
     assert client.get(url + "?paper=a5").json()["code"] == "INVALID_INPUT"
     assert compile_zip(client.get(f"/exams/{exam_id}/typst?paper=a4").content).startswith(b"%PDF")
+    assert client.get(url + "?flip_back=true").status_code == 200
+    with zipfile.ZipFile(io.BytesIO(client.get(f"/exams/{exam_id}/typst?flip_back=true").content)) as archive:
+        assert json.loads(archive.read("data.json"))["flip_back"] is True
     assert client.get(f"/exams/{exam_id}/typst?paper=a5").json()["code"] == "INVALID_INPUT"
     generate(client, exam_id, count=3)
     codes = gql(client, f"query($id: ID!) {{ exam(id: $id) {{ {OPEN_EXAM} }} }}", id=exam_id)["exam"]["codes"]

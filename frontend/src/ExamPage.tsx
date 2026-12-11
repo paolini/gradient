@@ -12,6 +12,7 @@ const variantsLabel = (count: number) => count === 1 ? '1 variante' : `${count} 
 const pointsLabel = (points: string) => points === '1' ? '1 punto' : `${points} punti`;
 const TEMPLATE_NAMES: Record<ExamTemplate, string> = { A4: 'A4 risposta multipla', A3: 'A3 due esercizi aperti' };
 type Paper = 'a3' | 'a4';
+const FLIP_BACK_KEY = 'gradient.flipBack';
 const studentName = (code: ExamCode) => [code.lastName, code.firstName].filter(Boolean).join(' ') || '—';
 
 /** Esegue una mutation che restituisce il compito aggiornato. */
@@ -316,10 +317,10 @@ function ExercisesSection({ exam, onChange }: { exam: Exam; onChange: (exam: Exa
 
 /** Scarica il PDF di stampa, oppure il suo sorgente Typst in uno ZIP, secondo il modello del
  * compito; paper vale per il modello A3. */
-async function downloadPrint(exam: Exam, paper: Paper, format: 'pdf' | 'typst') {
+async function downloadPrint(exam: Exam, paper: Paper, flipBack: boolean, format: 'pdf' | 'typst') {
   let response: Response;
   try {
-    response = await fetch(`/exams/${encodeURIComponent(exam.id)}/${format}?paper=${paper}`, { headers: { 'X-Gradient-Request': '1' } });
+    response = await fetch(`/exams/${encodeURIComponent(exam.id)}/${format}?paper=${paper}${flipBack ? '&flip_back=true' : ''}`, { headers: { 'X-Gradient-Request': '1' } });
   } catch {
     throw new Error('Backend non raggiungibile. Verifica che sia avviato.');
   }
@@ -349,6 +350,8 @@ function CodesSection({ exam, tables, onChange }: { exam: Exam; tables: CourseTa
   const [notice, setNotice] = useState<string[]>([]);
   const [printing, setPrinting] = useState(false);
   const [paper, setPaper] = useState<Paper>('a3');
+  // Retro capovolto: dipende dalla stampante, quindi il browser ricorda la scelta per tutti i compiti.
+  const [flipBack, setFlipBack] = useState(() => localStorage.getItem(FLIP_BACK_KEY) === 'true');
   const open = exam.template === 'A3';
   const printable = exam.codes.length > 0 || (open && exam.exercises.length > 0);
   const positions = new Map(exam.exercises.map((item, index) => [item.id, index + 1]));
@@ -372,7 +375,7 @@ function CodesSection({ exam, tables, onChange }: { exam: Exam; tables: CourseTa
 
   async function print(format: 'pdf' | 'typst') {
     setPrinting(true); setError(''); setNotice([]);
-    try { await downloadPrint(exam, paper, format); }
+    try { await downloadPrint(exam, paper, open && paper === 'a3' && flipBack, format); }
     catch (failure) { setError(message(failure, 'Stampa non riuscita.')); }
     finally { setPrinting(false); }
   }
@@ -399,6 +402,8 @@ function CodesSection({ exam, tables, onChange }: { exam: Exam; tables: CourseTa
           <option value="a3">A3 già imposto (fronte 4|1, retro 2|3)</option>
           <option value="a4">Pagine A4 in ordine (libretto dalla stampante)</option>
         </select>}
+        {open && paper === 'a3' && <label className="check" title="Ruota di 180° il retro dei fogli, per le stampanti che lo stampano capovolto">
+          <input type="checkbox" checked={flipBack} onChange={event => { setFlipBack(event.target.checked); localStorage.setItem(FLIP_BACK_KEY, String(event.target.checked)); }} />Retro capovolto</label>}
         <button type="button" className="secondary" disabled={pending || printing} title="Sorgente Typst del PDF in uno ZIP, da compilare con typst compile main.typ" onClick={() => void print('typst')}>Scarica Typst</button>
         <button type="button" disabled={pending || printing} onClick={() => void print('pdf')}>{printing ? 'Preparazione PDF…' : exam.codes.length || !open ? 'Scarica PDF' : 'Scarica PDF senza codici'}</button>
       </div>}</div>
