@@ -431,6 +431,40 @@ function CodesSection({ exam, tables, onChange }: { exam: Exam; tables: CourseTa
   </section>;
 }
 
+/** Link pubblico, senza login, con le risposte giuste di ogni codice compito. */
+function AnswersLinkSection({ exam, onChange }: { exam: Exam; onChange: (exam: Exam) => void }) {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  const [copied, setCopied] = useState(false);
+  const url = exam.answersToken ? `${window.location.origin}/r/${exam.answersToken}` : '';
+
+  async function toggle(enabled: boolean) {
+    if (!enabled && !window.confirm('Disattivare il link? Riattivandolo il codice cambierà.')) return;
+    setPending(true); setError(''); setCopied(false);
+    try { onChange(await mutateExam(operations.setExamAnswersLink, { examId: exam.id, enabled }, 'setExamAnswersLink')); }
+    catch (failure) { setError(message(failure, 'Operazione non riuscita.')); }
+    finally { setPending(false); }
+  }
+
+  async function copy() {
+    try { await navigator.clipboard.writeText(url); setCopied(true); }
+    catch { setError('Copia non riuscita: selezionare il link a mano.'); }
+  }
+
+  return <section className="exam-section">
+    <div className="section-heading"><h2>Risposte per gli studenti</h2>
+      {exam.answersToken
+        ? <button type="button" className="secondary danger" disabled={pending} onClick={() => void toggle(false)}>Disattiva link</button>
+        : <button type="button" disabled={pending} onClick={() => void toggle(true)}>Attiva link</button>}</div>
+    {exam.answersToken
+      ? <><p className="answers-link"><a href={url} target="_blank" rel="noreferrer">{url}</a>
+          <button type="button" className="secondary" onClick={() => void copy()}>{copied ? 'Copiato' : 'Copia'}</button></p>
+        <p className="hint">Chiunque abbia il link, anche senza login, inserendo un codice compito vede le lettere giuste nell'ordine del foglio; non vede testi né nomi degli studenti. Il link resta attivo finché non lo disattivi.</p></>
+      : <p className="hint">Attivando il link, chi lo apre, anche senza login, può vedere le risposte giuste di un codice compito. Attivarlo soltanto a prova conclusa.</p>}
+    {error && <p role="alert" className="error">{error}</p>}
+  </section>;
+}
+
 /** Invia il PDF scansionato; l'elaborazione prosegue in background sul server. */
 async function uploadScan(exam: Exam, file: File): Promise<string> {
   let response: Response;
@@ -550,6 +584,7 @@ export default function ExamPage({ courseId, examId }: { courseId: string; examI
       <SettingsForm key={exam.id} exam={exam} onSaved={setExam} />
       <ExercisesSection exam={exam} onChange={setExam} />
       <CodesSection exam={exam} tables={tables.items} onChange={setExam} />
+      {(exam.answersToken || (exam.codes.length > 0 && exam.exercises.some(item => item.kind === 'CHOICE'))) && <AnswersLinkSection exam={exam} onChange={setExam} />}
       {exam.template === 'A4' && <ScansSection exam={exam} courseId={courseId} />}
     </div>
   </>;

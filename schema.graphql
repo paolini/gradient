@@ -302,6 +302,11 @@ type Exam {
   """
   complementCorrection: Boolean!
   template: ExamTemplate!
+
+  """
+  Codice del link pubblico /r/{codice} con le risposte giuste di ogni codice compito; null se disattivato.
+  """
+  answersToken: String
   createdAt: DateTime!
   updatedAt: DateTime!
   exercises: [ExamExercise!]!
@@ -670,6 +675,11 @@ type Mutation {
   Titolo e schema di punteggio; modificabili anche dopo la generazione dei codici.
   """
   updateExam(input: UpdateExamInput!): ExamResult!
+
+  """
+  Attiva il link pubblico, senza login, che mostra le risposte giuste di un codice compito, oppure lo disattiva. Se è già attivo il codice resta lo stesso; riattivandolo dopo averlo disattivato cambia.
+  """
+  setExamAnswersLink(examId: ID!, enabled: Boolean!): ExamResult!
   deleteExam(id: ID!): ExamResult!
 
   """

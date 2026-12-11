@@ -246,6 +246,47 @@ def test_exams_are_private(users):
     assert len(read_exam(client, exam_id)["exercises"]) == 1
 
 
+def answers_link(client, exam_id, enabled):
+    return gql(client, "mutation($id: ID!, $on: Boolean!) { setExamAnswersLink(examId: $id, enabled: $on) { exam { answersToken } errors { code } } }",
+               id=exam_id, on=enabled)["setExamAnswersLink"]
+
+
+def test_public_answers_link(users):
+    client, owner, other = users
+    client.cookies.set(COOKIE, owner)
+    course_id = create_course(client)
+    table_id = create_table(client, course_id, [("100", "Rossi")])
+    exam_id = create_exam(client, course_id)["exam"]["id"]
+    add_exercises(client, exam_id, [save_exercise(client, "Limiti", [variant("x", ["a", "b", "c"], 1)]),
+                                    save_exercise(client, "Serie", [variant("y", ["a", "b"], 0)])])
+    exam = generate(client, exam_id, table_id=table_id)["exam"]
+    key = exam["codes"][0]["key"]
+    assert answers_link(client, exam_id, False)["exam"]["answersToken"] is None
+
+    token = answers_link(client, exam_id, True)["exam"]["answersToken"]
+    assert len(token) == 6 and answers_link(client, exam_id, True)["exam"]["answersToken"] == token
+    client.cookies.set(COOKIE, other)
+    assert answers_link(client, exam_id, True)["errors"][0]["code"] == "NOT_FOUND"
+
+    # Pagina pubblica: senza cookie, senza nomi degli studenti, codice del link senza distinzione di maiuscole.
+    client.cookies.clear()
+    page = client.get(f"/r/{token.lower()}", params={"codice": "101"})
+    assert page.status_code == 200 and page.headers["cache-control"] == "no-store"
+    assert "Primo scritto" in page.text and "Rossi" not in page.text
+    assert "".join(f"<td>{letter}</td>" for letter in key) in page.text
+    assert "non esiste" in client.get(f"/r/{token}", params={"codice": "999"}).text
+    assert "è un numero" in client.get(f"/r/{token}", params={"codice": "abc"}).text
+    assert client.get(f"/r/{token}").status_code == 200
+    assert client.get("/r/ZZZZZZ").status_code == 404
+
+    client.cookies.set(COOKIE, owner)
+    assert answers_link(client, exam_id, False)["exam"]["answersToken"] is None
+    client.cookies.clear()
+    assert client.get(f"/r/{token}", params={"codice": "101"}).status_code == 404
+    client.cookies.set(COOKIE, owner)
+    assert answers_link(client, exam_id, True)["exam"]["answersToken"] != token
+
+
 async def session_user(client, token):
     async with client.app.state.store.database.sessions() as session:
         return await session.scalar(select(LoginSession.user_id).where(LoginSession.token_hash == digest(token)))
