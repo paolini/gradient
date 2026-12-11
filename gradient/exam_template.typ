@@ -2,8 +2,8 @@
 // I dati arrivano da data.json; i testi Typst del docente sono file separati inclusi per nome,
 // mentre nomi e matricole sono stringhe e quindi stampati come testo, senza interpretarli.
 #let data = json("data.json")
+// Tutte le scritte sono nere: le stampanti retinano il grigio e il testo piccolo diventa illeggibile.
 #let letters = "ABCDEFGHIJ".clusters()
-#let gray = luma(110)
 
 #set document(title: data.title)
 #set text(lang: "it", size: 9.5pt)
@@ -28,7 +28,7 @@
 #let radius = 1.9mm
 #let bubble(label, filled: false, tag: none) = box(baseline: 1.2mm, {
   circle(radius: radius, stroke: 0.5pt, fill: if filled { black } else { none }, inset: 0pt,
-    align(center + horizon, text(size: 6pt, fill: if filled { white } else { gray }, label)))
+    align(center + horizon, text(size: 6pt, fill: if filled { white } else { black }, label)))
   if tag != none {
     place(top + left, context {
       let position = here().position()
@@ -38,7 +38,7 @@
 })
 
 #let field(label, value) = {
-  text(size: 7.5pt, fill: gray, label)
+  text(size: 7.5pt, label)
   v(1mm, weak: true)
   box(width: 100%, height: 5.5mm, stroke: (bottom: 0.5pt), inset: (bottom: 1mm),
     align(bottom, text(size: 11pt, value)))
@@ -92,7 +92,7 @@
       }
       v(2mm)
       block(width: 100%, stroke: 0.5pt + black, radius: 2mm, inset: 3mm, layout(size => {
-        let instructions = text(size: 7.5pt, fill: gray)[Annerire con cura il cerchio con la risposta giusta o lasciare in bianco per non rispondere.  
+        let instructions = text(size: 7.5pt)[Annerire con cura il cerchio con la risposta giusta o lasciare in bianco per non rispondere.  
           #if data.complement [ Per modificare una singola risposta annerire tutti i cerchi tranne quello giusto, annerendo tutti i cerchi la risposta è considerata vuota.]]
         // Istruzioni sempre accanto alla griglia, in almeno 40 mm: se le domande non ci stanno
         // in una riga, la griglia va a capo in righe di lunghezza bilanciata.
@@ -105,11 +105,11 @@
     },
     {
       box(stroke: 0.8pt, inset: (x: 3mm, y: 2mm), align(center)[
-        #text(size: 7pt, fill: gray)[Codice] \
+        #text(size: 7pt)[Codice] \
         #text(size: 16pt, weight: "bold", str(sheet.code))
       ])
       v(1.5mm)
-      text(size: 6.5pt, fill: gray)[non modificare]
+      text(size: 6.5pt)[non modificare]
       v(1mm, weak: true)
       code-grid(sheet.code, data.digits)
     },
