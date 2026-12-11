@@ -314,11 +314,12 @@ function ExercisesSection({ exam, onChange }: { exam: Exam; onChange: (exam: Exa
   </section>;
 }
 
-/** Scarica il PDF di stampa secondo il modello del compito; paper vale per il modello A3. */
-async function downloadPdf(exam: Exam, paper: Paper) {
+/** Scarica il PDF di stampa, oppure il suo sorgente Typst in uno ZIP, secondo il modello del
+ * compito; paper vale per il modello A3. */
+async function downloadPrint(exam: Exam, paper: Paper, format: 'pdf' | 'typst') {
   let response: Response;
   try {
-    response = await fetch(`/exams/${encodeURIComponent(exam.id)}/pdf?paper=${paper}`, { headers: { 'X-Gradient-Request': '1' } });
+    response = await fetch(`/exams/${encodeURIComponent(exam.id)}/${format}?paper=${paper}`, { headers: { 'X-Gradient-Request': '1' } });
   } catch {
     throw new Error('Backend non raggiungibile. Verifica che sia avviato.');
   }
@@ -331,7 +332,7 @@ async function downloadPdf(exam: Exam, paper: Paper) {
     throw new Error(body?.detail ?? `Il backend ha risposto con errore HTTP ${response.status}.`);
   }
   const disposition = response.headers.get('Content-Disposition') ?? '';
-  const name = /filename="([^"]+)"/.exec(disposition)?.[1] ?? 'compito.pdf';
+  const name = /filename="([^"]+)"/.exec(disposition)?.[1] ?? (format === 'pdf' ? 'compito.pdf' : 'compito-typst.zip');
   const url = URL.createObjectURL(await response.blob());
   const link = document.createElement('a');
   link.href = url; link.download = name;
@@ -369,9 +370,9 @@ function CodesSection({ exam, tables, onChange }: { exam: Exam; tables: CourseTa
     finally { setPending(false); }
   }
 
-  async function print() {
+  async function print(format: 'pdf' | 'typst') {
     setPrinting(true); setError(''); setNotice([]);
-    try { await downloadPdf(exam, paper); }
+    try { await downloadPrint(exam, paper, format); }
     catch (failure) { setError(message(failure, 'Stampa non riuscita.')); }
     finally { setPrinting(false); }
   }
@@ -398,7 +399,8 @@ function CodesSection({ exam, tables, onChange }: { exam: Exam; tables: CourseTa
           <option value="a3">A3 già imposto (fronte 4|1, retro 2|3)</option>
           <option value="a4">Pagine A4 in ordine (libretto dalla stampante)</option>
         </select>}
-        <button type="button" disabled={pending || printing} onClick={() => void print()}>{printing ? 'Preparazione PDF…' : exam.codes.length || !open ? 'Scarica PDF' : 'Scarica PDF senza codici'}</button>
+        <button type="button" className="secondary" disabled={pending || printing} title="Sorgente Typst del PDF in uno ZIP, da compilare con typst compile main.typ" onClick={() => void print('typst')}>Scarica Typst</button>
+        <button type="button" disabled={pending || printing} onClick={() => void print('pdf')}>{printing ? 'Preparazione PDF…' : exam.codes.length || !open ? 'Scarica PDF' : 'Scarica PDF senza codici'}</button>
       </div>}</div>
     {open && <p className="hint">I codici sono facoltativi: senza codici si stampa un solo foglio uguale per tutti, con la prima variante di ogni esercizio e nome e matricola da compilare. Il PDF A3 va stampato fronte-retro sul lato corto e piegato a metà.</p>}
     {!exam.exercises.length ? <p className="muted-text">Aggiungi almeno un esercizio per generare i codici.</p>

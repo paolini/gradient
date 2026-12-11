@@ -1,8 +1,12 @@
+import io
 import os
+import tempfile
+import zipfile
 from datetime import datetime
 from uuid import uuid4
 
 import pytest
+import typst
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, func, select
 
@@ -297,6 +301,15 @@ async def count_prints(client, exam_id):
         return await session.scalar(select(func.count()).select_from(ExamPrint).where(ExamPrint.exam_id == exam_id))
 
 
+def compile_zip(content: bytes) -> bytes:
+    """Compila con Typst il sorgente scaricato, come farebbe il docente sul proprio computer."""
+    with tempfile.TemporaryDirectory() as directory:
+        with zipfile.ZipFile(io.BytesIO(content)) as archive:
+            assert {"main.typ", "data.json", "LEGGIMI.txt"} <= set(archive.namelist())
+            archive.extractall(directory)
+        return typst.compile(os.path.join(directory, "main.typ"))
+
+
 def test_print_pdf(users):
     client, owner, other = users
     client.cookies.set(COOKIE, owner)
@@ -337,6 +350,14 @@ def test_print_pdf(users):
     assert len([bubble for bubble in layout[101] if bubble["kind"] == "answer"]) == 2
     assert client.portal.call(count_prints, client, exam_id) == 2
     assert client.get(url, headers={"X-Gradient-Request": ""}).status_code == 403
+
+    # Il sorgente Typst si compila da solo e non registra stampe.
+    source = client.get(f"/exams/{exam_id}/typst")
+    assert source.status_code == 200 and source.headers["content-type"] == "application/zip"
+    assert 'filename="scritto-di-prova-typst.zip"' in source.headers["content-disposition"]
+    assert compile_zip(source.content).startswith(b"%PDF")
+    assert client.portal.call(count_prints, client, exam_id) == 2
+    assert client.get(f"/exams/{exam_id}/typst", headers={"X-Gradient-Request": ""}).status_code == 403
     gql(client, f"mutation($input: UpdateExamInput!) {{ updateExam(input: $input) {{ errors {{ code }} }} }}",
         input={"id": exam_id, "title": "Scritto di prova", "pointsCorrect": "1", "pointsWrong": "0", "pointsBlank": "0", "header": "#rotto("})
     broken = client.get(url)
@@ -417,6 +438,8 @@ def test_open_exercises_and_a3_print(users):
     assert response.content.startswith(b"%PDF")
     assert client.get(url + "?paper=a4").status_code == 200
     assert client.get(url + "?paper=a5").json()["code"] == "INVALID_INPUT"
+    assert compile_zip(client.get(f"/exams/{exam_id}/typst?paper=a4").content).startswith(b"%PDF")
+    assert client.get(f"/exams/{exam_id}/typst?paper=a5").json()["code"] == "INVALID_INPUT"
     generate(client, exam_id, count=3)
     codes = gql(client, f"query($id: ID!) {{ exam(id: $id) {{ {OPEN_EXAM} }} }}", id=exam_id)["exam"]["codes"]
     ids = [item["id"] for item in exam["exercises"]]
