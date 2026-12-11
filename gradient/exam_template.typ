@@ -91,11 +91,17 @@
         text(size: 9pt, parts.join([ #h(1mm)·#h(1mm) ]))
       }
       v(2mm)
-      block(width: 100%, stroke: 0.5pt + black, radius: 2mm, inset: 3mm, {
-        text(size: 7.5pt, fill: gray)[Annerire una sola casella per domanda; nessuna per non rispondere.#if data.complement [ Per correggere, annerire tutte le altre caselle; per annullare la risposta, annerirle tutte.]]
-        v(1.5mm)
-        answer-grid(sheet.code, sheet.items)
-      })
+      block(width: 100%, stroke: 0.5pt + black, radius: 2mm, inset: 3mm, layout(size => {
+        let instructions = text(size: 7.5pt, fill: gray)[Annerire con cura il cerchio con la risposta giusta o lasciare in bianco per non rispondere.  
+          #if data.complement [ Per modificare una singola risposta annerire tutti i cerchi tranne quello giusto, annerendo tutti i cerchi la risposta è considerata vuota.]]
+        // Istruzioni sempre accanto alla griglia, in almeno 40 mm: se le domande non ci stanno
+        // in una riga, la griglia va a capo in righe di lunghezza bilanciata.
+        let gap = 5mm
+        let fit = calc.max(1, calc.floor((size.width - gap - 40mm + 0.8mm) / (2 * radius + 0.8mm)))
+        let rows = calc.ceil(sheet.items.len() / fit)
+        let answers = answer-grid(sheet.code, sheet.items, per-row: calc.max(1, calc.ceil(sheet.items.len() / calc.max(1, rows))))
+        grid(columns: (auto, 1fr), column-gutter: gap, align: (left + top, left + horizon), answers, instructions)
+      }))
     },
     {
       box(stroke: 0.8pt, inset: (x: 3mm, y: 2mm), align(center)[
