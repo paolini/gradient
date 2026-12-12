@@ -84,7 +84,7 @@ function ColumnsDialog({ columns, view, onChange, onClose }: {
 function FillDialog({ columns, count, onSubmit, onClose }: {
   columns: TableColumn[]; count: number; onSubmit: (column: TableColumn, value: string) => Promise<void>; onClose: () => void;
 }) {
-  const choices = columns.filter(column => column.kind !== 'MATRICOLA');
+  const choices = columns.filter(column => column.kind !== 'MATRICOLA' && !column.formula);
   const [columnId, setColumnId] = useState(choices.find(column => !isBuiltin(column))?.id ?? choices[0]?.id ?? '');
   const [value, setValue] = useState('');
   const [pending, setPending] = useState(false);
@@ -326,6 +326,12 @@ export default function TablePage({ courseId, tableId }: { courseId: string; tab
       };
     });
     setDialog(null);
+    // I valori calcolati arrivano con le righe: si ricaricano quando la formula è nuova o cambiata.
+    if (column.formula) {
+      graphql<{ studentRows: StudentRow[] }>(operations.tableRows, { tableId }).then(
+        result => setData(current => current && { ...current, studentRows: result.studentRows }),
+        failure => setError(message(failure, 'Impossibile aggiornare i valori calcolati.')));
+    }
   }
 
   async function commitCell(row: StudentRow, column: TableColumn, value: string): Promise<string | null> {
@@ -402,8 +408,8 @@ export default function TablePage({ courseId, tableId }: { courseId: string; tab
       }} hasNameColumns={visibleColumns.some(column => ['MATRICOLA', 'LAST_NAME', 'FIRST_NAME'].includes(column.kind))} />
       <p className="hint">Frecce per spostarsi · Invio o digitazione per modificare · Invio/Tab per confermare · Esc per annullare · Canc per svuotare · Maiusc+Spazio o casella per selezionare la riga, Maiusc+frecce o Maiusc+clic per un intervallo, Ctrl+A per tutte</p>
     </>}
-    {dialog?.type === 'add-column' && <ColumnDialog tableId={tableId} onSaved={columnSaved} onClose={() => setDialog(null)} />}
-    {dialog?.type === 'edit-column' && <ColumnDialog tableId={tableId} column={dialog.column} onSaved={columnSaved} onClose={() => setDialog(null)} />}
+    {dialog?.type === 'add-column' && <ColumnDialog tableId={tableId} columns={data?.tableColumns ?? []} rows={orderedRows} onSaved={columnSaved} onClose={() => setDialog(null)} />}
+    {dialog?.type === 'edit-column' && <ColumnDialog tableId={tableId} column={dialog.column} columns={data?.tableColumns ?? []} rows={orderedRows} onSaved={columnSaved} onClose={() => setDialog(null)} />}
     {dialog?.type === 'columns' && data && view && <ColumnsDialog columns={data.tableColumns} view={view} onChange={updateView} onClose={() => setDialog(null)} />}
     {dialog?.type === 'new-view' && view && <NameDialog title="Nuova vista" initial={`${view.name} (copia)`} action="Crea vista" onSubmit={createView} onClose={() => setDialog(null)} />}
     {dialog?.type === 'csv' && <Dialog title={`Carica CSV in «${table.name}»`} wide onClose={() => { if (!importing) setDialog(null); }}>

@@ -1,10 +1,12 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { graphql, operations, requireSuccess } from './api';
-import type { ColumnKind, GradeScale, MutationResult, TableColumn } from './api';
+import type { ColumnKind, GradeScale, MutationResult, StudentRow, TableColumn } from './api';
 import { message, Required, RequiredLegend } from './common';
 import { isBuiltin, isNumberKind, isTextKind } from './columns';
 import Dialog from './Dialog';
+import FormulaEditor, { formulaInput, isComplete, treeFromFormula } from './FormulaEditor';
+import type { FormulaTree } from './FormulaEditor';
 
 const CODE_LABEL = 'Codice: risposte, codici, sigle (spaziatura fissa)';
 const GRADE_LABEL = 'Voto (anche punteggio di un esercizio)';
@@ -12,10 +14,16 @@ const NUMBER_LABEL = 'Numero: conteggi e altre quantità che non sono voti';
 
 const MODIFIERS: [string, string][] = [['+', '+ (più)'], ['-', '− (meno)'], ['L', 'L (lode)']];
 
-/** Crea una colonna (column assente) oppure ne modifica nome e scala, o il tipo fra testo e codice o fra voto e numero. */
-export default function ColumnDialog({ tableId, column, onSaved, onClose }: {
-  tableId: string; column?: TableColumn; onSaved: (column: TableColumn) => void; onClose: () => void;
+/**
+ * Crea una colonna (column assente) oppure ne modifica nome e scala, o il tipo fra testo e codice o fra voto e numero.
+ * Le colonne voto e numero possono essere calcolate, con una formula scelta alla creazione: columns e rows servono
+ * all'editor della formula e alla sua anteprima.
+ */
+export default function ColumnDialog({ tableId, column, columns, rows, onSaved, onClose }: {
+  tableId: string; column?: TableColumn; columns: TableColumn[]; rows: StudentRow[]; onSaved: (column: TableColumn) => void; onClose: () => void;
 }) {
+  const [computed, setComputed] = useState(Boolean(column?.formula));
+  const [tree, setTree] = useState<FormulaTree>(() => treeFromFormula(column?.formula ?? null));
   const [name, setName] = useState(column?.name ?? '');
   const [kind, setKind] = useState<ColumnKind>(column?.kind ?? 'GRADE');
   const scale: GradeScale = column?.grade ?? { maximum: null, allowAboveMaximum: false, allowNegative: false, passThreshold: null, modifiers: [] };
@@ -29,21 +37,25 @@ export default function ColumnDialog({ tableId, column, onSaved, onClose }: {
 
   async function submit(event: FormEvent) {
     event.preventDefault();
+    const calculated = computed && isNumberKind(kind);
+    if (calculated && !isComplete(tree)) { setError('Completa la formula prima di salvare.'); return; }
     setPending(true); setError('');
+    // Le colonne calcolate usano della scala soltanto massimo e sufficienza, per i colori.
     const grade = kind === 'GRADE' ? {
       maximum: maximum.trim() || null, passThreshold: threshold.trim() || null,
-      allowAboveMaximum: aboveMaximum, allowNegative: negative, modifiers,
+      allowAboveMaximum: calculated ? false : aboveMaximum, allowNegative: calculated ? false : negative, modifiers: calculated ? [] : modifiers,
     } : null;
+    const formula = calculated ? formulaInput(tree) : null;
     try {
       let saved: TableColumn | null;
       if (column) {
         const data = await graphql<{ updateColumn: MutationResult<{ column: TableColumn | null }> }>(operations.updateColumn, {
-          input: { columnId: column.id, name, ...(grade ? { grade } : {}), ...(kind !== column.kind ? { kind } : {}) },
+          input: { columnId: column.id, name, ...(grade ? { grade } : {}), ...(kind !== column.kind ? { kind } : {}), ...(formula && column.formula ? { formula } : {}) },
         });
         saved = requireSuccess(data.updateColumn).column;
       } else {
         const data = await graphql<{ addColumn: MutationResult<{ column: TableColumn | null }> }>(operations.addColumn, {
-          input: { tableId, kind, name, grade },
+          input: { tableId, kind, name, grade, formula },
         });
         saved = requireSuccess(data.addColumn).column;
       }
@@ -54,7 +66,8 @@ export default function ColumnDialog({ tableId, column, onSaved, onClose }: {
   }
 
   const toggle = (modifier: string) => setModifiers(current => current.includes(modifier) ? current.filter(item => item !== modifier) : [...current, modifier]);
-  return <Dialog title={column ? `Colonna «${column.name}»` : 'Nuova colonna'} onClose={onClose}>
+  const calculated = computed && isNumberKind(kind);
+  return <Dialog title={column ? `Colonna «${column.name}»` : 'Nuova colonna'} wide={calculated} onClose={onClose}>
     <form onSubmit={submit}>{error && <p role="alert" className="error">{error}</p>}
       <fieldset disabled={pending}>
         <RequiredLegend />
@@ -75,11 +88,14 @@ export default function ColumnDialog({ tableId, column, onSaved, onClose }: {
           <option value="TEXT">Testo</option>
           <option value="CODE">{CODE_LABEL}</option>
         </select></label>}
+        {!column && isNumberKind(kind) && <label className="check"><input type="checkbox" checked={computed} onChange={event => setComputed(event.target.checked)} />
+          {' '}Calcolata con una formula dalle altre colonne (si sceglie soltanto alla creazione)</label>}
         {kind === 'GRADE' && (!column || !isBuiltin(column)) && <>
           <div className="field-row">
             <label>Massimo<input value={maximum} onChange={event => setMaximum(event.target.value)} inputMode="decimal" /></label>
             <label>Sufficienza<input value={threshold} onChange={event => setThreshold(event.target.value)} inputMode="decimal" /></label>
           </div>
+          {!calculated && <>
           <div className="checks">
             <label className="check"><input type="checkbox" checked={aboveMaximum} onChange={event => setAboveMaximum(event.target.checked)} /> Ammetti valori sopra il massimo</label>
             <label className="check"><input type="checkbox" checked={negative} onChange={event => setNegative(event.target.checked)} /> Ammetti valori negativi</label>
@@ -87,7 +103,11 @@ export default function ColumnDialog({ tableId, column, onSaved, onClose }: {
           <fieldset className="checks"><legend>Modificatori ammessi</legend>
             {MODIFIERS.map(([value, label]) => <label key={value} className="check"><input type="checkbox" checked={modifiers.includes(value)} onChange={() => toggle(value)} /> {label}</label>)}
           </fieldset>
+          </>}
         </>}
+        {calculated && <fieldset><legend>Formula</legend>
+          <FormulaEditor tableId={tableId} columnId={column?.id} columns={columns} rows={rows} tree={tree} onChange={setTree} />
+        </fieldset>}
         <div className="dialog-actions"><button type="button" className="secondary" onClick={onClose}>Annulla</button><button>{column ? 'Salva' : 'Aggiungi colonna'}</button></div>
       </fieldset>
     </form>

@@ -6,7 +6,11 @@ export type Cell = { columnId: string; display: string; flag: boolean | null; gr
 export type StudentRow = { id: string; tableId: string; matricola: string | null; firstName: string; lastName: string; email: string | null; dsa: boolean; dis: boolean; cells: Cell[] };
 export type ColumnKind = 'MATRICOLA' | 'LAST_NAME' | 'FIRST_NAME' | 'EMAIL' | 'DSA' | 'DIS' | 'FLAG' | 'GRADE' | 'NUMBER' | 'TEXT' | 'CODE';
 export type GradeScale = { maximum: string | null; allowAboveMaximum: boolean; allowNegative: boolean; passThreshold: string | null; modifiers: string[] };
-export type TableColumn = { id: string; tableId: string; kind: ColumnKind; name: string; grade: GradeScale | null };
+export type FormulaNode = { column: string | null; number: string | null; function: string | null; args: number[] };
+export type Formula = { root: number; nodes: FormulaNode[] };
+export type FormulaFunction = { key: string; label: string; description: string; minArgs: number; maxArgs: number | null; argLabels: string[] };
+export type FormulaPreview = { values: { rowId: string; display: string | null }[]; error: string | null };
+export type TableColumn = { id: string; tableId: string; kind: ColumnKind; name: string; grade: GradeScale | null; formula: Formula | null };
 export type RowSort = { columnId: string; descending: boolean };
 export type ExerciseKind = 'CHOICE' | 'OPEN';
 export type ExamTemplate = 'A4' | 'A3';
@@ -64,7 +68,7 @@ export async function graphql<T>(query: string, variables: Record<string, unknow
 }
 
 const ROW = 'id tableId matricola firstName lastName email dsa dis cells { columnId display flag gradeBase gradeModifier text }';
-const COLUMN = 'id tableId kind name grade { maximum allowAboveMaximum allowNegative passThreshold modifiers }';
+const COLUMN = 'id tableId kind name grade { maximum allowAboveMaximum allowNegative passThreshold modifiers } formula { root nodes { column number function args } }';
 const VIEW = 'id name active columnOrder hiddenColumns uncoloredColumns rowSort { columnId descending }';
 const API_TOKEN = 'id name readOnly createdAt expiresAt lastUsedAt';
 const SCAN = 'id examId filename status tableId pagesTotal pagesDone error createdAt sheetCount reviewCount errorCount';
@@ -76,6 +80,7 @@ const EXAM = 'id courseId title pointsCorrect pointsWrong pointsBlank header dat
 export const operations = {
   courses: 'query Courses { courses { id name academicYear degreeProgram } }',
   tables: 'query Tables($courseId: ID!) { courseTables(courseId: $courseId) { id courseId name date location } }',
+  tableRows: `query TableRows($tableId: ID!) { studentRows(tableId: $tableId) { ${ROW} } }`,
   tableData: `query TableData($tableId: ID!) { tableColumns(tableId: $tableId) { ${COLUMN} } studentRows(tableId: $tableId) { ${ROW} } tableViews(tableId: $tableId) { ${VIEW} } }`,
   createCourse: 'mutation CreateCourse($input: CreateCourseInput!) { createCourse(input: $input) { course { id name academicYear degreeProgram } errors { field code message } } }',
   createTable: 'mutation CreateTable($input: CreateTableInput!) { createTable(input: $input) { table { id courseId name date location } errors { field code message } } }',
@@ -130,7 +135,9 @@ export const operations = {
   scanSheetImage: 'query ScanSheetImage($id: ID!) { scanSheetImage(id: $id) }',
   scanSheetHeaderImage: 'query ScanSheetHeaderImage($id: ID!) { scanSheetHeaderImage(id: $id) }',
   scanRecordPreview: 'query ScanRecordPreview($scanId: ID!, $columns: [ScanRecordColumnInput!]) { scanRecordPreview(scanId: $scanId, columns: $columns) { tableId columns { field label kind columnId newName } entries { sheetId page code rowId matricola lastName firstName studentChanges { field current value } values { field value current status } } skipped { sheetId page code reason } } }',
-  recordColumns: 'query RecordColumns($tableId: ID!) { tableColumns(tableId: $tableId) { id name kind } }',
+  recordColumns: 'query RecordColumns($tableId: ID!) { tableColumns(tableId: $tableId) { id name kind formula { root } } }',
+  formulaFunctions: '{ formulaFunctions { key label description minArgs maxArgs argLabels } }',
+  formulaPreview: 'query FormulaPreview($tableId: ID!, $formula: FormulaInput!, $rowIds: [ID!]!, $columnId: ID) { formulaPreview(tableId: $tableId, formula: $formula, rowIds: $rowIds, columnId: $columnId) { values { rowId display } error } }',
   recordScanResults: 'mutation RecordScanResults($input: RecordScanResultsInput!) { recordScanResults(input: $input) { summary { written overwritten kept addedStudents createdColumns skipped updatedStudents } errors { field code message } } }',
   scanStudents: 'query ScanStudents($tableId: ID!) { studentRows(tableId: $tableId) { id matricola lastName firstName } }',
   assignScanSheetStudent: `mutation AssignScanSheetStudent($input: AssignScanSheetStudentInput!) { assignScanSheetStudent(input: $input) { scan { ${SCAN} sheets { ${SCAN_SHEET} } } errors { field code message } } }`,

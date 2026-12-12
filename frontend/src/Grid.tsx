@@ -123,6 +123,7 @@ export default function Grid({ columns, rows, header, footer, onCommit, selected
     const row = rows[current.row];
     const column = columns[current.column];
     if (!row || !column) return;
+    if (column.formula) return; // calcolata: si modifica la formula, non le celle
     const state = states[key(row.id, column.id)];
     editingRef.current = true;
     setEditing({ draft: initial ?? (state?.status === 'error' ? state.draft : editText(row, column)) });
@@ -187,7 +188,7 @@ export default function Grid({ columns, rows, header, footer, onCommit, selected
     if (event.key === 'Home') { event.preventDefault(); move(0, -current.column); return; }
     if (event.key === 'End') { event.preventDefault(); move(0, columnCount - 1 - current.column); return; }
     if (event.key === 'Enter' || event.key === 'F2') { event.preventDefault(); startEdit(); return; }
-    if (event.key === 'Delete' || event.key === 'Backspace') { event.preventDefault(); void commit(current, ''); return; }
+    if (event.key === 'Delete' || event.key === 'Backspace') { event.preventDefault(); if (!columns[current.column]?.formula) void commit(current, ''); return; }
     if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) { event.preventDefault(); startEdit(event.key); }
   }
 
@@ -221,6 +222,7 @@ export default function Grid({ columns, rows, header, footer, onCommit, selected
           const classes = [`kind-${column.kind.toLowerCase()}`];
           const edge = edges(columnIndex);
           if (edge) classes.push(edge);
+          if (column.formula) classes.push('computed');
           if (isActive) classes.push('active');
           if (state) classes.push(state.status);
           const colored = column.kind === 'GRADE' && !uncolored?.includes(column.id);
@@ -229,7 +231,7 @@ export default function Grid({ columns, rows, header, footer, onCommit, selected
           if (column.kind === 'GRADE' && !colored && belowThreshold(findCell(row, column), column)) classes.push('below');
           return <td key={column.id} data-cell={`${rowIndex}:${columnIndex}`} tabIndex={isActive ? 0 : -1} className={classes.join(' ')}
             style={background ? { background } : undefined}
-            title={state?.status === 'error' ? state.message : undefined}
+            title={state?.status === 'error' ? state.message : column.formula ? 'Colonna calcolata: si modifica la formula, dal menu della colonna' : undefined}
             onClick={() => { if (!isActive) setActive({ row: rowIndex, column: columnIndex }); }}
             onDoubleClick={() => { setActive({ row: rowIndex, column: columnIndex }); startEdit(); }}>
             {isActive && editing

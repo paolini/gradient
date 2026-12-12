@@ -30,7 +30,7 @@ Sono implementati:
 - abbinamento dei fogli dei codici anonimi agli studenti della tabella del compito tramite il riconoscimento di cognome, nome e matricola scritti a mano, con un servizio facoltativo separato;
 - storico delle modifiche e delle eliminazioni nelle tabelle dei corsi, memorizzato nel database e non ancora consultabile dall'interfaccia.
 
-Non sono ancora implementati collegamento account, pannello amministrativo, importazione ed esportazione dei compiti, formule, riepilogo del corso e collegamenti tra tabelle.
+Non sono ancora implementati collegamento account, pannello amministrativo, importazione ed esportazione dei compiti, riepilogo del corso e collegamenti tra tabelle.
 
 ## Accesso
 
@@ -177,7 +177,7 @@ Sono implementati i tipi **flag**, **voto**, **numero**, **testo** e **codice**:
 - il tipo **numero** (deciso il 12 dicembre 2026) contiene un decimale esatto, fino a quattro cifre decimali, negativi ammessi, senza modificatori, scala, sufficienza né colori; si ordina numericamente e nei calcoli varrà come un voto senza modificatore. Una colonna passa da voto a numero e viceversa senza toccare le celle: da voto a numero soltanto se nessun voto ha un modificatore, e la scala si perde; da numero a voto la colonna parte senza massimo né sufficienza, con i negativi ammessi se ce ne sono. Le colonne voto create prima per i conteggi non sono state convertite automaticamente;
 - il tipo **codice** (deciso il 12 dicembre 2026) è per stringhe di simboli che contano carattere per carattere, come risposte, codici compito e sigle: le celle sono testo come nel tipo testo, ma si mostrano a spaziatura fissa, centrate, e si ordinano carattere per carattere, senza le regole della lingua. Anche la matricola si mostra così, pur restando una colonna anagrafica. Nelle colonne voto, numero, flag, DSA/DIS, codice e matricola valori e titoli sono centrati. Oltre a quello fra voto e numero, è l'unico cambio di tipo ammesso: una colonna passa da testo a codice e viceversa, nella finestra della colonna, senza toccare le celle. Le colonne di testo create prima non sono state convertite automaticamente.
 
-Il valore numerico dei modificatori nei calcoli (incremento di `+` e `-`, bonus della lode) sarà configurato con le formule.
+Il valore numerico dei modificatori nei calcoli è una proprietà della colonna voto, non della formula (deciso il 12 dicembre 2026): per ora è fisso, `+` e `-` valgono un terzo di punto e la lode zero, e potrà diventare configurabile nella colonna.
 
 ### Compiti a risposta multipla
 
@@ -361,15 +361,10 @@ Ordine di lavoro concordato: archivio degli esercizi con testi (implementato); p
 
 ### Altre proposte sulle colonne
 
-Proposta in discussione, non ancora approvata né implementata:
-
-- colonna **calcolata**, con una formula che fa riferimento alle colonne per nome e viene valutata dal server.
-
-La proposta prevede inoltre l'aggiunta di più colonne di esercizi in un'unica operazione e la copia della struttura delle colonne da un'altra tabella.
+Le colonne calcolate sono descritte in «Colonne calcolate». Proposta in discussione, non ancora approvata né implementata: l'aggiunta di più colonne di esercizi in un'unica operazione e la copia della struttura delle colonne da un'altra tabella.
 
 Questioni aperte:
 
-- sintassi delle formule e valutazione esclusivamente lato server;
 - se le viste potranno essere condivise tra i docenti del corso, e se dovranno anche filtrare le righe;
 - se la lode debba essere ammessa soltanto sul massimo della scala.
 
@@ -422,6 +417,8 @@ Il significato numerico dei modificatori è configurabile per colonna:
 - `-` sottrae un incremento, inizialmente un terzo di punto;
 - `L` indica la lode e aggiunge un bonus configurabile, anche zero. Per esempio, `30L` può contribuire ai calcoli come 30, 31 o 33.
 
+Implementato il 12 dicembre 2026 con valori fissi per tutte le colonne: un terzo di punto per `+` e `-`, bonus zero per la lode. La configurazione per colonna non è ancora disponibile.
+
 La lode deve essere conservata indipendentemente dal suo bonus numerico. Anche gli altri modificatori restano distinti dal valore base: `7+` non viene sostituito in memoria con la sola approssimazione numerica del risultato.
 
 L'inserimento di un modificatore su una base decimale, come `7,5+`, deve essere rifiutato. Il codice di valutazione deve comunque saper interpretare una simile combinazione qualora venga ricevuta: nell'esempio, come `7.5 + 1/3`.
@@ -443,23 +440,25 @@ Un voto mancante è sempre distinto da uno zero. Non codifica il motivo della ma
 
 Deve essere possibile configurare una colonna affinché un voto mancante venga trattato come zero nei calcoli, senza trasformare il dato memorizzato in zero.
 
-Per le formule si prevedono tre possibili comportamenti:
-
-- il vuoto conta come zero;
-- il vuoto viene escluso dal conteggio;
-- il vuoto rende mancante il risultato.
-
-La sintassi e la relazione tra configurazione della colonna e comportamento della singola formula saranno definite in seguito.
+Per le formule si prevedevano tre possibili comportamenti: il vuoto conta come zero, viene escluso dal conteggio, oppure rende mancante il risultato. Deciso il 12 dicembre 2026, per ora vale soltanto l'ultimo: un valore vuoto rende vuoto il risultato di qualunque funzione che lo riceve, comprese somma e media; per contare zero si inserisce esplicitamente 0 nella cella. Gli altri comportamenti potranno essere aggiunti in seguito.
 
 ## Colonne calcolate
 
-Le formule devono permettere calcoli tra colonne, aggregazioni come le medie e riscalamenti. Sintassi e funzioni disponibili sono ancora da definire.
+Implementate secondo le decisioni del 12 dicembre 2026.
 
-Le colonne voto calcolate restituiscono esclusivamente un numero oppure un valore mancante: **non possono avere modificatori**, nemmeno la lode. Quando una formula legge un voto inserito, usa il suo valore numerico comprensivo dell'effetto del modificatore configurato.
+Una colonna voto o numero può essere **calcolata**: la scelta si fa soltanto alla creazione della colonna, che poi resta calcolata. Le sue celle sono in sola lettura nella griglia; il risultato si modifica cambiando la formula o i dati da cui dipende. Un voto calcolato ha massimo e sufficienza facoltativi, che servono ai colori, ma nessun modificatore: produce soltanto un numero oppure un valore mancante. Un risultato sopra il massimo o negativo si mostra comunque.
 
-Gli arrotondamenti devono essere richiesti esplicitamente dal docente nella formula; non costituiscono una trasformazione automatica implicita del voto.
+**Formula come albero.** La formula non si scrive come testo: è un albero di valutazione costruito scegliendo, in ogni casella, una colonna, un numero o una funzione. Così non si possono inserire formule sintatticamente non valide e non serve una documentazione della sintassi: ogni funzione ha nell'elenco una riga di spiegazione. L'editor mostra l'albero rientrato, un elemento per riga con gli argomenti sotto; il menu ⋮ di ogni elemento permette di applicarvi una funzione (che lo racchiude come primo argomento), di cambiare funzione conservando gli argomenti, di togliere la funzione lasciando il primo argomento e di svuotarlo. Sotto l'albero compaiono la formula in forma leggibile, per esempio `ARROTONDA(Es1 + Es2 − Bonus; 0)`, e i risultati sulle prime righe della tabella calcolati dal server. Si salva soltanto una formula completa.
 
-Un voto calcolato non richiede conferma manuale. Per modificarne il risultato, il docente può aggiungere una colonna, per esempio un bonus, e includerla nella formula. Non è previsto un meccanismo di sovrascrittura manuale della cella calcolata.
+**Funzioni.** Somma, Prodotto, Media, Minimo e Massimo con due o più argomenti; Opposto e Reciproco con uno (sottrazione e divisione si ottengono sommando l'opposto e moltiplicando per il reciproco, e così si leggono nel testo della formula); Arrotonda (valore; decimali), con i decimali un numero intero da 0 a 6 e l'arrotondamento scolastico, da ,5 in su verso l'alto e lontano dallo zero per i negativi; Riscala (valore; da massimo; a massimo), cioè valore × a massimo / da massimo. Condizioni (per esempio con i flag) sono rinviate.
+
+**Valori.** Le formule usano colonne voto e numero della stessa riga, comprese altre colonne calcolate, senza cicli. Un voto vale il suo valore base più il valore del modificatore (vedi «Modificatori»). Un valore vuoto rende vuoto il risultato, e anche la divisione per zero (reciproco di zero, riscalamento da un massimo zero) dà un risultato vuoto; in futuro si potrà aggiungere un valore «errore» distinto dal vuoto, che si propaghi allo stesso modo ma si mostri diversamente, per non confondere un dato mancante con un'operazione impossibile. Il calcolo usa frazioni esatte: `7+` vale esattamente 22/3 e un terzo per tre fa esattamente uno. Il valore si mostra con al massimo due decimali, soltanto nella visualizzazione: ordinamento, colori e calcoli successivi usano il valore esatto. Gli arrotondamenti veri si chiedono esplicitamente con Arrotonda.
+
+**Calcolo sul server, senza memorizzare i risultati.** Il server calcola i valori a ogni lettura e li invia come celle ordinarie, anche dopo la modifica di una cella; il client non conosce le formule e i client API ricevono gli stessi valori. I risultati non si memorizzano, così non possono mai essere vecchi rispetto ai dati e lo storico non si riempie di valori derivati: conserva gli ingressi e le versioni della formula. Il limite è che un calcolato non è un valore fermo: se cambiano la formula o i dati, cambia anche il risultato già comunicato. Per fissare un voto finale si prevede in futuro un'azione esplicita «Copia i valori in una colonna», che scriva i risultati correnti in una colonna ordinaria, con la stessa regola della registrazione della scansione (celle vuote scritte, diverse soltanto dopo conferma).
+
+**Memorizzazione.** L'albero sta nella configurazione della colonna, insieme all'eventuale scala, con i riferimenti alle colonne per identificativo: rinominare una colonna non cambia le formule. Le dipendenze si ricavano dalle formule quando servono, senza una tabella separata. Una colonna usata in una formula non si può eliminare; il cambio fra voto e numero resta possibile, anche per le colonne calcolate, che conservano la formula. Le colonne calcolate non sono destinazioni della registrazione della scansione né di «Imposta valore…».
+
+Un voto calcolato non richiede conferma manuale. Per modificarne il risultato, il docente può aggiungere una colonna, per esempio un bonus, e includerla nella formula. Non è previsto un meccanismo di sovrascrittura manuale della cella calcolata. Medie su tutta la colonna e riferimenti ad altre tabelle verranno con il riepilogo del corso.
 
 ## Perimetro iniziale e questioni aperte
 
@@ -472,6 +471,6 @@ Restano da discutere in particolare:
 - eventuale accesso degli studenti;
 - eventuali altre politiche di reimportazione, per esempio la scelta di non aggiornare l'anagrafica o la rimozione degli studenti assenti dal CSV;
 - configurazione delle colonne e delle informazioni delle prove;
-- formule, precisione dei calcoli e gestione dei valori mancanti;
+- ulteriori comportamenti dei valori mancanti nelle formule, valore «errore» distinto dal vuoto, condizioni, configurazione per colonna dei modificatori;
 - correzione delle risposte multiple e varianti dei compiti;
 - comportamento dettagliato della griglia e modalità di salvataggio.

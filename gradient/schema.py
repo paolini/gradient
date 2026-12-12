@@ -18,7 +18,8 @@ from gradient.database import database_error_details
 from gradient.exams import answer_key, copy_of
 from gradient.csv_import import FIELDS, Mapping, preview_csv
 from gradient.recording import FIELD_KINDS, FIELD_NAMES as FIELD_LABELS, ColumnChoice
-from gradient.services import UNCHANGED, InputError, sheet_review, sheet_score, sheet_status
+from gradient import formulas
+from gradient.services import UNCHANGED, ComputedCell, InputError, sheet_review, sheet_score, sheet_status
 from gradient.typst_render import TypstRenderError, render_variant
 
 logger = logging.getLogger(__name__)
@@ -106,6 +107,57 @@ class TableColumn:
     kind: ColumnKind
     name: str
     grade: GradeScale | None
+    formula: "Formula | None" = strawberry.field(description="Albero di valutazione delle colonne calcolate, in sola lettura nella griglia.")
+
+
+@strawberry.type(description="Elemento di una formula: una colonna, un numero oppure una funzione con i suoi argomenti.")
+class FormulaNode:
+    column: strawberry.ID | None
+    number: str | None = strawberry.field(description="Numero decimale con il punto.")
+    function: str | None = strawberry.field(description="Chiave di una funzione di formulaFunctions.")
+    args: list[int] = strawberry.field(description="Argomenti della funzione: indici in Formula.nodes.")
+
+
+@strawberry.type(description="Albero di valutazione come lista di elementi; root è l'indice della radice.")
+class Formula:
+    root: int
+    nodes: list[FormulaNode]
+
+
+@strawberry.input
+class FormulaNodeInput:
+    column: strawberry.ID | None = None
+    number: str | None = None
+    function: str | None = None
+    args: list[int] = strawberry.field(default_factory=list)
+
+
+@strawberry.input(description="Ogni elemento deve essere usato una volta sola, a partire dalla radice.")
+class FormulaInput:
+    root: int
+    nodes: list[FormulaNodeInput]
+
+
+@strawberry.type
+class FormulaFunction:
+    key: str
+    label: str
+    description: str
+    min_args: int
+    max_args: int | None = strawberry.field(description="Assente se la funzione accetta quanti argomenti si vuole.")
+    arg_labels: list[str] = strawberry.field(description="Nomi degli argomenti per le funzioni con argomenti fissi.")
+
+
+@strawberry.type
+class FormulaPreviewValue:
+    row_id: strawberry.ID
+    display: str | None = strawberry.field(description="Valore mostrato; assente se il risultato è vuoto.")
+
+
+@strawberry.type
+class FormulaPreview:
+    values: list[FormulaPreviewValue]
+    error: str | None = strawberry.field(description="Formula non valida: il motivo.")
 
 
 @strawberry.type
@@ -157,6 +209,9 @@ def table_type(row):
 
 
 def cell_type(cell):
+    if isinstance(cell, ComputedCell):
+        return Cell(column_id=strawberry.ID(cell.column_id), display=formulas.display_text(cell.value), flag=None,
+                    grade_base=formulas.value_text(cell.value), grade_modifier="", text=None)
     if cell.flag is not None:
         display = format_flag(cell.flag)
     elif cell.grade_base is not None:
@@ -189,7 +244,35 @@ def column_type(column):
             pass_threshold=None if scale.pass_threshold is None else format_decimal(scale.pass_threshold),
             modifiers=scale.modifiers,
         )
-    return TableColumn(id=strawberry.ID(column.id), table_id=strawberry.ID(column.table_id), kind=ColumnKind(column.kind), name=column.name, grade=grade)
+    tree = formulas.formula_of(column)
+    formula = None
+    if tree:
+        root, nodes = formulas.to_flat(tree)
+        formula = Formula(root=root, nodes=[FormulaNode(column=strawberry.ID(node.column) if node.column else None, number=node.number,
+                                                        function=node.function, args=list(node.args)) for node in nodes])
+    return TableColumn(id=strawberry.ID(column.id), table_id=strawberry.ID(column.table_id), kind=ColumnKind(column.kind), name=column.name,
+                       grade=grade, formula=formula)
+
+
+async def add_column(store, input: "AddColumnInput"):
+    # La conversione della formula sta nella coroutine, così i suoi errori diventano errori di input.
+    return await store.add_column(str(input.table_id), input.kind.value, input.name, scale_data(input.grade), formula_data(input.formula))
+
+
+async def update_column(store, input: "UpdateColumnInput"):
+    return await store.update_column(str(input.column_id), input.name, scale_data(input.grade), input.kind.value if input.kind else None,
+                                     formula_data(input.formula))
+
+
+def formula_data(formula: "FormulaInput | None") -> dict | None:
+    """Albero dalla lista piatta del contratto; la struttura sbagliata diventa un errore di input."""
+    if formula is None:
+        return None
+    nodes = [formulas.FlatNode(str(node.column) if node.column is not None else None, node.number, node.function, tuple(node.args)) for node in formula.nodes]
+    try:
+        return formulas.from_flat(formula.root, nodes)
+    except formulas.FormulaError as error:
+        raise InputError("formula", str(error)) from None
 
 
 def view_type(view):
@@ -281,6 +364,7 @@ class AddColumnInput:
     kind: ColumnKind
     name: str
     grade: GradeScaleInput | None = None
+    formula: FormulaInput | None = strawberry.field(default=None, description="Colonna calcolata: soltanto per GRADE e NUMBER, scelta alla creazione.")
 
 
 @strawberry.input
@@ -289,6 +373,7 @@ class UpdateColumnInput:
     name: str | None = None
     grade: GradeScaleInput | None = None
     kind: ColumnKind | None = strawberry.field(default=None, description="Nuovo tipo: soltanto fra TEXT e CODE o fra GRADE e NUMBER, senza toccare le celle.")
+    formula: FormulaInput | None = strawberry.field(default=None, description="Nuova formula di una colonna già calcolata.")
 
 
 @strawberry.input
@@ -1293,6 +1378,24 @@ class Query:
     async def table_columns(self, info: Info, table_id: strawberry.ID) -> list[TableColumn]:
         return [column_type(column) for column in await execute(info.context["store"].columns(str(table_id)))]
 
+    @strawberry.field(description="Funzioni disponibili nelle colonne calcolate. Un valore vuoto rende vuoto il risultato di ogni funzione.")
+    def formula_functions(self) -> list[FormulaFunction]:
+        return [FormulaFunction(key=item.key, label=item.label, description=item.description, min_args=item.min_args,
+                                max_args=item.max_args, arg_labels=list(item.arg_labels)) for item in formulas.FUNCTIONS]
+
+    @strawberry.field(description="Valori che una formula darebbe nelle righe indicate (al massimo 20), senza salvarla. columnId: la colonna che si sta modificando.")
+    async def formula_preview(self, info: Info, table_id: strawberry.ID, formula: FormulaInput, row_ids: list[strawberry.ID],
+                              column_id: strawberry.ID | None = None) -> FormulaPreview:
+        try:
+            values = await info.context["store"].formula_preview(str(table_id), str(column_id) if column_id else None, formula_data(formula),
+                                                                 [str(item) for item in row_ids])
+        except InputError as error:
+            if error.field != "formula":
+                raise
+            return FormulaPreview(values=[], error=str(error))
+        return FormulaPreview(values=[FormulaPreviewValue(row_id=strawberry.ID(row_id), display=None if value is None else formulas.display_text(value))
+                                      for row_id, value in values], error=None)
+
     @strawberry.field(description="Esercizi dell'archivio personale o, con courseId, del corso, dal più recente; la ricerca considera titolo, testi e risposte.")
     async def exercises(self, info: Info, search: str | None = None, kind: ExerciseKind | None = None,
                         course_id: strawberry.ID | None = None) -> list[ExerciseSummary]:
@@ -1458,11 +1561,11 @@ class Mutation:
 
     @strawberry.mutation
     async def add_column(self, info: Info, input: AddColumnInput) -> ColumnResult:
-        return await mutate(info.context["store"].add_column(str(input.table_id), input.kind.value, input.name, scale_data(input.grade)), ColumnResult, "column", column_type)
+        return await mutate(add_column(info.context["store"], input), ColumnResult, "column", column_type)
 
     @strawberry.mutation
     async def update_column(self, info: Info, input: UpdateColumnInput) -> ColumnResult:
-        return await mutate(info.context["store"].update_column(str(input.column_id), input.name, scale_data(input.grade), input.kind.value if input.kind else None), ColumnResult, "column", column_type)
+        return await mutate(update_column(info.context["store"], input), ColumnResult, "column", column_type)
 
     @strawberry.mutation
     async def delete_column(self, info: Info, column_id: strawberry.ID) -> ColumnResult:

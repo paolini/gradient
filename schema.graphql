@@ -3,6 +3,9 @@ input AddColumnInput {
   kind: ColumnKind!
   name: String!
   grade: GradeScaleInput = null
+
+  """Colonna calcolata: soltanto per GRADE e NUMBER, scelta alla creazione."""
+  formula: FormulaInput = null
 }
 
 input AddExamExercisesInput {
@@ -596,6 +599,72 @@ type FieldError {
   message: String!
 }
 
+"""
+Albero di valutazione come lista di elementi; root è l'indice della radice.
+"""
+type Formula {
+  root: Int!
+  nodes: [FormulaNode!]!
+}
+
+type FormulaFunction {
+  key: String!
+  label: String!
+  description: String!
+  minArgs: Int!
+
+  """Assente se la funzione accetta quanti argomenti si vuole."""
+  maxArgs: Int
+
+  """Nomi degli argomenti per le funzioni con argomenti fissi."""
+  argLabels: [String!]!
+}
+
+"""
+Ogni elemento deve essere usato una volta sola, a partire dalla radice.
+"""
+input FormulaInput {
+  root: Int!
+  nodes: [FormulaNodeInput!]!
+}
+
+"""
+Elemento di una formula: una colonna, un numero oppure una funzione con i suoi argomenti.
+"""
+type FormulaNode {
+  column: ID
+
+  """Numero decimale con il punto."""
+  number: String
+
+  """Chiave di una funzione di formulaFunctions."""
+  function: String
+
+  """Argomenti della funzione: indici in Formula.nodes."""
+  args: [Int!]!
+}
+
+input FormulaNodeInput {
+  column: ID = null
+  number: String = null
+  function: String = null
+  args: [Int!]! = []
+}
+
+type FormulaPreview {
+  values: [FormulaPreviewValue!]!
+
+  """Formula non valida: il motivo."""
+  error: String
+}
+
+type FormulaPreviewValue {
+  rowId: ID!
+
+  """Valore mostrato; assente se il risultato è vuoto."""
+  display: String
+}
+
 input GenerateExamCodesInput {
   examId: ID!
 
@@ -829,6 +898,16 @@ type Query {
   courseTables(courseId: ID!): [CourseTable!]!
   studentRows(tableId: ID!): [StudentRow!]!
   tableColumns(tableId: ID!): [TableColumn!]!
+
+  """
+  Funzioni disponibili nelle colonne calcolate. Un valore vuoto rende vuoto il risultato di ogni funzione.
+  """
+  formulaFunctions: [FormulaFunction!]!
+
+  """
+  Valori che una formula darebbe nelle righe indicate (al massimo 20), senza salvarla. columnId: la colonna che si sta modificando.
+  """
+  formulaPreview(tableId: ID!, formula: FormulaInput!, rowIds: [ID!]!, columnId: ID = null): FormulaPreview!
 
   """
   Esercizi dell'archivio personale o, con courseId, del corso, dal più recente; la ricerca considera titolo, testi e risposte.
@@ -1233,6 +1312,11 @@ type TableColumn {
   kind: ColumnKind!
   name: String!
   grade: GradeScale
+
+  """
+  Albero di valutazione delle colonne calcolate, in sola lettura nella griglia.
+  """
+  formula: Formula
 }
 
 type TableResult {
@@ -1280,6 +1364,9 @@ input UpdateColumnInput {
   Nuovo tipo: soltanto fra TEXT e CODE o fra GRADE e NUMBER, senza toccare le celle.
   """
   kind: ColumnKind = null
+
+  """Nuova formula di una colonna già calcolata."""
+  formula: FormulaInput = null
 }
 
 input UpdateExamExerciseInput {
