@@ -312,7 +312,7 @@ td.token-actions { text-align: right; }
 .answers-link a { font-family: "DejaVu Sans Mono", ui-monospace, monospace; font-size: 20px; font-weight: 700; letter-spacing: 1px; }
 .answers-state { padding: 3px 10px; border-radius: 999px; background: #eef2f1; color: #536770; font-size: 14px; font-weight: 600; }
 .answers-state.active { background: #dcf1e8; color: #1d6b4f; }
-.record-panel { margin-bottom: 20px; padding: 16px; border: 1px solid #dbe3e0; border-radius: 8px; background: #fafcfb; }
+.record-panel { margin: 0; }
 .record-panel h3 { font-size: 15px; margin: 16px 0 6px; }
 .record-columns, .record-students { border-collapse: collapse; font-size: 14px; }
 .record-columns td, .record-columns th, .record-students td, .record-students th { padding: 4px 8px 4px 0; text-align: left; }

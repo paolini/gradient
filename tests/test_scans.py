@@ -279,6 +279,8 @@ def test_record_scan_results(users):
     gql(client, "mutation($r: ID!, $c: ID!) { setCell(input: {rowId: $r, columnId: $c, value: \"7,5\"}) { errors { code } } }",
         r=scored["id"], c=named["Punteggio"]["id"])
     again = gql(client, RECORD_PREVIEW, id=scan_id)["scanRecordPreview"]
+    # Lo studente aggiunto non si ripropone come nuovo: il foglio è collegato alla sua riga.
+    assert next(entry for entry in again["entries"] if entry["code"] == 103)["rowId"] == rows["Neri"]["id"]
     assert {c["field"]: c["columnId"] for c in again["columns"] if c["columnId"]} == {
         field: named[name]["id"] for field, name in (("CODE", "Codice"), ("ANSWERS", "Risposte"), ("KEY", "Risposte attese"),
                                                      ("SCORE", "Punteggio"), ("CORRECT", "Esatte"), ("BLANK", "Vuote"))}
