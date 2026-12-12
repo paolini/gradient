@@ -30,7 +30,7 @@ def test_key_without_login(client):
     page = client.get("/r/bafimoreku", params={"codice": " 101 "})
     assert page.status_code == 200
     assert page.headers["cache-control"] == "no-store" and "noindex" in page.headers["x-robots-tag"]
-    assert "Analisi &lt;1&gt; · 2026/27 · 20/01/2027" in page.text
+    assert "Analisi &lt;1&gt; · 2026/27 · 20.1.2027" in page.text
     assert "<th>1</th><th>2</th><th>3</th>" in page.text and "<td>B</td><td>D</td><td>A</td>" in page.text
     assert client.calls[-1] == ("bafimoreku", 101)
 

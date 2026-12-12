@@ -14,7 +14,8 @@ Le scelte concordate sono:
 - **GraphQL con Strawberry** per l'API;
 - **React con Vite** e TypeScript per il frontend;
 - **Authlib** e **HTTPX** per il login OAuth, con **itsdangerous** per lo stato OAuth;
-- **pypdfium2**, **numpy** e **Pillow** per la lettura ottica delle scansioni.
+- **pypdfium2**, **numpy** e **Pillow** per la lettura ottica delle scansioni;
+- **segno** per il codice QR del link delle risposte.
 
 Gli strumenti di sviluppo sono **uv** per dipendenze e ambiente Python, **npm** per il frontend, un **Makefile** per i comandi comuni e **Docker** per l'immagine di deploy.
 
@@ -35,6 +36,8 @@ Le altre librerie e le modalità di distribuzione sono ancora da confermare. È 
 Le dipendenze Python sono in `pyproject.toml` e `uv.lock`. Gli ambienti locali, `node_modules`, i risultati delle compilazioni e i file `.env` sono esclusi dal versionamento; i lockfile vanno invece conservati in Git.
 
 Non è necessario attivare manualmente `.venv`: i comandi Python del progetto si eseguono tramite `uv run`. Il Makefile consente di sovrascrivere `UV`, `NPM`, `DOCKER` e `IMAGE`.
+
+Le date si mostrano e si stampano nel formato giorno.mese.anno senza zeri iniziali (20.1.2027), mai gg/mm/aaaa: nel backend con `format_date` di `gradient/cells.py`, nel frontend con `formatDate` e `formatDateTime` di `frontend/src/common.tsx` (data e poi ora hh:mm). I campi di inserimento delle date restano quelli nativi del browser.
 
 ## Configurazione
 

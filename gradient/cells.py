@@ -1,6 +1,7 @@
 """Interpretazione e formattazione dei valori delle celle."""
 import re
 from dataclasses import dataclass, field
+from datetime import date
 from decimal import Decimal, InvalidOperation
 
 # Tipi delle colonne. Le colonne anagrafiche leggono e scrivono i campi della riga.
@@ -127,6 +128,11 @@ def format_decimal(number: Decimal) -> str:
     if "." in text:
         text = text.rstrip("0").rstrip(".")
     return text.replace(".", ",")
+
+
+def format_date(value: date) -> str:
+    """Data in italiano nel formato g.m.aaaa, senza zeri iniziali (20.1.2027): dd/mm/yyyy è ambiguo."""
+    return f"{value.day}.{value.month}.{value.year}"
 
 
 def format_grade(base: Decimal, modifier: str) -> str:

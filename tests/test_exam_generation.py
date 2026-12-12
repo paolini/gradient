@@ -92,7 +92,7 @@ def test_print_pdf_and_overflow():
     from gradient.typst_render import render_exam_pdf
     titles = {"a": "Primo", "b": "Secondo", "c": "Terzo"}
     layouts = generate_layouts(EXERCISES, 2, random.Random(7))
-    data, files, _ = print_document("Analisi", "Scritto", "15/01/2027", "Durata: *90* minuti.", EXERCISES, titles, sheets_for(layouts))
+    data, files, _ = print_document("Analisi", "Scritto", "15.1.2027", "Durata: *90* minuti.", EXERCISES, titles, sheets_for(layouts))
     pdf, summary, _ = render_exam_pdf(data, files)
     assert pdf.startswith(b"%PDF") and summary == [{"code": 101, "pages": 1}, {"code": 102, "pages": 1}]
     long = [ExerciseCopy("a", [{"text": "Testo molto lungo. " * 600, "options": ["a", "b"], "correct": 0}], False)]
@@ -143,7 +143,7 @@ def test_open_a3_booklet_pdf_and_overflow():
     items = [{"exercise": "x", "variant": 0, "options": []}, {"exercise": "y", "variant": 1, "options": []}]
     sheets = [PrintSheet(101, "Rossi", "Ada", "123", items), PrintSheet(None, None, None, None, items)]
     titles = {"x": "Primo", "y": "Secondo"}
-    data, files, labels = open_print_document("Analisi", "Scritto", "15/01/2027", "Istruzioni.", pair, titles, {"x": "8", "y": None}, sheets, duration=90)
+    data, files, labels = open_print_document("Analisi", "Scritto", "15.1.2027", "Istruzioni.", pair, titles, {"x": "8", "y": None}, sheets, duration=90)
     assert '"points": "8 punti"' in data and files["x2v2"] == "Variante" and labels["header"] == "intestazione"
     pdf, summary, bubbles = render_exam_pdf(data, files, OPEN_TEMPLATE)
     document = pypdfium2.PdfDocument(pdf)
@@ -151,7 +151,7 @@ def test_open_a3_booklet_pdf_and_overflow():
     assert summary == [] and bubbles == [] and len(document) == 4
     assert round(document[0].get_width() / 72 * 25.4) == 420 and round(document[0].get_height() / 72 * 25.4) == 297
     # Retro capovolto: il retro è lo stesso ruotato di 180°, il fronte non cambia.
-    data, files, _ = open_print_document("Analisi", "Scritto", "15/01/2027", "Istruzioni.", pair, titles, {"x": "8", "y": None}, sheets, duration=90, flip_back=True)
+    data, files, _ = open_print_document("Analisi", "Scritto", "15.1.2027", "Istruzioni.", pair, titles, {"x": "8", "y": None}, sheets, duration=90, flip_back=True)
     flipped = pypdfium2.PdfDocument(render_exam_pdf(data, files, OPEN_TEMPLATE)[0])
     image = lambda doc, index: np.asarray(doc[index].render(scale=0.5, grayscale=True).to_pil().convert("L"), dtype=np.int16)
     assert np.abs(image(flipped, 0) - image(document, 0)).mean() < 0.5

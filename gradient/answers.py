@@ -9,6 +9,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 from sqlalchemy.exc import SQLAlchemyError
 
+from gradient.cells import format_date
 from gradient.database import database_error_details
 from gradient.services import PublicAnswers, Store
 
@@ -58,7 +59,7 @@ def key_table(key: str) -> str:
 
 
 def answers_page(data: PublicAnswers, raw_code: str, invalid: bool) -> HTMLResponse:
-    details = f"{data.course} · {data.academic_year}" + (f" · {data.date.strftime('%d/%m/%Y')}" if data.date else "")
+    details = f"{data.course} · {data.academic_year}" + (f" · {format_date(data.date)}" if data.date else "")
     value = escape(raw_code, quote=True)
     body = (f"<h1>{escape(data.title)}</h1><p class=\"details\">{escape(details)}</p>"
             f'<form method="get"><label for="codice">Codice compito</label>'
