@@ -45,6 +45,8 @@ function RecordPanel({ scan, onClose }: { scan: ExamScan; onClose: () => void })
   const [choices, setChoices] = useState<Choice[] | null>(null);
   const [students, setStudents] = useState<Record<string, { include: boolean; matricola: string; lastName: string; firstName: string }>>({});
   const [overwrite, setOverwrite] = useState(false);
+  // Fogli i cui dati anagrafici da aggiornare non si applicano (gli altri sì: indicati a mano sul foglio).
+  const [skipUpdates, setSkipUpdates] = useState<Set<string>>(new Set());
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [summary, setSummary] = useState<ScanRecordSummary | null>(null);
@@ -84,7 +86,8 @@ function RecordPanel({ scan, onClose }: { scan: ExamScan; onClose: () => void })
       const newStudents = Object.entries(students).filter(([, student]) => student.include)
         .map(([sheetId, student]) => ({ sheetId, matricola: student.matricola || null, lastName: student.lastName, firstName: student.firstName }));
       const data = await graphql<{ recordScanResults: MutationResult<{ summary: ScanRecordSummary | null }> }>(operations.recordScanResults,
-        { input: { scanId: scan.id, columns: input(choices), overwrite, newStudents } });
+        { input: { scanId: scan.id, columns: input(choices), overwrite, newStudents,
+          updateStudents: preview!.entries.filter(entry => entry.studentChanges.length && !skipUpdates.has(entry.sheetId)).map(entry => entry.sheetId) } });
       const result = requireSuccess(data.recordScanResults);
       setSummary(result.summary);
       setOverwrite(false);
@@ -101,6 +104,8 @@ function RecordPanel({ scan, onClose }: { scan: ExamScan; onClose: () => void })
   const differences = preview.entries.flatMap(entry => entry.values.filter(item => item.status === 'different').map(item => ({ entry, item })));
   const writes = preview.entries.reduce((total, entry) => total + entry.values.filter(item => item.status === 'new').length, 0);
   const newEntries = preview.entries.filter(entry => !entry.rowId);
+  const updateEntries = preview.entries.filter(entry => entry.studentChanges.length > 0);
+  const CHANGE_LABELS = { matricola: 'matricola', lastName: 'cognome', firstName: 'nome' } as const;
   const fieldLabel = (field: string) => labels[field] ?? choices.find(choice => choice.field === field)?.name ?? field;
   const allFields: { field: Choice['field']; label: string; kind: 'TEXT' | 'GRADE' }[] = [
     { field: 'CODE', label: 'Codice', kind: 'TEXT' }, { field: 'ANSWERS', label: 'Risposte', kind: 'TEXT' }, { field: 'KEY', label: 'Risposte attese', kind: 'TEXT' },
@@ -111,7 +116,7 @@ function RecordPanel({ scan, onClose }: { scan: ExamScan; onClose: () => void })
     {error && <p role="alert" className="error">{error}</p>}
     {summary && <p role="status" className="notice">Registrato: {summary.written} celle scritte{summary.overwritten ? ` (${summary.overwritten} sovrascritte)` : ''}
       {summary.addedStudents ? `, ${summary.addedStudents} studenti aggiunti` : ''}{summary.createdColumns ? `, ${summary.createdColumns} colonne create` : ''}
-      {summary.kept ? `, ${summary.kept} valori diversi lasciati invariati` : ''}.</p>}
+      {summary.kept ? `, ${summary.kept} valori diversi lasciati invariati` : ''}{summary.updatedStudents ? `, dati anagrafici aggiornati per ${summary.updatedStudents} studenti` : ''}.</p>}
     <fieldset disabled={pending}>
       <table className="record-columns">
         <thead><tr><th>Dato</th><th>Colonna della tabella</th></tr></thead>
@@ -149,6 +154,15 @@ function RecordPanel({ scan, onClose }: { scan: ExamScan; onClose: () => void })
           })}</tbody></table>
         <p className="hint">I dati sono quelli letti dalla scansione: controllarli e correggerli prima di registrare. Gli studenti non spuntati non vengono registrati.</p>
       </>}
+      {updateEntries.length > 0 && <>
+        <h3>Dati anagrafici da aggiornare</h3>
+        <ul className="record-differences">{updateEntries.map(entry => <li key={entry.sheetId}>
+          <label className="check"><input type="checkbox" checked={!skipUpdates.has(entry.sheetId)} onChange={event => setSkipUpdates(current => {
+            const next = new Set(current); if (event.target.checked) next.delete(entry.sheetId); else next.add(entry.sheetId); return next; })} />
+            Pagina {entry.page}, {entry.lastName} {entry.firstName}: {entry.studentChanges.map((change, index) => <span key={change.field}>{index ? '; ' : ''}
+              {CHANGE_LABELS[change.field]} {change.current ? <s>{change.current}</s> : <em>mancante</em>} → <strong>{change.value || '(vuoto)'}</strong></span>)}</label></li>)}</ul>
+        <p className="hint">Indicati sui fogli: si applicano alle righe della tabella quando registri, se spuntati.</p>
+      </>}
       {differences.length > 0 && <>
         <h3>Valori diversi da quelli già nella tabella</h3>
         <ul className="record-differences">{differences.map(({ entry, item }) => <li key={entry.sheetId + item.field}>
@@ -168,9 +182,9 @@ function RecordPanel({ scan, onClose }: { scan: ExamScan; onClose: () => void })
 type NewStudent = { matricola: string; lastName: string; firstName: string };
 
 /** Intestazione scritta a mano e scelta dello studente della tabella per un foglio anonimo. */
-function StudentFields({ sheet, students, rowId, onRowId, newStudent, onNewStudent, disabled }: {
+function StudentFields({ sheet, students, rowId, onRowId, newStudent, onNewStudent, update, onUpdate, disabled }: {
   sheet: ScanSheet; students: Student[] | null; rowId: string; onRowId: (value: string) => void;
-  newStudent: NewStudent; onNewStudent: (value: NewStudent) => void; disabled: boolean;
+  newStudent: NewStudent; onNewStudent: (value: NewStudent) => void; update: NewStudent | null; onUpdate: (value: NewStudent | null) => void; disabled: boolean;
 }) {
   const [image, setImage] = useState<string | null | undefined>(undefined);
   useEffect(() => {
@@ -180,6 +194,8 @@ function StudentFields({ sheet, students, rowId, onRowId, newStudent, onNewStude
     return () => { active = false; };
   }, [sheet.id]);
   const same = rowId === NEW ? (students ?? []).find(student => student.matricola && student.matricola === newStudent.matricola.trim()) : undefined;
+  const chosen = rowId && rowId !== NEW ? (students ?? []).find(student => student.id === rowId) : undefined;
+  const taken = chosen && update ? (students ?? []).find(student => student.id !== chosen.id && student.matricola && student.matricola === update.matricola.trim()) : undefined;
 
   return <div className="student-choice">
     {image === undefined ? <p role="status">Caricamento dell'intestazione…</p>
@@ -201,6 +217,20 @@ function StudentFields({ sheet, students, rowId, onRowId, newStudent, onNewStude
       </div>
       {same ? <p className="hint warning">La matricola è già nella tabella, di {same.lastName} {same.firstName}: se è lo stesso studente sceglierlo dall'elenco.</p>
         : <p className="hint">Dati letti dalla scrittura, da correggere guardando l'intestazione.</p>}
+    </>}
+    {chosen && !update && <p className="hint">Nella tabella: {chosen.lastName} {chosen.firstName} · {chosen.matricola ?? 'matricola mancante'}{' '}
+      <button type="button" className="link-button" disabled={disabled}
+        onClick={() => onUpdate({ matricola: chosen.matricola ?? '', lastName: chosen.lastName, firstName: chosen.firstName })}>Aggiorna i dati nella tabella</button></p>}
+    {chosen && update && <>
+      <p className="hint">Dati da aggiornare nella tabella, per esempio una matricola mancante o un nome sbagliato:{' '}
+        <button type="button" className="link-button" disabled={disabled} onClick={() => onUpdate(null)}>Non aggiornare</button></p>
+      <div className="new-student">
+        <label>Cognome<input value={update.lastName} maxLength={200} disabled={disabled} onChange={event => onUpdate({ ...update, lastName: event.target.value })} /></label>
+        <label>Nome<input value={update.firstName} maxLength={200} disabled={disabled} onChange={event => onUpdate({ ...update, firstName: event.target.value })} /></label>
+        <label>Matricola<input value={update.matricola} maxLength={64} inputMode="numeric" disabled={disabled} onChange={event => onUpdate({ ...update, matricola: event.target.value })} /></label>
+      </div>
+      {taken ? <p className="hint warning">La matricola è già di {taken.lastName} {taken.firstName} nella tabella.</p>
+        : <p className="hint">Nella tabella: {chosen.lastName} {chosen.firstName} · {chosen.matricola ?? 'matricola mancante'}. La riga cambia soltanto con «Registra nella tabella», confermando l'aggiornamento.</p>}
     </>}
   </div>;
 }
@@ -226,12 +256,16 @@ function SheetReview({ sheet, tableId, onSaved, onClose }: { sheet: ScanSheet; t
   const [answers, setAnswers] = useState(savedAnswers);
   const [rowId, setRowId] = useState(savedRowId);
   const [newStudent, setNewStudent] = useState<NewStudent>(savedNew);
+  const savedUpdate: NewStudent | null = sheet.studentUpdate ? { ...sheet.studentUpdate, matricola: sheet.studentUpdate.matricola ?? '' } : null;
+  const [update, setUpdate] = useState<NewStudent | null>(savedUpdate);
+  const sameData = (a: NewStudent | null, b: NewStudent | null) => a === b || (!!a && !!b && a.lastName === b.lastName && a.firstName === b.firstName && a.matricola.trim() === b.matricola.trim());
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
 
   const answersChanged = withAnswers && answers !== savedAnswers;
   const studentChanged = withStudent && (rowId !== savedRowId || (rowId === NEW && (sheet.studentMatch !== 'new'
-    || newStudent.lastName !== savedNew.lastName || newStudent.firstName !== savedNew.firstName || newStudent.matricola !== savedNew.matricola)));
+    || newStudent.lastName !== savedNew.lastName || newStudent.firstName !== savedNew.firstName || newStudent.matricola !== savedNew.matricola))
+    || (rowId !== NEW && rowId !== '' && !sameData(update, rowId === savedRowId ? savedUpdate : null)));
   const sendAnswers = withAnswers && (sheet.answersToReview || answersChanged);
   const sendStudent = withStudent && (sheet.studentToConfirm || studentChanged);
 
@@ -262,7 +296,8 @@ function SheetReview({ sheet, tableId, onSaved, onClose }: { sheet: ScanSheet; t
     const input: Record<string, unknown> = {};
     if (sendAnswers) input.answers = answers;
     if (sendStudent) input.student = rowId === NEW
-      ? { new: true, newStudent: { ...newStudent, matricola: newStudent.matricola.trim() || null } } : { rowId: rowId || null };
+      ? { new: true, newStudent: { ...newStudent, matricola: newStudent.matricola.trim() || null } }
+      : { rowId: rowId || null, ...(rowId ? { update: update ? { ...update, matricola: update.matricola.trim() || null } : null } : {}) };
     void send('confirmScanSheet', input, true);
   }
 
@@ -286,8 +321,9 @@ function SheetReview({ sheet, tableId, onSaved, onClose }: { sheet: ScanSheet; t
         {notes.map((note, index) => <p key={index}>{note}</p>)}
         {withAnswers && <p className="muted-text">«Conferma» salva la revisione di questo foglio nella scansione. La tabella non cambia finché non premi «Registra nella tabella», che mostra un riepilogo da confermare.</p>}
       </div>
-      {withStudent && <StudentFields sheet={sheet} students={students} rowId={rowId} onRowId={setRowId}
-        newStudent={newStudent} onNewStudent={setNewStudent} disabled={pending} />}
+      {withStudent && <StudentFields sheet={sheet} students={students} rowId={rowId}
+        onRowId={value => { setRowId(value); setUpdate(value === savedRowId ? savedUpdate : null); }}
+        newStudent={newStudent} onNewStudent={setNewStudent} update={update} onUpdate={setUpdate} disabled={pending} />}
       {sheet.error && <p className="error">{sheet.error}</p>}
       {sheet.warnings.length > 0 && <ul className="sheet-warnings">{sheet.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>}
       {sheet.questions.length > 0 && <table className="question-table">
@@ -381,7 +417,7 @@ export default function ScanPage({ courseId, examId, scanId }: { courseId: strin
               <td><button type="button" className="link-button" aria-expanded={open === sheet.id}>{STATUS_LABELS[sheet.status]}</button></td>
             </tr>
             {open === sheet.id && <tr className="review-row"><td colSpan={8}>
-              <SheetReview key={[sheet.id, sheet.reviewedAnswers, sheet.studentMatch, sheet.student?.rowId, JSON.stringify(sheet.newStudent)].join('|')} sheet={sheet} tableId={scan.tableId} onSaved={setScan} onClose={() => setOpen(null)} />
+              <SheetReview key={[sheet.id, sheet.reviewedAnswers, sheet.studentMatch, sheet.student?.rowId, JSON.stringify(sheet.newStudent), JSON.stringify(sheet.studentUpdate)].join('|')} sheet={sheet} tableId={scan.tableId} onSaved={setScan} onClose={() => setOpen(null)} />
             </td></tr>}
           </Fragment>)}</tbody>
         </table></div>}

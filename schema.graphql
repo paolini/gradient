@@ -104,6 +104,11 @@ input ConfirmScanSheetStudentInput {
   """
   new: Boolean! = false
 
+  """
+  Con rowId: dati anagrafici da aggiornare nella tabella; null per toglierli, assente per lasciarli.
+  """
+  update: ScanNewStudentDataInput
+
   """Con new: matricola, cognome e nome corretti."""
   newStudent: ScanNewStudentDataInput = null
 }
@@ -891,6 +896,11 @@ input RecordScanResultsInput {
   Studenti nuovi da aggiungere, con i dati confermati; gli altri non si registrano.
   """
   newStudents: [ScanNewStudentInput!]! = []
+
+  """
+  Fogli i cui dati anagrafici indicati si applicano alla riga della tabella.
+  """
+  updateStudents: [ID!]! = []
 }
 
 input ReorderExamExercisesInput {
@@ -1029,6 +1039,9 @@ type ScanRecordEntry {
   lastName: String!
   firstName: String!
   values: [ScanRecordValue!]!
+
+  """Dati anagrafici da aggiornare nella riga, indicati sul foglio."""
+  studentChanges: [ScanRecordStudentChange!]!
 }
 
 """Dati di una scansione registrabili nella tabella."""
@@ -1065,6 +1078,13 @@ type ScanRecordSkipped {
   reason: String!
 }
 
+type ScanRecordStudentChange {
+  """matricola, lastName o firstName."""
+  field: String!
+  current: String
+  value: String
+}
+
 type ScanRecordSummary {
   """Celle scritte, comprese quelle sovrascritte."""
   written: Int!
@@ -1077,6 +1097,9 @@ type ScanRecordSummary {
 
   """Fogli non registrati."""
   skipped: Int!
+
+  """Righe della tabella con i dati anagrafici aggiornati."""
+  updatedStudents: Int!
 }
 
 type ScanRecordValue {
@@ -1150,6 +1173,9 @@ type ScanSheet {
 
   """Dati corretti a mano dello studente nuovo (studentMatch new)."""
   newStudent: ScanNewStudent
+
+  """Dati anagrafici da aggiornare nella tabella per lo studente abbinato."""
+  studentUpdate: ScanNewStudent
 }
 
 type ScanStudent {

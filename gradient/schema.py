@@ -917,6 +917,7 @@ class ScanSheet:
     match_margin: float | None = strawberry.field(description="Scarto del riconoscimento tra il primo e il secondo candidato; più è grande, più l'abbinamento è sicuro.")
     handwriting: ScanHandwriting | None = strawberry.field(description="Lettura libera della scrittura a mano, se riconosciuta.")
     new_student: ScanNewStudent | None = strawberry.field(default=None, description="Dati corretti a mano dello studente nuovo (studentMatch new).")
+    student_update: ScanNewStudent | None = strawberry.field(default=None, description="Dati anagrafici da aggiornare nella tabella per lo studente abbinato.")
 
 
 @strawberry.type
@@ -996,6 +997,14 @@ class ScanRecordEntry:
     last_name: str
     first_name: str
     values: list[ScanRecordValue]
+    student_changes: list["ScanRecordStudentChange"] = strawberry.field(description="Dati anagrafici da aggiornare nella riga, indicati sul foglio.")
+
+
+@strawberry.type
+class ScanRecordStudentChange:
+    field: str = strawberry.field(description="matricola, lastName o firstName.")
+    current: str | None
+    value: str | None
 
 
 @strawberry.type
@@ -1028,6 +1037,7 @@ class RecordScanResultsInput:
     columns: list[ScanRecordColumnInput] = strawberry.field(description="Dati da registrare e loro colonne; i dati assenti non si registrano.")
     overwrite: bool = strawberry.field(default=False, description="Sovrascrive le celle con un valore diverso; altrimenti restano invariate.")
     new_students: list[ScanNewStudentInput] = strawberry.field(default_factory=list, description="Studenti nuovi da aggiungere, con i dati confermati; gli altri non si registrano.")
+    update_students: list[strawberry.ID] = strawberry.field(default_factory=list, description="Fogli i cui dati anagrafici indicati si applicano alla riga della tabella.")
 
 
 @strawberry.type
@@ -1038,6 +1048,7 @@ class ScanRecordSummary:
     added_students: int
     created_columns: int
     skipped: int = strawberry.field(description="Fogli non registrati.")
+    updated_students: int = strawberry.field(description="Righe della tabella con i dati anagrafici aggiornati.")
 
 
 @strawberry.type
@@ -1061,7 +1072,9 @@ def record_preview_type(plan):
         entries=[ScanRecordEntry(sheet_id=strawberry.ID(entry.sheet_id), page=entry.page, code=entry.code,
                                  row_id=strawberry.ID(entry.row_id) if entry.row_id else None, matricola=entry.matricola,
                                  last_name=entry.last_name, first_name=entry.first_name,
-                                 values=[ScanRecordValue(field=ScanRecordField(item.field), value=item.value, current=item.current, status=item.status) for item in entry.values])
+                                 values=[ScanRecordValue(field=ScanRecordField(item.field), value=item.value, current=item.current, status=item.status) for item in entry.values],
+                                 student_changes=[ScanRecordStudentChange(field={"last_name": "lastName", "first_name": "firstName"}.get(change.field, change.field),
+                                                                          current=change.current, value=change.value) for change in entry.changes])
                  for entry in plan.entries],
         skipped=[ScanRecordSkipped(sheet_id=strawberry.ID(item.sheet_id), page=item.page, code=item.code, reason=item.reason) for item in plan.skipped],
     )
@@ -1069,7 +1082,8 @@ def record_preview_type(plan):
 
 def record_summary_type(summary):
     return ScanRecordSummary(written=summary.written, overwritten=summary.overwritten, kept=summary.kept,
-                             added_students=summary.added_students, created_columns=summary.created_columns, skipped=summary.skipped)
+                             added_students=summary.added_students, created_columns=summary.created_columns, skipped=summary.skipped,
+                             updated_students=summary.updated_students)
 
 
 @strawberry.input
@@ -1082,6 +1096,7 @@ class ReviewScanSheetInput:
 class ConfirmScanSheetStudentInput:
     row_id: strawberry.ID | None = strawberry.field(default=None, description="Studente della tabella della scansione; null per nessuno.")
     new: bool = strawberry.field(default=False, description="Studente assente dalla tabella, da aggiungere quando si registrano i risultati.")
+    update: ScanNewStudentDataInput | None = strawberry.field(default=strawberry.UNSET, description="Con rowId: dati anagrafici da aggiornare nella tabella; null per toglierli, assente per lasciarli.")
     new_student: ScanNewStudentDataInput | None = strawberry.field(default=None, description="Con new: matricola, cognome e nome corretti.")
 
 
@@ -1127,6 +1142,9 @@ def scan_type(data):
             if sheet.handwriting else None,
             new_student=ScanNewStudent(matricola=sheet.new_student.get("matricola"), last_name=sheet.new_student.get("last_name") or "",
                                        first_name=sheet.new_student.get("first_name") or "") if sheet.new_student else None,
+            student_update=ScanNewStudent(matricola=sheet.student_update.get("matricola"), last_name=sheet.student_update.get("last_name") or "",
+                                          first_name=sheet.student_update.get("first_name") or "")
+            if sheet.student_update and sheet.student_update.get("row_id") == sheet.student_row_id else None,
         ))
     review = sum(1 for sheet in sheets if sheet.status == "review")
     errors = sum(1 for sheet in sheets if sheet.status == "error")
@@ -1563,7 +1581,9 @@ class Mutation:
         if input.student is not None:
             data = input.student.new_student
             student = (str(input.student.row_id) if input.student.row_id else None, False, input.student.new,
-                       {"matricola": data.matricola, "last_name": data.last_name, "first_name": data.first_name} if data else None)
+                       {"matricola": data.matricola, "last_name": data.last_name, "first_name": data.first_name} if data else None,
+                       UNCHANGED if input.student.update is strawberry.UNSET else None if input.student.update is None else
+                       {"matricola": input.student.update.matricola, "last_name": input.student.update.last_name, "first_name": input.student.update.first_name})
         answers = UNCHANGED if input.answers is strawberry.UNSET else input.answers
         return await mutate(info.context["store"].confirm_scan_sheet(str(input.id), answers, student), ExamScanResult, "scan", scan_type)
 
@@ -1580,7 +1600,8 @@ class Mutation:
                                      "aggiunge gli studenti nuovi indicati e scrive le celle vuote; quelle con un valore diverso soltanto con overwrite.")
     async def record_scan_results(self, info: Info, input: RecordScanResultsInput) -> ScanRecordResult:
         students = {str(item.sheet_id): (item.matricola, item.last_name, item.first_name) for item in input.new_students}
-        operation = info.context["store"].record_scan_results(str(input.scan_id), record_choices(input.columns), input.overwrite, students)
+        operation = info.context["store"].record_scan_results(str(input.scan_id), record_choices(input.columns), input.overwrite, students,
+                                                                  {str(item) for item in input.update_students})
         return await mutate(operation, ScanRecordResult, "summary", record_summary_type)
 
     @strawberry.mutation(description="Elimina una scansione con i fogli letti; non durante l'elaborazione.")
