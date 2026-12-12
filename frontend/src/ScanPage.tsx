@@ -20,6 +20,12 @@ const MATCH_LABELS: Record<NonNullable<ScanSheet['studentMatch']>, string> = { a
 const studentPending = (sheet: ScanSheet, scan: ExamScan) => !sheet.personal && sheet.code !== null && scan.tableId !== null
   && (sheet.studentMatch === 'review' || (sheet.studentMatch === null && sheet.handwriting !== null));
 
+/** Stato nella colonna dell'elenco: risposte da rivedere e studente da confermare sono controlli indipendenti. */
+function sheetStatus(sheet: ScanSheet, scan: ExamScan) {
+  if (!studentPending(sheet, scan)) return STATUS_LABELS[sheet.status];
+  return sheet.status === 'review' ? 'da rivedere, da confermare' : 'da confermare';
+}
+
 function studentName(sheet: ScanSheet) {
   if (sheet.personal) return [sheet.lastName, sheet.firstName].filter(Boolean).join(' ') || '—';
   if (sheet.studentMatch === 'new') return sheet.handwriting ? `${sheet.handwriting.lastName} ${sheet.handwriting.firstName}`.trim() || 'nuovo' : 'nuovo';
@@ -333,25 +339,25 @@ export default function ScanPage({ courseId, examId, scanId }: { courseId: strin
     <section>
       <div className="toolbar" role="group" aria-label="Filtro">
         {(['all', 'review', ...(scan.tableId ? ['student'] : []), 'error'] as Filter[]).map(value => <button key={value} type="button" className={filter === value ? 'small' : 'secondary small'} aria-pressed={filter === value} onClick={() => setFilter(value)}>
-          {value === 'all' ? `Tutti (${scan.sheetCount})` : value === 'review' ? `Da rivedere (${scan.reviewCount})` : value === 'student' ? `Studenti da confermare (${studentCount})` : `Illeggibili (${scan.errorCount})`}</button>)}
+          {value === 'all' ? `Tutti (${scan.sheetCount})` : value === 'review' ? `Risposte da rivedere (${scan.reviewCount})` : value === 'student' ? `Studenti da confermare (${studentCount})` : `Illeggibili (${scan.errorCount})`}</button>)}
       </div>
       {!sheets.length ? <p className="muted-text">{running ? 'Nessun foglio ancora letto.' : 'Nessun foglio.'}</p>
         : <div className="table-scroll"><table className="sheet scan-table">
           <thead><tr><th>Pagina</th><th>Codice</th><th>Studente</th><th>Matricola</th><th>Risposte</th><th>Chiave</th><th>Punteggio</th><th>Stato</th></tr></thead>
           <tbody>{sheets.map(sheet => <Fragment key={sheet.id}>
-            <tr className={`status-${sheet.status}${open === sheet.id ? ' open' : ''}`} onClick={() => setOpen(current => current === sheet.id ? null : sheet.id)}>
+            <tr className={`status-${sheet.status}${studentPending(sheet, scan) ? ' student-pending' : ''}${open === sheet.id ? ' open' : ''}`} onClick={() => setOpen(current => current === sheet.id ? null : sheet.id)}>
               <td>{sheet.page}</td><td className="code">{sheet.code ?? '—'}</td><td>{sheet.code === null ? '—' : studentName(sheet)}
                 {sheet.studentMatch && <small className={`match match-${sheet.studentMatch}`}> {MATCH_LABELS[sheet.studentMatch]}</small>}</td>
               <td>{sheet.personal ? sheet.matricola ?? '' : sheet.student?.matricola ?? ''}</td><td><Answers answers={sheet.answers} answerKey={sheet.key} /></td>
               <td className="key">{sheet.key ?? ''}</td><td className="score">{sheet.score ?? '—'}</td>
-              <td><button type="button" className="link-button" aria-expanded={open === sheet.id}>{STATUS_LABELS[sheet.status]}</button></td>
+              <td><button type="button" className="link-button" aria-expanded={open === sheet.id}>{sheetStatus(sheet, scan)}</button></td>
             </tr>
             {open === sheet.id && <tr className="review-row"><td colSpan={8}>
               <SheetReview key={sheet.id + (sheet.reviewedAnswers ?? '')} sheet={sheet} tableId={scan.tableId} onSaved={setScan} />
             </td></tr>}
           </Fragment>)}</tbody>
         </table></div>}
-      <p className="hint">Fai clic su un foglio per vedere la griglia scansionata, l'annerimento di ogni casella e per confermare o correggere le risposte; nei fogli anonimi anche l'intestazione scritta a mano, per confermare o cambiare lo studente. Le lettere in verde sono giuste, in rosso sbagliate, in giallo da rivedere.</p>
+      <p className="hint">Fai clic su un foglio per vedere la griglia scansionata, l'annerimento di ogni casella e per confermare o correggere le risposte; nei fogli anonimi anche l'intestazione scritta a mano, per confermare o cambiare lo studente. Le lettere in verde sono giuste, in rosso sbagliate, in giallo da rivedere. «Da rivedere» (le risposte): la lettura delle caselle è incerta (per esempio due risposte annerite). «Da confermare» (lo studente): in un foglio anonimo il riconoscimento della scrittura non ha trovato uno studente della tabella con sufficiente sicurezza, o due fogli sembrano dello stesso studente; se lo studente non è nella tabella si sceglie «Nuovo studente».</p>
     </section>
   </>;
 }
