@@ -114,3 +114,72 @@ def test_unreadable_pages_are_reported(users):
     result = wait_scan(client, response.json()["id"])
     assert (result["status"], result["errorCount"]) == ("done", 1)
     assert "Segni di registrazione" in result["sheets"][0]["error"]
+
+
+def test_handwriting_matching(users, monkeypatch):
+    """Riconoscimento simulato: il foglio anonimo si abbina allo studente della tabella del compito,
+    che si può poi cambiare a mano o riportare alla proposta."""
+    from gradient import scanning
+
+    client, owner, other = users
+    client.cookies.set(COOKIE, owner)
+    course_id, exam_id = prepare(client)
+    table_id = create_table(client, course_id, [("300", "Verdi"), ("400", "Neri")])
+    other_table = create_table(client, create_course(client, "Altro"), [("500", "Gialli")])
+    update = "mutation($input: UpdateExamInput!) { updateExam(input: $input) { exam { tableId } errors { field code } } }"
+    base = {"id": exam_id, "title": "Scritto", "pointsCorrect": "2", "pointsWrong": "-0,5", "pointsBlank": "0"}
+    assert gql(client, update, input={**base, "tableId": other_table})["updateExam"]["errors"][0]["field"] == "tableId"
+    assert gql(client, update, input={**base, "tableId": table_id})["updateExam"]["exam"]["tableId"] == table_id
+    # Assente: resta invariata.
+    assert gql(client, update, input=base)["updateExam"]["exam"]["tableId"] == table_id
+
+    calls = []
+
+    async def fake_recognize(settings, fields, job):
+        calls.append(sorted(fields))
+        assert sorted(candidate.last_name for candidate in job.candidates) == ["Neri", "Verdi"]
+        return {"last_name": {"text": "Neri", "scores": {"Neri": -0.1, "Verdi": -9.0}},
+                "first_name": {"text": "Anna", "scores": {"Anna": 0.0}},
+                "matricola": {"text": "400", "scores": {"400": -0.2, "300": -6.0}}}
+
+    monkeypatch.setattr(scanning, "recognize", fake_recognize)
+    monkeypatch.setattr(client.app.state, "settings", client.app.state.settings.model_copy(update={"ocr_url": "http://ocr.invalid"}))
+    pdf = client.get(f"/exams/{exam_id}/pdf")
+    store = Store(client.app.state.store.database, client.portal.call(session_user, client, owner))
+    layout = client.portal.call(store.latest_exam_print, exam_id)
+    response = client.post(f"/exams/{exam_id}/scans", content=scan(pdf.content, layout, {}, angle=0.4), headers=HEADERS)
+    assert response.status_code == 202, response.text
+    assert wait_scan(client, response.json()["id"])["status"] == "done"
+    # Soltanto il foglio del codice anonimo passa dal riconoscimento.
+    assert calls == [["first_name", "last_name", "matricola"]]
+
+    fields = "tableId sheets { id code personal student { rowId lastName matricola } studentMatch matchMargin handwriting { lastName matricola } }"
+    query = f"query($id: ID!) {{ examScan(id: $id) {{ {fields} }} }}"
+    result = gql(client, query, id=response.json()["id"])["examScan"]
+    assert result["tableId"] == table_id
+    sheets = {sheet["code"]: sheet for sheet in result["sheets"]}
+    anonymous = sheets[103]
+    assert anonymous["student"]["lastName"] == "Neri" and anonymous["studentMatch"] == "auto" and anonymous["matchMargin"] >= 5
+    assert anonymous["handwriting"] == {"lastName": "Neri", "matricola": "400"}
+    assert sheets[101]["student"] is None and sheets[101]["studentMatch"] is None and sheets[101]["handwriting"] is None
+    image = gql(client, "query($id: ID!) { scanSheetHeaderImage(id: $id) }", id=anonymous["id"])["scanSheetHeaderImage"]
+    assert image and image.startswith("/9j/")
+
+    assign = f"mutation($input: AssignScanSheetStudentInput!) {{ assignScanSheetStudent(input: $input) {{ scan {{ {fields} }} errors {{ field code }} }} }}"
+    rows = gql(client, "query($id: ID!) { studentRows(tableId: $id) { id lastName } }", id=table_id)["studentRows"]
+    verdi = next(row["id"] for row in rows if row["lastName"] == "Verdi")
+    foreign = gql(client, "query($id: ID!) { studentRows(tableId: $id) { id } }", id=other_table)["studentRows"][0]["id"]
+    assert gql(client, assign, input={"id": anonymous["id"], "rowId": foreign})["assignScanSheetStudent"]["errors"][0]["field"] == "rowId"
+    changed = gql(client, assign, input={"id": anonymous["id"], "rowId": verdi})["assignScanSheetStudent"]["scan"]
+    sheet = next(item for item in changed["sheets"] if item["code"] == 103)
+    assert sheet["student"]["lastName"] == "Verdi" and sheet["studentMatch"] == "manual" and sheet["matchMargin"] is None
+    cleared = gql(client, assign, input={"id": anonymous["id"], "rowId": None})["assignScanSheetStudent"]["scan"]
+    sheet = next(item for item in cleared["sheets"] if item["code"] == 103)
+    assert sheet["student"] is None and sheet["studentMatch"] == "manual"
+    restored = gql(client, assign, input={"id": anonymous["id"], "automatic": True})["assignScanSheetStudent"]["scan"]
+    sheet = next(item for item in restored["sheets"] if item["code"] == 103)
+    assert sheet["student"]["lastName"] == "Neri" and sheet["studentMatch"] == "auto"
+
+    # Un altro utente non vede l'intestazione e non sceglie studenti.
+    client.cookies.set(COOKIE, other)
+    assert gql(client, assign, input={"id": anonymous["id"], "rowId": verdi})["assignScanSheetStudent"]["errors"][0]["code"] == "NOT_FOUND"

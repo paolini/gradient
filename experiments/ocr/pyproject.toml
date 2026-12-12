@@ -2,7 +2,16 @@
 name = "gradient-ocr-experiment"
 version = "0"
 requires-python = ">=3.12,<3.13"
-dependencies = ["torch", "transformers", "pillow", "numpy", "datasets", "sentencepiece", "protobuf"]
+dependencies = [
+    "torch",
+    "transformers",
+    "pillow",
+    "numpy",
+    "datasets",
+    "sentencepiece",
+    "protobuf",
+    "pypdfium2>=5.15.2",
+]
 
 [tool.uv.sources]
 torch = { index = "pytorch-cpu" }

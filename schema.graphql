@@ -39,6 +39,16 @@ type ApiTokenResult {
   errors: [FieldError!]!
 }
 
+input AssignScanSheetStudentInput {
+  id: ID!
+
+  """Studente della tabella della scansione; null per nessuno."""
+  rowId: ID = null
+
+  """Torna alla proposta del riconoscimento, ignorando rowId."""
+  automatic: Boolean! = false
+}
+
 type Cell {
   columnId: ID!
   display: String!
@@ -310,6 +320,11 @@ type Exam {
 
   """Il link pubblico mostra le risposte soltanto se attivo."""
   answersEnabled: Boolean!
+
+  """
+  Tabella della prova: i suoi studenti sono i candidati per i fogli dei codici anonimi.
+  """
+  tableId: ID
   createdAt: DateTime!
   updatedAt: DateTime!
   exercises: [ExamExercise!]!
@@ -372,6 +387,9 @@ type ExamScan {
 
   """queued, running, done, failed, interrupted."""
   status: String!
+
+  """Tabella i cui studenti sono candidati per i fogli dei codici anonimi."""
+  tableId: ID
   pagesTotal: Int
   pagesDone: Int!
   error: String
@@ -727,6 +745,11 @@ type Mutation {
   """
   reviewScanSheet(input: ReviewScanSheetInput!): ExamScanResult!
 
+  """
+  Sceglie a mano lo studente di un foglio scansionato, o torna alla proposta del riconoscimento; gli altri fogli non scelti a mano si riabbinano.
+  """
+  assignScanSheetStudent(input: AssignScanSheetStudentInput!): ExamScanResult!
+
   """Elimina una scansione con i fogli letti; non durante l'elaborazione."""
   deleteExamScan(id: ID!): ExamScanResult!
 
@@ -795,6 +818,11 @@ type Query {
   Ritaglio JPEG della griglia del foglio, in base64; assente se non disponibile.
   """
   scanSheetImage(id: ID!): String
+
+  """
+  Ritaglio JPEG dell'intestazione del foglio con cognome, nome e matricola scritti a mano, in base64.
+  """
+  scanSheetHeaderImage(id: ID!): String
 
   """Token API personali; disponibile soltanto con il login dal browser."""
   apiTokens: [ApiToken!]!
@@ -869,6 +897,12 @@ input SaveViewInput {
   rowSort: [RowSortInput!]!
 }
 
+type ScanHandwriting {
+  lastName: String!
+  firstName: String!
+  matricola: String!
+}
+
 type ScanQuestion {
   """answered, corrected, cancelled, blank, multiple, uncertain."""
   status: String!
@@ -910,6 +944,29 @@ type ScanSheet {
   warnings: [String!]!
   error: String
   questions: [ScanQuestion!]!
+
+  """Studente della tabella abbinato al foglio di un codice anonimo."""
+  student: ScanStudent
+
+  """
+  auto (abbinato dal riconoscimento), review (proposta da confermare), manual (scelto a mano).
+  """
+  studentMatch: String
+
+  """
+  Scarto del riconoscimento tra il primo e il secondo candidato; più è grande, più l'abbinamento è sicuro.
+  """
+  matchMargin: Float
+
+  """Lettura libera della scrittura a mano, se riconosciuta."""
+  handwriting: ScanHandwriting
+}
+
+type ScanStudent {
+  rowId: ID!
+  matricola: String
+  lastName: String!
+  firstName: String!
 }
 
 input SetCellInput {
@@ -1024,6 +1081,11 @@ input UpdateExamInput {
 
   """Assente per lasciarlo invariato."""
   template: ExamTemplate = null
+
+  """
+  Tabella della prova; assente per lasciarla invariata, null per toglierla.
+  """
+  tableId: ID
 }
 
 type User {

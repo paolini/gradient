@@ -277,6 +277,11 @@ td.token-actions { text-align: right; }
 .question-table tr.doubt td { background: #fdf2d6; }
 .question-table small { color: #71817d; margin-left: 4px; }
 .levels span { display: inline-grid; place-items: center; width: 20px; height: 20px; margin-right: 3px; border-radius: 50%; background: #172c35; color: white; font-size: 11px; font-weight: 700; }
+.student-choice { margin-bottom: 16px; padding-bottom: 14px; border-bottom: 1px solid #dbe3e0; }
+.student-choice img { display: block; width: 100%; height: auto; margin-bottom: 8px; border: 1px solid #dbe3e0; border-radius: 6px; background: white; }
+.student-choice select { width: 100%; }
+.match { color: #71817d; white-space: nowrap; }
+.match-review { color: #8a5a00; background: #fdf2d6; border-radius: 3px; padding: 0 3px; }
 .answers-input { font-family: "DejaVu Sans Mono", ui-monospace, monospace; font-size: 16px; letter-spacing: 3px; text-transform: uppercase; }
 @media (max-width: 900px) { .sheet-review { grid-template-columns: 1fr; } }
 .search-row { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; }

@@ -24,12 +24,13 @@ export type CsvMerge = { addedCount: number; updatedCount: number; unchangedCoun
 export type ExamExercise = { id: string; sourceId: string | null; courseSourceId: string | null; revisionId: string; newerCount: number; title: string; kind: ExerciseKind; points: string | null; fixedOptions: boolean; variants: ExerciseVariant[] };
 export type ExamSheetItem = { exerciseId: string; variant: number; options: number[] };
 export type ExamCode = { id: string; code: number; personal: boolean; matricola: string | null; firstName: string | null; lastName: string | null; key: string; layout: ExamSheetItem[] };
-export type Exam = { id: string; courseId: string; title: string; pointsCorrect: string; pointsWrong: string; pointsBlank: string; header: string; date: string | null; durationMinutes: number | null; complementCorrection: boolean; template: ExamTemplate; answersToken: string | null; answersEnabled: boolean; createdAt: string; updatedAt: string; exercises: ExamExercise[]; codes: ExamCode[] };
+export type Exam = { id: string; courseId: string; title: string; pointsCorrect: string; pointsWrong: string; pointsBlank: string; header: string; date: string | null; durationMinutes: number | null; complementCorrection: boolean; template: ExamTemplate; answersToken: string | null; answersEnabled: boolean; tableId: string | null; createdAt: string; updatedAt: string; exercises: ExamExercise[]; codes: ExamCode[] };
 export type ExamSummary = { id: string; title: string; updatedAt: string; exerciseCount: number; codeCount: number };
 export type ScanStatus = 'queued' | 'running' | 'done' | 'failed' | 'interrupted';
 export type ScanQuestion = { status: string; levels: number[] };
-export type ScanSheet = { id: string; page: number; code: number | null; status: 'ok' | 'review' | 'reviewed' | 'error'; readAnswers: string | null; reviewedAnswers: string | null; answers: string | null; key: string | null; score: string | null; lastName: string | null; firstName: string | null; matricola: string | null; personal: boolean; warnings: string[]; error: string | null; questions: ScanQuestion[] };
-export type ExamScan = { id: string; examId: string; filename: string; status: ScanStatus; pagesTotal: number | null; pagesDone: number; error: string | null; createdAt: string; sheetCount: number; reviewCount: number; errorCount: number; sheets: ScanSheet[] | null };
+export type ScanSheet = { id: string; page: number; code: number | null; status: 'ok' | 'review' | 'reviewed' | 'error'; readAnswers: string | null; reviewedAnswers: string | null; answers: string | null; key: string | null; score: string | null; lastName: string | null; firstName: string | null; matricola: string | null; personal: boolean; warnings: string[]; error: string | null; questions: ScanQuestion[]; student: ScanStudent | null; studentMatch: 'auto' | 'review' | 'manual' | null; matchMargin: number | null; handwriting: { lastName: string; firstName: string; matricola: string } | null };
+export type ScanStudent = { rowId: string; matricola: string | null; lastName: string; firstName: string };
+export type ExamScan = { id: string; examId: string; filename: string; status: ScanStatus; tableId: string | null; pagesTotal: number | null; pagesDone: number; error: string | null; createdAt: string; sheetCount: number; reviewCount: number; errorCount: number; sheets: ScanSheet[] | null };
 export type ApiToken = { id: string; name: string; readOnly: boolean; createdAt: string; expiresAt: string | null; lastUsedAt: string | null };
 type FieldError = { field: string; code: string; message: string };
 export type MutationResult<T> = T & { errors: FieldError[] };
@@ -60,11 +61,11 @@ const ROW = 'id tableId matricola firstName lastName email dsa dis cells { colum
 const COLUMN = 'id tableId kind name grade { maximum allowAboveMaximum allowNegative passThreshold modifiers }';
 const VIEW = 'id name active columnOrder hiddenColumns rowSort { columnId descending }';
 const API_TOKEN = 'id name readOnly createdAt expiresAt lastUsedAt';
-const SCAN = 'id examId filename status pagesTotal pagesDone error createdAt sheetCount reviewCount errorCount';
-const SCAN_SHEET = 'id page code status readAnswers reviewedAnswers answers key score lastName firstName matricola personal warnings error questions { status levels }';
+const SCAN = 'id examId filename status tableId pagesTotal pagesDone error createdAt sheetCount reviewCount errorCount';
+const SCAN_SHEET = 'id page code status readAnswers reviewedAnswers answers key score lastName firstName matricola personal warnings error questions { status levels } student { rowId matricola lastName firstName } studentMatch matchMargin handwriting { lastName firstName matricola }';
 const EXERCISE = 'id revisionId courseId title kind points createdAt updatedAt variants { text options correct solution }';
 const REVISION = 'id parentId author createdAt title kind points variants { text options correct solution } exams { examId courseId title }';
-const EXAM = 'id courseId title pointsCorrect pointsWrong pointsBlank header date durationMinutes complementCorrection template answersToken answersEnabled createdAt updatedAt exercises { id sourceId courseSourceId revisionId newerCount title kind points fixedOptions variants { text options correct solution } } codes { id code personal matricola firstName lastName key layout { exerciseId variant options } }';
+const EXAM = 'id courseId title pointsCorrect pointsWrong pointsBlank header date durationMinutes complementCorrection template answersToken answersEnabled tableId createdAt updatedAt exercises { id sourceId courseSourceId revisionId newerCount title kind points fixedOptions variants { text options correct solution } } codes { id code personal matricola firstName lastName key layout { exerciseId variant options } }';
 
 export const operations = {
   courses: 'query Courses { courses { id name academicYear degreeProgram } }',
@@ -121,6 +122,9 @@ export const operations = {
   examScans: `query ExamScans($examId: ID!) { examScans(examId: $examId) { ${SCAN} } }`,
   examScan: `query ExamScan($id: ID!) { examScan(id: $id) { ${SCAN} sheets { ${SCAN_SHEET} } } }`,
   scanSheetImage: 'query ScanSheetImage($id: ID!) { scanSheetImage(id: $id) }',
+  scanSheetHeaderImage: 'query ScanSheetHeaderImage($id: ID!) { scanSheetHeaderImage(id: $id) }',
+  scanStudents: 'query ScanStudents($tableId: ID!) { studentRows(tableId: $tableId) { id matricola lastName firstName } }',
+  assignScanSheetStudent: `mutation AssignScanSheetStudent($input: AssignScanSheetStudentInput!) { assignScanSheetStudent(input: $input) { scan { ${SCAN} sheets { ${SCAN_SHEET} } } errors { field code message } } }`,
   reviewScanSheet: `mutation ReviewScanSheet($input: ReviewScanSheetInput!) { reviewScanSheet(input: $input) { scan { ${SCAN} sheets { ${SCAN_SHEET} } } errors { field code message } } }`,
   deleteExamScan: 'mutation DeleteExamScan($id: ID!) { deleteExamScan(id: $id) { errors { field code message } } }',
   apiTokens: `query ApiTokens { apiTokens { ${API_TOKEN} } }`,
