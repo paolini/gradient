@@ -132,10 +132,14 @@ label.inline select { width: auto; padding: 8px 10px; }
 .grid td.kind-grade, .grid td.kind-flag, .grid td.kind-dsa, .grid td.kind-dis { text-align: center; }
 .grid td.kind-email { color: #536770; }
 .cell-editor { padding: 2px 4px; margin: -3px -5px; border-radius: 3px; border-color: #21634f; min-width: 4em; width: calc(100% + 10px); }
-.column-header { display: flex; align-items: center; }
-.sort-button { flex: 1; text-align: left; background: transparent; color: #172c35; padding: 10px 6px 10px 12px; font-size: 12px; font-weight: 700; }
-.sort-button:hover { background: #e9efed; }
-.column-header .menu-button { background: transparent; border: 0; padding: 8px 8px; color: #536770; font-size: 12px; }
+.column-header { position: relative; display: flex; align-items: center; }
+.sort-button { flex: 1; text-align: left; background: transparent; color: #172c35; padding: 10px 12px; font-size: 12px; font-weight: 700; }
+.column-header:hover .sort-button { background: #e9efed; }
+.column-header .menu { position: absolute; top: 50%; right: 2px; transform: translateY(-50%); }
+.column-header .menu-button { opacity: 0; background: #e9efed; border: 0; padding: 6px 8px; color: #536770; font-size: 16px; font-weight: 700; line-height: 1; }
+.column-header:hover .menu-button, .column-header:focus-within .menu-button, .column-header .menu-button[aria-expanded="true"] { opacity: 1; }
+.column-header .menu-button:hover, .column-header .menu-button[aria-expanded="true"] { background: #dae4e0; }
+@media (hover: none) { .column-header .menu { position: static; transform: none; } .column-header .menu-button { opacity: 1; background: transparent; } }
 .column-header .menu-list { left: auto; right: 0; }
 .new-student { margin-top: 10px; }
 .new-student .error { margin-top: 10px; }
