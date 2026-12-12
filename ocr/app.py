@@ -6,15 +6,20 @@ ogni campo, la lettura libera e la log-probabilità dei valori più vicini a que
 normalizzata sui soli valori valutati. L'abbinamento allo studente avviene nel backend
 (gradient/handwriting.py). Metodo e risultati: experiments/ocr/README.md.
 
-Il modello si carica all'avvio dalla cache locale di Hugging Face (scaricato nella build
-dell'immagine): nessun download a runtime. Le richieste si elaborano una alla volta."""
+Il modello si carica dalla cache locale di Hugging Face (scaricato nella build dell'immagine,
+nessun download a runtime) alla prima richiesta e si libera dopo OCR_IDLE_SECONDS senza richieste
+(10 minuti): il servizio si usa poche volte e sul server la memoria è condivisa. Le richieste si
+elaborano una alla volta."""
 import base64
+import ctypes
+import gc
 import hmac
 import io
 import logging
 import math
 import os
 import threading
+import time
 from contextlib import asynccontextmanager
 
 import torch
@@ -25,6 +30,7 @@ from pydantic import BaseModel, Field
 MODEL = os.environ.get("OCR_MODEL", "microsoft/trocr-base-handwritten")
 TOKEN = os.environ.get("OCR_TOKEN", "")
 THREADS = int(os.environ.get("OCR_THREADS", "4"))
+IDLE_SECONDS = float(os.environ.get("OCR_IDLE_SECONDS", "600"))
 SHORTLIST = 20
 MAX_CANDIDATES = 5000
 MAX_IMAGE_BYTES = 2 * 1024 * 1024
@@ -33,13 +39,16 @@ ACCENTS = str.maketrans("ÀÈÉÌÒÙàèéìòù", "AEEIOUaeeiou")
 logger = logging.getLogger("gradient.ocr")
 state: dict = {}
 lock = threading.Lock()
+last_used = time.monotonic()
 
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
+def load():
+    """Carica il modello se non è in memoria; da chiamare con il lock."""
+    if state:
+        return
     from transformers import TrOCRProcessor, VisionEncoderDecoderModel
 
-    torch.set_num_threads(THREADS)
+    started = time.monotonic()
     processor = TrOCRProcessor.from_pretrained(MODEL)
     model = VisionEncoderDecoderModel.from_pretrained(MODEL).eval()
     tokenizer = processor.tokenizer
@@ -48,8 +57,41 @@ async def lifespan(app: FastAPI):
         start=model.generation_config.decoder_start_token_id, eos=tokenizer.eos_token_id,
         digits=[t for t in range(len(tokenizer)) if tokenizer.decode([t]).strip().isdigit()] + [tokenizer.eos_token_id],
     )
-    yield
+    logger.info("Modello caricato in %.1f s", time.monotonic() - started)
+
+
+def unload():
+    """Libera il modello e restituisce la memoria al sistema; da chiamare con il lock."""
+    if not state:
+        return
     state.clear()
+    gc.collect()
+    try:
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except (OSError, AttributeError):
+        pass
+    logger.info("Modello liberato dopo %d s senza richieste", IDLE_SECONDS)
+
+
+def release_when_idle():
+    while True:
+        time.sleep(min(30.0, IDLE_SECONDS))
+        if state and time.monotonic() - last_used > IDLE_SECONDS and lock.acquire(blocking=False):
+            try:
+                if time.monotonic() - last_used > IDLE_SECONDS:
+                    unload()
+            finally:
+                lock.release()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    logging.basicConfig(level=logging.INFO)
+    torch.set_num_threads(THREADS)
+    threading.Thread(target=release_when_idle, daemon=True, name="release-when-idle").start()
+    yield
+    with lock:
+        unload()
 
 
 app = FastAPI(title="Gradient OCR", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -179,11 +221,17 @@ def read_field(field: FieldRequest, shortlist: int) -> FieldResult:
 
 @app.get("/healthz")
 def healthz():
-    return {"status": "ok", "model": MODEL, "ready": bool(state)}
+    # Il servizio è pronto anche senza modello in memoria: si carica alla prima richiesta.
+    return {"status": "ok", "model": MODEL, "loaded": bool(state)}
 
 
 @app.post("/read", dependencies=[Depends(authorize)])
 def read(request: ReadRequest) -> ReadResponse:
     # Funzione sincrona: FastAPI la esegue in un thread; il lock serializza l'uso del modello.
+    global last_used
     with lock:
-        return ReadResponse(fields=[read_field(field, request.shortlist) for field in request.fields])
+        load()
+        try:
+            return ReadResponse(fields=[read_field(field, request.shortlist) for field in request.fields])
+        finally:
+            last_used = time.monotonic()
