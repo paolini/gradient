@@ -1571,39 +1571,69 @@ class Store:
         proposta del riconoscimento, oppure con new lo segna come studente assente dalla tabella, da
         aggiungere alla registrazione dei risultati, con i dati corretti in new_student (matricola,
         last_name, first_name). Gli altri fogli non scelti a mano si riabbinano."""
+        return await self.confirm_scan_sheet(sheet_id, UNCHANGED, (row_id, automatic, new, new_student))
+
+    async def apply_sheet_student(self, session, scan: ExamScan, sheet: ExamScanSheet, row_id: str | None, automatic: bool,
+                                  new: bool, new_student: dict | None):
         if new and new_student is not None:
             new_student = {
                 "matricola": text(new_student.get("matricola") or "", "matricola", 64, required=False) or None,
                 "last_name": text(new_student.get("last_name") or "", "lastName", required=False),
                 "first_name": text(new_student.get("first_name") or "", "firstName", required=False),
             }
+        if not new:
+            sheet.new_student = None
+        if automatic:
+            sheet.student_row_id, sheet.student_match, sheet.match_margin = None, None, None
+        elif new:
+            sheet.student_row_id, sheet.student_match, sheet.match_margin = None, "new", None
+            if new_student is not None:
+                sheet.new_student = new_student
+        else:
+            if row_id is not None:
+                row = await session.get(StudentRow, identifier(row_id, "rowId"))
+                if row is None or row.table_id != scan.table_id:
+                    raise InputError("rowId", "Studente non trovato nella tabella della scansione.", "NOT_FOUND")
+                others = await session.scalars(select(ExamScanSheet.page).where(
+                    ExamScanSheet.scan_id == scan.id, ExamScanSheet.id != sheet.id,
+                    ExamScanSheet.student_row_id == row.id, ExamScanSheet.student_match == "manual"))
+                if pages := list(others):
+                    raise InputError("rowId", f"Studente già scelto per la pagina {pages[0]}.", "CONFLICT")
+                row_id = row.id
+            sheet.student_row_id, sheet.student_match, sheet.match_margin = row_id, "manual", None
+        await session.flush()
+        await self.match_scan(session, scan)
+
+    async def apply_sheet_answers(self, session, exam: Exam, sheet: ExamScanSheet, answers: str | None):
+        if answers is not None:
+            code = await session.scalar(select(ExamCode).where(ExamCode.exam_id == exam.id, ExamCode.code == sheet.code))
+            if code is None:
+                raise InputError("id", "Il foglio non ha un codice del compito: non si può correggere.", "NOT_FOUND")
+            items = {item.id: item for item in await self.exam_items(session, exam.id)}
+            # Soltanto le domande a risposta multipla: gli esercizi aperti non hanno caselle.
+            questions = choice_items(code.layout, {item_id: copy_of(item) for item_id, item in items.items()})
+            answers = answers.strip().upper()
+            if len(answers) != len(questions):
+                raise InputError("answers", f"Indicare {len(questions)} risposte, una per domanda ('-' per la vuota).")
+            for position, (letter, item) in enumerate(zip(answers, questions), start=1):
+                options = len(items[item["exercise"]].variants[item["variant"]]["options"])
+                if letter != "-" and letter not in LETTERS[:options]:
+                    raise InputError("answers", f"Domanda {position}: risposta «{letter}» non valida (da A a {LETTERS[options - 1]}, oppure -).")
+        sheet.reviewed_answers = answers
+
+    async def confirm_scan_sheet(self, sheet_id: str, answers, student: tuple | None) -> ScanData:
+        """Revisione di un foglio in un'unica transazione: risposte (UNCHANGED per lasciarle, None per
+        tornare alla lettura ottica) e studente (None per lasciarlo; altrimenti row_id, automatic,
+        new, new_student come in assign_scan_sheet_student)."""
         async with self.sessions.begin() as session:
             sheet = await session.get(ExamScanSheet, identifier(sheet_id, "id"))
             if sheet is None:
                 raise InputError("id", "Foglio non trovato.", "NOT_FOUND")
             exam, scan = await self.require_scan(session, sheet.scan_id)
-            if not new:
-                sheet.new_student = None
-            if automatic:
-                sheet.student_row_id, sheet.student_match, sheet.match_margin = None, None, None
-            elif new:
-                sheet.student_row_id, sheet.student_match, sheet.match_margin = None, "new", None
-                if new_student is not None:
-                    sheet.new_student = new_student
-            else:
-                if row_id is not None:
-                    row = await session.get(StudentRow, identifier(row_id, "rowId"))
-                    if row is None or row.table_id != scan.table_id:
-                        raise InputError("rowId", "Studente non trovato nella tabella della scansione.", "NOT_FOUND")
-                    others = await session.scalars(select(ExamScanSheet.page).where(
-                        ExamScanSheet.scan_id == scan.id, ExamScanSheet.id != sheet.id,
-                        ExamScanSheet.student_row_id == row.id, ExamScanSheet.student_match == "manual"))
-                    if pages := list(others):
-                        raise InputError("rowId", f"Studente già scelto per la pagina {pages[0]}.", "CONFLICT")
-                    row_id = row.id
-                sheet.student_row_id, sheet.student_match, sheet.match_margin = row_id, "manual", None
-            await session.flush()
-            await self.match_scan(session, scan)
+            if answers is not UNCHANGED:
+                await self.apply_sheet_answers(session, exam, sheet, answers)
+            if student is not None:
+                await self.apply_sheet_student(session, scan, sheet, *student)
             await session.flush()
             return await self.load_scan(session, exam, scan)
 
@@ -1668,7 +1698,7 @@ class Store:
                 continue
             answers, key, score = sheet_score(data, sheet)
             if score is None or answers is None or key is None:
-                skip("Risposte da rivedere.")
+                skip("Da rivedere: risposte incerte.")
                 continue
             if code.first_name is not None:
                 row = by_id.get(code.row_id) or (by_matricola.get(code.matricola) if code.matricola else None)
@@ -1685,10 +1715,13 @@ class Store:
                 row = by_id[sheet.student_row_id]
                 student = (row.id, row.matricola, row.last_name, row.first_name)
             elif sheet.student_match == "review":
-                skip("Studente da confermare.")
+                skip("Da rivedere: studente da confermare.")
                 continue
             elif sheet.student_row_id:
                 skip("Lo studente scelto non è nella tabella del compito.")
+                continue
+            elif sheet.student_match is None:
+                skip("Da rivedere: studente da scegliere.")
                 continue
             else:
                 skip("Nessuno studente scelto.")
@@ -1812,11 +1845,13 @@ class Store:
             exam = await self.require_exam(session, exam_id)
             scans = list(await session.scalars(select(ExamScan).where(ExamScan.exam_id == exam.id).order_by(ExamScan.created_at.desc())))
             counts = {}
-            for scan_id, status, reviewed in await session.execute(
-                    select(ExamScanSheet.scan_id, ExamScanSheet.status, ExamScanSheet.reviewed_answers.is_not(None))
-                    .where(ExamScanSheet.scan_id.in_([scan.id for scan in scans]))):
-                total, review, errors = counts.get(scan_id, (0, 0, 0))
-                counts[scan_id] = (total + 1, review + (status == "review" and not reviewed), errors + (status == "error"))
+            tables = {scan.id: scan.table_id for scan in scans}
+            anonymous = set(await session.scalars(select(ExamCode.code).where(ExamCode.exam_id == exam.id, ExamCode.first_name.is_(None))))
+            for sheet in await session.scalars(select(ExamScanSheet).where(ExamScanSheet.scan_id.in_(list(tables))).options(
+                    defer(ExamScanSheet.image), defer(ExamScanSheet.header_image), defer(ExamScanSheet.details))):
+                status = sheet_status(sheet, tables[sheet.scan_id], sheet.code in anonymous)
+                total, review, errors = counts.get(sheet.scan_id, (0, 0, 0))
+                counts[sheet.scan_id] = (total + 1, review + (status == "review"), errors + (status == "error"))
         return [(scan, *counts.get(scan.id, (0, 0, 0))) for scan in scans]
 
     async def load_scan(self, session, exam: Exam, scan: ExamScan) -> ScanData:
@@ -1844,28 +1879,7 @@ class Store:
     async def review_scan_sheet(self, sheet_id: str, answers: str | None) -> ScanData:
         """Conferma a mano le risposte di un foglio (una lettera per domanda, '-' per la vuota);
         None annulla la revisione e torna alla lettura ottica."""
-        async with self.sessions.begin() as session:
-            sheet = await session.get(ExamScanSheet, identifier(sheet_id, "id"))
-            if sheet is None:
-                raise InputError("id", "Foglio non trovato.", "NOT_FOUND")
-            exam, scan = await self.require_scan(session, sheet.scan_id)
-            if answers is not None:
-                code = await session.scalar(select(ExamCode).where(ExamCode.exam_id == exam.id, ExamCode.code == sheet.code))
-                if code is None:
-                    raise InputError("id", "Il foglio non ha un codice del compito: non si può correggere.", "NOT_FOUND")
-                items = {item.id: item for item in await self.exam_items(session, exam.id)}
-                # Soltanto le domande a risposta multipla: gli esercizi aperti non hanno caselle.
-                questions = choice_items(code.layout, {item_id: copy_of(item) for item_id, item in items.items()})
-                answers = answers.strip().upper()
-                if len(answers) != len(questions):
-                    raise InputError("answers", f"Indicare {len(questions)} risposte, una per domanda ('-' per la vuota).")
-                for position, (letter, item) in enumerate(zip(answers, questions), start=1):
-                    options = len(items[item["exercise"]].variants[item["variant"]]["options"])
-                    if letter != "-" and letter not in LETTERS[:options]:
-                        raise InputError("answers", f"Domanda {position}: risposta «{letter}» non valida (da A a {LETTERS[options - 1]}, oppure -).")
-            sheet.reviewed_answers = answers
-            await session.flush()
-            return await self.load_scan(session, exam, scan)
+        return await self.confirm_scan_sheet(sheet_id, answers, None)
 
     async def delete_exam_scan(self, scan_id: str) -> ScanData:
         async with self.sessions.begin() as session:
@@ -1875,6 +1889,28 @@ class Store:
             data = await self.load_scan(session, exam, scan)
             await session.delete(scan)
         return data
+
+
+# Valore di un campo da lasciare invariato, distinto da None.
+UNCHANGED = object()
+
+
+def sheet_review(sheet: ExamScanSheet, table_id: str | None, anonymous: bool) -> tuple[bool, bool]:
+    """Che cosa resta da rivedere in un foglio: le risposte (lettura incerta non ancora confermata) e,
+    nei codici anonimi con una tabella, lo studente (proposta incerta o nessuna scelta)."""
+    answers = sheet.status == "review" and not sheet.reviewed_answers
+    student = (anonymous and sheet.code is not None and table_id is not None and sheet.status != "error"
+               and sheet.student_match in (None, "review"))
+    return answers, student
+
+
+def sheet_status(sheet: ExamScanSheet, table_id: str | None, anonymous: bool) -> str:
+    """Stato unico del foglio per chi rivede la scansione: error, review, reviewed (rivisto a mano), ok."""
+    if sheet.status == "error":
+        return "error"
+    if any(sheet_review(sheet, table_id, anonymous)):
+        return "review"
+    return "reviewed" if sheet.reviewed_answers or sheet.student_match in ("manual", "new") else "ok"
 
 
 def sheet_score(data: ScanData, sheet: ExamScanSheet) -> tuple[str | None, str | None, Decimal | None]:

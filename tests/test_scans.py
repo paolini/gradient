@@ -16,7 +16,7 @@ pytestmark = [
 ]
 
 SCAN = ("id status pagesTotal pagesDone error sheetCount reviewCount errorCount"
-        " sheets { id page code status readAnswers reviewedAnswers answers key score lastName matricola personal warnings error"
+        " sheets { id page code status answersToReview studentToConfirm readAnswers reviewedAnswers answers key score lastName matricola personal warnings error"
         " questions { status levels } }")
 HEADERS = {"Content-Type": "application/pdf", "X-Filename": "scansione%20prova.pdf"}
 
@@ -74,7 +74,10 @@ def test_scan_flow(users):
     assert sheets[102]["questions"][0]["status"] == "multiple"
     assert sheets[103]["readAnswers"][0] == key[103][0] and sheets[103]["questions"][0]["status"] == "corrected"
     assert sheets[103]["personal"] is False
-    assert result["reviewCount"] == 1 and result["errorCount"] == 0
+    # 103 è anonimo, con la tabella collegata e senza riconoscimento: lo studente è da scegliere.
+    assert (sheets[102]["answersToReview"], sheets[102]["studentToConfirm"]) == (True, False)
+    assert (sheets[103]["status"], sheets[103]["answersToReview"], sheets[103]["studentToConfirm"]) == ("review", False, True)
+    assert result["reviewCount"] == 2 and result["errorCount"] == 0
 
     review = "mutation($input: ReviewScanSheetInput!) { reviewScanSheet(input: $input) { scan { reviewCount sheets { id status answers score } } errors { field message } } }"
     assert gql(client, review, input={"id": sheets[102]["id"], "answers": "AB"})["reviewScanSheet"]["errors"][0]["field"] == "answers"
@@ -82,14 +85,30 @@ def test_scan_flow(users):
     wrong = next(letter for letter in "ABCD" if letter != key[102][0])
     reviewed = gql(client, review, input={"id": sheets[102]["id"], "answers": wrong.lower() + "---"})["reviewScanSheet"]["scan"]
     sheet = next(item for item in reviewed["sheets"] if item["id"] == sheets[102]["id"])
-    assert (sheet["status"], sheet["answers"], sheet["score"], reviewed["reviewCount"]) == ("reviewed", wrong + "---", "-0,5", 0)
+    assert (sheet["status"], sheet["answers"], sheet["score"], reviewed["reviewCount"]) == ("reviewed", wrong + "---", "-0,5", 1)
     restored = gql(client, review, input={"id": sheets[102]["id"], "answers": None})["reviewScanSheet"]["scan"]
     assert next(item for item in restored["sheets"] if item["id"] == sheets[102]["id"])["status"] == "review"
 
     image = gql(client, "query($id: ID!) { scanSheetImage(id: $id) }", id=sheets[101]["id"])["scanSheetImage"]
     assert image.startswith("/9j/")  # JPEG in base64
     listed = gql(client, "query($id: ID!) { examScans(examId: $id) { id filename status sheetCount reviewCount } }", id=exam_id)["examScans"]
-    assert listed == [{"id": result["id"], "filename": "scansione prova.pdf", "status": "done", "sheetCount": 3, "reviewCount": 1}]
+    assert listed == [{"id": result["id"], "filename": "scansione prova.pdf", "status": "done", "sheetCount": 3, "reviewCount": 2}]
+
+    # Conferma unica: risposte e studente insieme, in una sola transazione.
+    confirm = ("mutation($input: ConfirmScanSheetInput!) { confirmScanSheet(input: $input) {"
+               " scan { reviewCount sheets { id status answersToReview studentToConfirm answers studentMatch student { rowId } } } errors { field message } } }")
+    table_id = gql(client, "query($id: ID!) { courseTables(courseId: $id) { id } }", id=course_id)["courseTables"][0]["id"]
+    row_id = gql(client, "query($id: ID!) { studentRows(tableId: $id) { id } }", id=table_id)["studentRows"][0]["id"]
+    # Un errore nelle risposte non salva neppure lo studente.
+    failed = gql(client, confirm, input={"id": sheets[103]["id"], "answers": "Z", "student": {"rowId": row_id}})["confirmScanSheet"]
+    assert failed["errors"][0]["field"] == "answers"
+    assert next(item for item in gql(client, f"query($id: ID!) {{ examScan(id: $id) {{ {SCAN} }} }}", id=result["id"])["examScan"]["sheets"]
+                if item["id"] == sheets[103]["id"])["status"] == "review"
+    done = gql(client, confirm, input={"id": sheets[103]["id"], "student": {"rowId": row_id}})["confirmScanSheet"]["scan"]
+    sheet = next(item for item in done["sheets"] if item["id"] == sheets[103]["id"])
+    assert (sheet["status"], sheet["studentMatch"], sheet["student"]["rowId"], sheet["answers"]) == ("reviewed", "manual", row_id, sheets[103]["answers"])
+    both = gql(client, confirm, input={"id": sheets[102]["id"], "answers": key[102][0] + "---"})["confirmScanSheet"]["scan"]
+    assert both["reviewCount"] == 0
 
     client.cookies.set(COOKIE, other)
     assert client.post(upload, content=b"%PDF-1.7", headers=HEADERS).status_code == 404
@@ -222,7 +241,7 @@ def test_record_scan_results(users):
     assert [entry["code"] for entry in preview["entries"]] == [101]
     values = {item["field"]: item for item in preview["entries"][0]["values"]}
     assert values["SCORE"]["value"] == "8" and values["CORRECT"]["value"] == "4" and values["KEY"]["value"] == key[101]
-    assert {item["code"]: item["reason"] for item in preview["skipped"]} == {102: "Risposte da rivedere.", 103: "Nessuno studente scelto."}
+    assert {item["code"]: item["reason"] for item in preview["skipped"]} == {102: "Da rivedere: risposte incerte.", 103: "Da rivedere: studente da scegliere."}
 
     # Il foglio anonimo è di uno studente assente dalla tabella: si aggiunge.
     sheets = {sheet["code"]: sheet for sheet in wait_scan(client, scan_id)["sheets"]}

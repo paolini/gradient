@@ -28,7 +28,7 @@ export type Exam = { id: string; courseId: string; title: string; pointsCorrect:
 export type ExamSummary = { id: string; title: string; updatedAt: string; exerciseCount: number; codeCount: number };
 export type ScanStatus = 'queued' | 'running' | 'done' | 'failed' | 'interrupted';
 export type ScanQuestion = { status: string; levels: number[] };
-export type ScanSheet = { id: string; page: number; code: number | null; status: 'ok' | 'review' | 'reviewed' | 'error'; readAnswers: string | null; reviewedAnswers: string | null; answers: string | null; key: string | null; score: string | null; lastName: string | null; firstName: string | null; matricola: string | null; personal: boolean; warnings: string[]; error: string | null; questions: ScanQuestion[]; student: ScanStudent | null; studentMatch: 'auto' | 'review' | 'manual' | 'new' | null; matchMargin: number | null; handwriting: { lastName: string; firstName: string; matricola: string } | null; newStudent: { matricola: string | null; lastName: string; firstName: string } | null };
+export type ScanSheet = { id: string; page: number; code: number | null; status: 'ok' | 'review' | 'reviewed' | 'error'; answersToReview: boolean; studentToConfirm: boolean; readAnswers: string | null; reviewedAnswers: string | null; answers: string | null; key: string | null; score: string | null; lastName: string | null; firstName: string | null; matricola: string | null; personal: boolean; warnings: string[]; error: string | null; questions: ScanQuestion[]; student: ScanStudent | null; studentMatch: 'auto' | 'review' | 'manual' | 'new' | null; matchMargin: number | null; handwriting: { lastName: string; firstName: string; matricola: string } | null; newStudent: { matricola: string | null; lastName: string; firstName: string } | null };
 export type ScanRecordField = 'CODE' | 'ANSWERS' | 'KEY' | 'SCORE' | 'CORRECT' | 'WRONG' | 'BLANK';
 export type ScanRecordColumn = { field: ScanRecordField; label: string; kind: 'TEXT' | 'GRADE'; columnId: string | null; newName: string | null };
 export type ScanRecordValue = { field: ScanRecordField; value: string; current: string | null; status: 'new' | 'same' | 'different' };
@@ -68,7 +68,7 @@ const COLUMN = 'id tableId kind name grade { maximum allowAboveMaximum allowNega
 const VIEW = 'id name active columnOrder hiddenColumns rowSort { columnId descending }';
 const API_TOKEN = 'id name readOnly createdAt expiresAt lastUsedAt';
 const SCAN = 'id examId filename status tableId pagesTotal pagesDone error createdAt sheetCount reviewCount errorCount';
-const SCAN_SHEET = 'id page code status readAnswers reviewedAnswers answers key score lastName firstName matricola personal warnings error questions { status levels } student { rowId matricola lastName firstName } studentMatch matchMargin handwriting { lastName firstName matricola } newStudent { matricola lastName firstName }';
+const SCAN_SHEET = 'id page code status answersToReview studentToConfirm readAnswers reviewedAnswers answers key score lastName firstName matricola personal warnings error questions { status levels } student { rowId matricola lastName firstName } studentMatch matchMargin handwriting { lastName firstName matricola } newStudent { matricola lastName firstName }';
 const EXERCISE = 'id revisionId courseId title kind points createdAt updatedAt variants { text options correct solution }';
 const REVISION = 'id parentId author createdAt title kind points variants { text options correct solution } exams { examId courseId title }';
 const EXAM = 'id courseId title pointsCorrect pointsWrong pointsBlank header date durationMinutes complementCorrection template answersToken answersEnabled tableId createdAt updatedAt exercises { id sourceId courseSourceId revisionId newerCount title kind points fixedOptions variants { text options correct solution } } codes { id code personal matricola firstName lastName key layout { exerciseId variant options } }';
@@ -134,6 +134,7 @@ export const operations = {
   recordScanResults: 'mutation RecordScanResults($input: RecordScanResultsInput!) { recordScanResults(input: $input) { summary { written overwritten kept addedStudents createdColumns skipped } errors { field code message } } }',
   scanStudents: 'query ScanStudents($tableId: ID!) { studentRows(tableId: $tableId) { id matricola lastName firstName } }',
   assignScanSheetStudent: `mutation AssignScanSheetStudent($input: AssignScanSheetStudentInput!) { assignScanSheetStudent(input: $input) { scan { ${SCAN} sheets { ${SCAN_SHEET} } } errors { field code message } } }`,
+  confirmScanSheet: `mutation ConfirmScanSheet($input: ConfirmScanSheetInput!) { confirmScanSheet(input: $input) { scan { ${SCAN} sheets { ${SCAN_SHEET} } } errors { field code message } } }`,
   reviewScanSheet: `mutation ReviewScanSheet($input: ReviewScanSheetInput!) { reviewScanSheet(input: $input) { scan { ${SCAN} sheets { ${SCAN_SHEET} } } errors { field code message } } }`,
   deleteExamScan: 'mutation DeleteExamScan($id: ID!) { deleteExamScan(id: $id) { errors { field code message } } }',
   apiTokens: `query ApiTokens { apiTokens { ${API_TOKEN} } }`,

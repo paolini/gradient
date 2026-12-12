@@ -1,11 +1,10 @@
 import { Fragment, useEffect, useState } from 'react';
-import type { FormEvent } from 'react';
 import { graphql, operations, requireSuccess } from './api';
 import type { ExamScan, MutationResult, ScanRecordColumn, ScanRecordPreview, ScanRecordSummary, ScanSheet } from './api';
 import { scanStatusText } from './ExamPage';
 import { LoadError, NotFound, examHref, formatDateTime, message } from './common';
 
-type Filter = 'all' | 'review' | 'student' | 'error';
+type Filter = 'all' | 'review' | 'error';
 
 const STATUS_LABELS: Record<ScanSheet['status'], string> = { ok: 'letto', review: 'da rivedere', reviewed: 'rivisto', error: 'illeggibile' };
 const QUESTION_LABELS: Record<string, string> = {
@@ -15,16 +14,6 @@ const QUESTION_LABELS: Record<string, string> = {
 type Student = { id: string; matricola: string | null; lastName: string; firstName: string };
 
 const MATCH_LABELS: Record<NonNullable<ScanSheet['studentMatch']>, string> = { auto: 'riconosciuto', review: 'da confermare', manual: 'scelto a mano', new: 'nuovo studente' };
-
-/** Foglio anonimo il cui studente va ancora confermato: proposta incerta o nessuno studente. */
-const studentPending = (sheet: ScanSheet, scan: ExamScan) => !sheet.personal && sheet.code !== null && scan.tableId !== null
-  && (sheet.studentMatch === 'review' || (sheet.studentMatch === null && sheet.handwriting !== null));
-
-/** Stato nella colonna dell'elenco: risposte da rivedere e studente da confermare sono controlli indipendenti. */
-function sheetStatus(sheet: ScanSheet, scan: ExamScan) {
-  if (!studentPending(sheet, scan)) return STATUS_LABELS[sheet.status];
-  return sheet.status === 'review' ? 'da rivedere, da confermare' : 'da confermare';
-}
 
 /** Dati dello studente nuovo: quelli corretti a mano, altrimenti la lettura della scrittura. */
 function newStudentData(sheet: ScanSheet) {
@@ -176,39 +165,21 @@ function RecordPanel({ scan, onClose }: { scan: ExamScan; onClose: () => void })
   </section>;
 }
 
-/** Intestazione scritta a mano e scelta dello studente della tabella per un foglio anonimo. */
-function StudentChoice({ sheet, tableId, onSaved }: { sheet: ScanSheet; tableId: string; onSaved: (scan: ExamScan) => void }) {
-  const [image, setImage] = useState<string | null | undefined>(undefined);
-  const [students, setStudents] = useState<Student[] | null>(null);
-  const [rowId, setRowId] = useState(sheet.studentMatch === 'new' ? NEW : sheet.student?.rowId ?? '');
-  const [newStudent, setNewStudent] = useState(() => newStudentData(sheet));
-  const savedRowId = sheet.studentMatch === 'new' ? NEW : sheet.student?.rowId ?? '';
-  const saved = newStudentData(sheet);
-  const unsaved = rowId !== savedRowId || (rowId === NEW && (sheet.studentMatch !== 'new'
-    || newStudent.lastName !== saved.lastName || newStudent.firstName !== saved.firstName || newStudent.matricola !== saved.matricola));
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState('');
+type NewStudent = { matricola: string; lastName: string; firstName: string };
 
+/** Intestazione scritta a mano e scelta dello studente della tabella per un foglio anonimo. */
+function StudentFields({ sheet, students, rowId, onRowId, newStudent, onNewStudent, disabled }: {
+  sheet: ScanSheet; students: Student[] | null; rowId: string; onRowId: (value: string) => void;
+  newStudent: NewStudent; onNewStudent: (value: NewStudent) => void; disabled: boolean;
+}) {
+  const [image, setImage] = useState<string | null | undefined>(undefined);
   useEffect(() => {
     let active = true;
     graphql<{ scanSheetHeaderImage: string | null }>(operations.scanSheetHeaderImage, { id: sheet.id }).then(
       data => { if (active) setImage(data.scanSheetHeaderImage); }, () => { if (active) setImage(null); });
-    graphql<{ studentRows: Student[] }>(operations.scanStudents, { tableId }).then(
-      data => { if (active) setStudents([...data.studentRows].sort((a, b) => `${a.lastName} ${a.firstName}`.localeCompare(`${b.lastName} ${b.firstName}`, 'it'))); },
-      failure => { if (active) setError(message(failure, 'Caricamento degli studenti non riuscito.')); });
     return () => { active = false; };
-  }, [sheet.id, tableId]);
-
-  async function assign(input: { rowId?: string | null; automatic?: boolean; new?: boolean; newStudent?: { matricola: string | null; lastName: string; firstName: string } }) {
-    setPending(true); setError('');
-    try {
-      const data = await graphql<{ assignScanSheetStudent: MutationResult<{ scan: ExamScan | null }> }>(operations.assignScanSheetStudent, { input: { id: sheet.id, ...input } });
-      const result = requireSuccess(data.assignScanSheetStudent);
-      if (!result.scan) throw new Error('Scansione non restituita dal server.');
-      onSaved(result.scan);
-    } catch (failure) { setError(message(failure, 'Salvataggio non riuscito.')); }
-    finally { setPending(false); }
-  }
+  }, [sheet.id]);
+  const same = rowId === NEW ? (students ?? []).find(student => student.matricola && student.matricola === newStudent.matricola.trim()) : undefined;
 
   return <div className="student-choice">
     {image === undefined ? <p role="status">Caricamento dell'intestazione…</p>
@@ -216,31 +187,21 @@ function StudentChoice({ sheet, tableId, onSaved }: { sheet: ScanSheet; tableId:
       : <p className="muted-text">Intestazione non disponibile.</p>}
     {sheet.handwriting && <p className="hint">Letto: {sheet.handwriting.lastName || '—'} · {sheet.handwriting.firstName || '—'} · {sheet.handwriting.matricola || '—'}
       {sheet.matchMargin !== null && ` · scarto dal secondo candidato ${sheet.matchMargin.toLocaleString('it')}`}</p>}
-    {error && <p role="alert" className="error">{error}</p>}
-    <form onSubmit={(event: FormEvent) => { event.preventDefault(); void assign(rowId === NEW ? { new: true, newStudent: { ...newStudent, matricola: newStudent.matricola.trim() || null } } : { rowId: rowId || null }); }}>
-      <label>Studente<select value={rowId} disabled={!students || pending} onChange={event => setRowId(event.target.value)}>
+    <label>Studente{sheet.studentToConfirm && <small className="match match-review"> da confermare</small>}
+      <select value={rowId} disabled={!students || disabled} onChange={event => onRowId(event.target.value)}>
         <option value="">Nessuno</option>
         <option value={NEW}>Nuovo studente, da aggiungere alla tabella</option>
         {(students ?? []).map(student => <option key={student.id} value={student.id}>{student.lastName} {student.firstName}{student.matricola ? ` · ${student.matricola}` : ''}</option>)}
       </select></label>
-      {rowId === NEW && <>
-        <div className="new-student">
-          <label>Cognome<input value={newStudent.lastName} maxLength={200} onChange={event => setNewStudent({ ...newStudent, lastName: event.target.value })} /></label>
-          <label>Nome<input value={newStudent.firstName} maxLength={200} onChange={event => setNewStudent({ ...newStudent, firstName: event.target.value })} /></label>
-          <label>Matricola<input value={newStudent.matricola} maxLength={64} inputMode="numeric" onChange={event => setNewStudent({ ...newStudent, matricola: event.target.value })} /></label>
-        </div>
-        {(() => {
-          const same = (students ?? []).find(student => student.matricola && student.matricola === newStudent.matricola.trim());
-          return same ? <p className="hint warning">La matricola è già nella tabella, di {same.lastName} {same.firstName}: se è lo stesso studente sceglierlo dall'elenco.</p>
-            : <p className="hint">Dati letti dalla scrittura, da correggere guardando l'intestazione: si usano quando si registrano i risultati nella tabella.</p>;
-        })()}
-      </>}
-      <div className="form-actions">
-        {unsaved && <small className="unsaved" role="status">Scelta non salvata</small>}
-        {sheet.studentMatch === 'manual' && sheet.handwriting && <button type="button" className="secondary" disabled={pending} onClick={() => void assign({ automatic: true })}>Torna al riconoscimento</button>}
-        <button disabled={pending || !students}>{rowId === NEW ? (sheet.studentMatch === 'new' ? 'Salva i dati' : 'Scegli nuovo studente') : sheet.studentMatch === 'review' && rowId === (sheet.student?.rowId ?? '') ? 'Conferma studente' : 'Scegli studente'}</button>
+    {rowId === NEW && <>
+      <div className="new-student">
+        <label>Cognome<input value={newStudent.lastName} maxLength={200} disabled={disabled} onChange={event => onNewStudent({ ...newStudent, lastName: event.target.value })} /></label>
+        <label>Nome<input value={newStudent.firstName} maxLength={200} disabled={disabled} onChange={event => onNewStudent({ ...newStudent, firstName: event.target.value })} /></label>
+        <label>Matricola<input value={newStudent.matricola} maxLength={64} inputMode="numeric" disabled={disabled} onChange={event => onNewStudent({ ...newStudent, matricola: event.target.value })} /></label>
       </div>
-    </form>
+      {same ? <p className="hint warning">La matricola è già nella tabella, di {same.lastName} {same.firstName}: se è lo stesso studente sceglierlo dall'elenco.</p>
+        : <p className="hint">Dati letti dalla scrittura, da correggere guardando l'intestazione.</p>}
+    </>}
   </div>;
 }
 
@@ -253,34 +214,66 @@ function Answers({ answers, answerKey }: { answers: string | null; answerKey: st
   })}</span>;
 }
 
-function SheetReview({ sheet, tableId, onSaved }: { sheet: ScanSheet; tableId: string | null; onSaved: (scan: ExamScan) => void }) {
+/** Revisione di un foglio: studente (codici anonimi) e risposte, confermati insieme. */
+function SheetReview({ sheet, tableId, onSaved, onClose }: { sheet: ScanSheet; tableId: string | null; onSaved: (scan: ExamScan) => void; onClose: () => void }) {
   const [image, setImage] = useState<string | null | undefined>(undefined);
+  const [students, setStudents] = useState<Student[] | null>(null);
+  const withStudent = tableId !== null && !sheet.personal && sheet.code !== null;
+  const withAnswers = sheet.code !== null && sheet.key !== null;
   const savedAnswers = sheet.reviewedAnswers ?? (sheet.readAnswers ?? '').replace(/[*?]/g, '');
+  const savedRowId = sheet.studentMatch === 'new' ? NEW : sheet.student?.rowId ?? '';
+  const savedNew = newStudentData(sheet);
   const [answers, setAnswers] = useState(savedAnswers);
+  const [rowId, setRowId] = useState(savedRowId);
+  const [newStudent, setNewStudent] = useState<NewStudent>(savedNew);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
+
+  const answersChanged = withAnswers && answers !== savedAnswers;
+  const studentChanged = withStudent && (rowId !== savedRowId || (rowId === NEW && (sheet.studentMatch !== 'new'
+    || newStudent.lastName !== savedNew.lastName || newStudent.firstName !== savedNew.firstName || newStudent.matricola !== savedNew.matricola)));
+  const sendAnswers = withAnswers && (sheet.answersToReview || answersChanged);
+  const sendStudent = withStudent && (sheet.studentToConfirm || studentChanged);
 
   useEffect(() => {
     let active = true;
     graphql<{ scanSheetImage: string | null }>(operations.scanSheetImage, { id: sheet.id }).then(
-      data => { if (active) setImage(data.scanSheetImage); },
-      () => { if (active) setImage(null); },
-    );
+      data => { if (active) setImage(data.scanSheetImage); }, () => { if (active) setImage(null); });
+    if (withStudent && tableId) graphql<{ studentRows: Student[] }>(operations.scanStudents, { tableId }).then(
+      data => { if (active) setStudents([...data.studentRows].sort((a, b) => `${a.lastName} ${a.firstName}`.localeCompare(`${b.lastName} ${b.firstName}`, 'it'))); },
+      failure => { if (active) setError(message(failure, 'Caricamento degli studenti non riuscito.')); });
     return () => { active = false; };
-  }, [sheet.id]);
+  }, [sheet.id, tableId, withStudent]);
 
-  async function save(value: string | null) {
+  async function send(operation: 'confirmScanSheet' | 'reviewScanSheet' | 'assignScanSheetStudent', input: Record<string, unknown>, close: boolean) {
     setPending(true); setError('');
     try {
-      const data = await graphql<{ reviewScanSheet: MutationResult<{ scan: ExamScan | null }> }>(operations.reviewScanSheet, { input: { id: sheet.id, answers: value } });
-      const result = requireSuccess(data.reviewScanSheet);
+      const data = await graphql<Record<string, MutationResult<{ scan: ExamScan | null }>>>(operations[operation], { input: { id: sheet.id, ...input } });
+      const result = requireSuccess(data[operation]);
       if (!result.scan) throw new Error('Scansione non restituita dal server.');
       onSaved(result.scan);
+      if (close) onClose();
     } catch (failure) { setError(message(failure, 'Salvataggio non riuscito.')); }
     finally { setPending(false); }
   }
 
-  function submit(event: FormEvent) { event.preventDefault(); void save(answers); }
+  function confirm() {
+    if (!sendAnswers && !sendStudent) { onClose(); return; }
+    const input: Record<string, unknown> = {};
+    if (sendAnswers) input.answers = answers;
+    if (sendStudent) input.student = rowId === NEW
+      ? { new: true, newStudent: { ...newStudent, matricola: newStudent.matricola.trim() || null } } : { rowId: rowId || null };
+    void send('confirmScanSheet', input, true);
+  }
+
+  const notes: string[] = [];
+  if (sheet.answersToReview) notes.push('Controlla le risposte: la lettura di alcune caselle è incerta (righe in giallo nell\'elenco delle domande). Correggi le lettere nel campo «Risposte», una per domanda, «-» per la vuota.');
+  if (sheet.studentToConfirm) notes.push(sheet.student
+    ? 'Controlla se il nome scritto nell\'intestazione corrisponde allo studente proposto. Se non è lui, sceglilo dall\'elenco; se non è nella tabella, scegli «Nuovo studente» e correggi cognome, nome e matricola.'
+    : 'Scegli dall\'elenco lo studente che ha scritto l\'intestazione; se non è nella tabella, scegli «Nuovo studente» e correggi cognome, nome e matricola.');
+  if (!notes.length && sheet.status !== 'error') notes.push(withStudent
+    ? 'Il foglio non richiede revisioni, ma puoi comunque correggere lo studente e le risposte guardando la scansione.'
+    : 'Il foglio non richiede revisioni, ma puoi comunque correggere le risposte guardando la scansione.');
 
   return <div className="sheet-review">
     <div className="sheet-image">
@@ -288,8 +281,13 @@ function SheetReview({ sheet, tableId, onSaved }: { sheet: ScanSheet; tableId: s
         : image ? <img alt={`Foglio a pagina ${sheet.page}`} src={`data:image/jpeg;base64,${image}`} />
         : <p className="muted-text">Immagine non disponibile.</p>}
     </div>
-    <div className="sheet-details">
-      {tableId && !sheet.personal && sheet.code !== null && <StudentChoice key={sheet.id + (sheet.student?.rowId ?? '') + (sheet.studentMatch ?? '') + JSON.stringify(sheet.newStudent)} sheet={sheet} tableId={tableId} onSaved={onSaved} />}
+    <form className="sheet-details" onSubmit={event => { event.preventDefault(); confirm(); }}>
+      <div className={sheet.status === 'review' ? 'review-notes pending' : 'review-notes'}>
+        {notes.map((note, index) => <p key={index}>{note}</p>)}
+        {withAnswers && <p className="muted-text">«Conferma» salva la revisione di questo foglio nella scansione. La tabella non cambia finché non premi «Registra nella tabella», che mostra un riepilogo da confermare.</p>}
+      </div>
+      {withStudent && <StudentFields sheet={sheet} students={students} rowId={rowId} onRowId={setRowId}
+        newStudent={newStudent} onNewStudent={setNewStudent} disabled={pending} />}
       {sheet.error && <p className="error">{sheet.error}</p>}
       {sheet.warnings.length > 0 && <ul className="sheet-warnings">{sheet.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>}
       {sheet.questions.length > 0 && <table className="question-table">
@@ -300,18 +298,19 @@ function SheetReview({ sheet, tableId, onSaved }: { sheet: ScanSheet; tableId: s
             style={{ opacity: Math.min(1, Math.max(0.12, level)) }}>{'ABCDEFGHIJ'[option]}</span>)}</td>
         </tr>)}</tbody>
       </table>}
-      {sheet.code !== null && sheet.key && <form onSubmit={submit}>
-        {error && <p role="alert" className="error">{error}</p>}
-        <label>Risposte confermate <small>una lettera per domanda, «-» per la vuota</small>
-          <input className="answers-input" value={answers} onChange={event => setAnswers(event.target.value.toUpperCase())} maxLength={sheet.key.length} spellCheck={false} />
-        </label>
-        <div className="form-actions">
-          {sheet.reviewedAnswers && <button type="button" className="secondary" disabled={pending} onClick={() => void save(null)}>Torna alla lettura ottica</button>}
-          {answers !== savedAnswers && <small className="unsaved" role="status">Modifica non salvata</small>}
-          <button disabled={pending || answers.length !== sheet.key.length}>Conferma risposte</button>
-        </div>
-      </form>}
-    </div>
+      {withAnswers && <label>Risposte{sheet.answersToReview && <small className="match match-review"> da rivedere</small>} <small>una lettera per domanda, «-» per la vuota</small>
+        <input className="answers-input" value={answers} disabled={pending} onChange={event => setAnswers(event.target.value.toUpperCase())} maxLength={sheet.key!.length} spellCheck={false} />
+      </label>}
+      {error && <p role="alert" className="error">{error}</p>}
+      <div className="form-actions">
+        {withStudent && (sheet.studentMatch === 'manual' || sheet.studentMatch === 'new') && sheet.handwriting && <button type="button" className="secondary" disabled={pending}
+          onClick={() => void send('assignScanSheetStudent', { automatic: true }, false)}>Torna al riconoscimento</button>}
+        {sheet.reviewedAnswers && <button type="button" className="secondary" disabled={pending} onClick={() => void send('reviewScanSheet', { answers: null }, false)}>Torna alla lettura ottica</button>}
+        {(answersChanged || studentChanged) && <small className="unsaved" role="status">Modifiche non salvate</small>}
+        <button type="button" className="secondary" disabled={pending} onClick={onClose}>Chiudi</button>
+        {(withAnswers || withStudent) && <button disabled={pending || (sendAnswers && answers.length !== sheet.key!.length) || (sendStudent && !students)}>Conferma</button>}
+      </div>
+    </form>
   </div>;
 }
 
@@ -354,8 +353,7 @@ export default function ScanPage({ courseId, examId, scanId }: { courseId: strin
   if (loadError) return <>{back}<LoadError text={loadError} onRetry={() => setRevision(value => value + 1)} /></>;
   if (!scan) return <p role="status">Caricamento…</p>;
 
-  const sheets = (scan.sheets ?? []).filter(sheet => filter === 'all' || (filter === 'student' ? studentPending(sheet, scan) : sheet.status === filter));
-  const studentCount = (scan.sheets ?? []).filter(sheet => studentPending(sheet, scan)).length;
+  const sheets = (scan.sheets ?? []).filter(sheet => filter === 'all' || sheet.status === filter);
   const progress = scan.pagesTotal ? Math.round(100 * scan.pagesDone / scan.pagesTotal) : 0;
   return <>
     {back}
@@ -368,26 +366,26 @@ export default function ScanPage({ courseId, examId, scanId }: { courseId: strin
     {running && <div className="progress" role="progressbar" aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${progress}%` }} /></div>}
     <section>
       <div className="toolbar" role="group" aria-label="Filtro">
-        {(['all', 'review', ...(scan.tableId ? ['student'] : []), 'error'] as Filter[]).map(value => <button key={value} type="button" className={filter === value ? 'small' : 'secondary small'} aria-pressed={filter === value} onClick={() => setFilter(value)}>
-          {value === 'all' ? `Tutti (${scan.sheetCount})` : value === 'review' ? `Risposte da rivedere (${scan.reviewCount})` : value === 'student' ? `Studenti da confermare (${studentCount})` : `Illeggibili (${scan.errorCount})`}</button>)}
+        {(['all', 'review', 'error'] as Filter[]).map(value => <button key={value} type="button" className={filter === value ? 'small' : 'secondary small'} aria-pressed={filter === value} onClick={() => setFilter(value)}>
+          {value === 'all' ? `Tutti (${scan.sheetCount})` : value === 'review' ? `Da rivedere (${scan.reviewCount})` : `Illeggibili (${scan.errorCount})`}</button>)}
       </div>
       {!sheets.length ? <p className="muted-text">{running ? 'Nessun foglio ancora letto.' : 'Nessun foglio.'}</p>
         : <div className="table-scroll"><table className="sheet scan-table">
           <thead><tr><th>Pagina</th><th>Codice</th><th>Studente</th><th>Matricola</th><th>Risposte</th><th>Chiave</th><th>Punteggio</th><th>Stato</th></tr></thead>
           <tbody>{sheets.map(sheet => <Fragment key={sheet.id}>
-            <tr className={`status-${sheet.status}${studentPending(sheet, scan) ? ' student-pending' : ''}${open === sheet.id ? ' open' : ''}`} onClick={() => setOpen(current => current === sheet.id ? null : sheet.id)}>
+            <tr className={`status-${sheet.status}${open === sheet.id ? ' open' : ''}`} onClick={() => setOpen(current => current === sheet.id ? null : sheet.id)}>
               <td>{sheet.page}</td><td className="code">{sheet.code ?? '—'}</td><td>{sheet.code === null ? '—' : studentName(sheet)}
                 {sheet.studentMatch && <small className={`match match-${sheet.studentMatch}`}> {MATCH_LABELS[sheet.studentMatch]}</small>}</td>
               <td>{sheet.personal ? sheet.matricola ?? '' : sheet.studentMatch === 'new' ? newStudentData(sheet).matricola : sheet.student?.matricola ?? ''}</td><td><Answers answers={sheet.answers} answerKey={sheet.key} /></td>
               <td className="key">{sheet.key ?? ''}</td><td className="score">{sheet.score ?? '—'}</td>
-              <td><button type="button" className="link-button" aria-expanded={open === sheet.id}>{sheetStatus(sheet, scan)}</button></td>
+              <td><button type="button" className="link-button" aria-expanded={open === sheet.id}>{STATUS_LABELS[sheet.status]}</button></td>
             </tr>
             {open === sheet.id && <tr className="review-row"><td colSpan={8}>
-              <SheetReview key={sheet.id + (sheet.reviewedAnswers ?? '')} sheet={sheet} tableId={scan.tableId} onSaved={setScan} />
+              <SheetReview key={[sheet.id, sheet.reviewedAnswers, sheet.studentMatch, sheet.student?.rowId, JSON.stringify(sheet.newStudent)].join('|')} sheet={sheet} tableId={scan.tableId} onSaved={setScan} onClose={() => setOpen(null)} />
             </td></tr>}
           </Fragment>)}</tbody>
         </table></div>}
-      <p className="hint">Fai clic su un foglio per vedere la griglia scansionata, l'annerimento di ogni casella e per confermare o correggere le risposte; nei fogli anonimi anche l'intestazione scritta a mano, per confermare o cambiare lo studente. Le lettere in verde sono giuste, in rosso sbagliate, in giallo da rivedere. «Da rivedere» (le risposte): la lettura delle caselle è incerta (per esempio due risposte annerite). «Da confermare» (lo studente): in un foglio anonimo il riconoscimento della scrittura non ha trovato uno studente della tabella con sufficiente sicurezza, o due fogli sembrano dello stesso studente; se lo studente non è nella tabella si sceglie «Nuovo studente».</p>
+      <p className="hint">Fai clic su un foglio per vedere la scansione e rivederlo: risposte e, nei codici anonimi, studente. «Da rivedere» indica una lettura incerta delle caselle o uno studente da confermare. Le lettere in verde sono giuste, in rosso sbagliate, in giallo da rivedere. Le revisioni modificano soltanto la scansione: la tabella cambia con «Registra nella tabella».</p>
     </section>
   </>;
 }

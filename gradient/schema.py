@@ -18,7 +18,7 @@ from gradient.database import database_error_details
 from gradient.exams import answer_key, copy_of
 from gradient.csv_import import FIELDS, Mapping, preview_csv
 from gradient.recording import FIELD_KINDS, FIELD_NAMES as FIELD_LABELS, ColumnChoice
-from gradient.services import InputError, sheet_score
+from gradient.services import UNCHANGED, InputError, sheet_review, sheet_score, sheet_status
 from gradient.typst_render import TypstRenderError, render_variant
 
 logger = logging.getLogger(__name__)
@@ -897,7 +897,9 @@ class ScanSheet:
     id: strawberry.ID
     page: int
     code: int | None
-    status: str = strawberry.field(description="ok, review (da rivedere), reviewed (confermato a mano), error (pagina non leggibile).")
+    status: str = strawberry.field(description="ok, review (risposte o studente da rivedere), reviewed (rivisto a mano), error (pagina non leggibile).")
+    answers_to_review: bool = strawberry.field(description="Lettura delle risposte incerta, non ancora confermata.")
+    student_to_confirm: bool = strawberry.field(description="Codice anonimo il cui studente è soltanto proposto o non ancora scelto.")
     read_answers: str | None = strawberry.field(description="Una lettera per domanda; '-' vuota o annullata, '*' multipla, '?' incerta.")
     reviewed_answers: str | None
     answers: str | None = strawberry.field(description="Risposte finali: quelle confermate a mano, altrimenti quelle lette.")
@@ -1076,6 +1078,20 @@ class ReviewScanSheetInput:
     answers: str | None = strawberry.field(description="Una lettera per domanda, '-' per la vuota; null torna alla lettura ottica.")
 
 
+@strawberry.input
+class ConfirmScanSheetStudentInput:
+    row_id: strawberry.ID | None = strawberry.field(default=None, description="Studente della tabella della scansione; null per nessuno.")
+    new: bool = strawberry.field(default=False, description="Studente assente dalla tabella, da aggiungere quando si registrano i risultati.")
+    new_student: ScanNewStudentDataInput | None = strawberry.field(default=None, description="Con new: matricola, cognome e nome corretti.")
+
+
+@strawberry.input
+class ConfirmScanSheetInput:
+    id: strawberry.ID
+    answers: str | None = strawberry.field(default=strawberry.UNSET, description="Risposte confermate; assenti per lasciarle invariate.")
+    student: ConfirmScanSheetStudentInput | None = strawberry.field(default=None, description="Studente del foglio anonimo; assente per lasciarlo invariato.")
+
+
 def scan_summary_type(scan, total, review, errors, sheets=None):
     return ExamScan(
         id=strawberry.ID(scan.id), exam_id=strawberry.ID(scan.exam_id), filename=scan.filename, status=scan.status,
@@ -1093,9 +1109,11 @@ def scan_type(data):
     for sheet in data.sheets:
         answers, key, score = sheet_score(data, sheet)
         code = data.codes.get(sheet.code) if sheet.code is not None else None
-        status = "error" if sheet.status == "error" else "reviewed" if sheet.reviewed_answers else sheet.status
+        anonymous = code is not None and code.first_name is None
+        answers_pending, student_pending = sheet_review(sheet, data.scan.table_id, anonymous)
         sheets.append(ScanSheet(
-            id=strawberry.ID(sheet.id), page=sheet.page, code=sheet.code, status=status,
+            id=strawberry.ID(sheet.id), page=sheet.page, code=sheet.code, status=sheet_status(sheet, data.scan.table_id, anonymous),
+            answers_to_review=answers_pending, student_to_confirm=student_pending,
             read_answers=sheet.read_answers, reviewed_answers=sheet.reviewed_answers, answers=answers, key=key,
             score=None if score is None else format_decimal(score),
             last_name=code.last_name if code else None, first_name=code.first_name if code else None,
@@ -1537,6 +1555,17 @@ class Mutation:
     @strawberry.mutation(description="Conferma a mano le risposte di un foglio scansionato, o torna alla lettura ottica.")
     async def review_scan_sheet(self, info: Info, input: ReviewScanSheetInput) -> ExamScanResult:
         return await mutate(info.context["store"].review_scan_sheet(str(input.id), input.answers), ExamScanResult, "scan", scan_type)
+
+    @strawberry.mutation(description="Conferma la revisione di un foglio scansionato in un'unica operazione: risposte e, nei codici anonimi, "
+                                     "studente. Modifica soltanto la scansione: la tabella cambia con recordScanResults.")
+    async def confirm_scan_sheet(self, info: Info, input: ConfirmScanSheetInput) -> ExamScanResult:
+        student = None
+        if input.student is not None:
+            data = input.student.new_student
+            student = (str(input.student.row_id) if input.student.row_id else None, False, input.student.new,
+                       {"matricola": data.matricola, "last_name": data.last_name, "first_name": data.first_name} if data else None)
+        answers = UNCHANGED if input.answers is strawberry.UNSET else input.answers
+        return await mutate(info.context["store"].confirm_scan_sheet(str(input.id), answers, student), ExamScanResult, "scan", scan_type)
 
     @strawberry.mutation(description="Sceglie a mano lo studente di un foglio scansionato, o torna alla proposta del riconoscimento; "
                                      "gli altri fogli non scelti a mano si riabbinano.")
