@@ -169,6 +169,34 @@ def test_grade_configuration_respects_existing_values(users):
     assert result["column"]["name"] == "Orale finale"
 
 
+def test_number_columns_switch_with_grade(users):
+    client, owner, _ = users
+    client.cookies.set(COOKIE, owner)
+    _, table_id = setup_table(client)
+    count = add_column(client, table_id, "NUMBER", "Esatte")["column"]
+    assert count["grade"] is None
+    first, second = add_student(client, table_id, "001"), add_student(client, table_id, "002")
+    assert set_cell(client, first["id"], count["id"], "3,5")["row"]["cells"][0]["display"] == "3,5"
+    assert set_cell(client, second["id"], count["id"], "-2")["errors"] == []
+    for value in ("4+", "30 e lode", "tre"):
+        assert set_cell(client, first["id"], count["id"], value)["errors"][0]["code"] == "INVALID_INPUT"
+
+    update = "mutation($input: UpdateColumnInput!) { updateColumn(input: $input) { column { kind grade { maximum allowNegative modifiers } } errors { field code } } }"
+    # Da numero a voto: senza scala, con i negativi ammessi perché ce n'è uno.
+    grade = gql(client, update, input={"columnId": count["id"], "kind": "GRADE"})["updateColumn"]["column"]
+    assert grade == {"kind": "GRADE", "grade": {"maximum": None, "allowNegative": True, "modifiers": []}}
+    gql(client, update, input={"columnId": count["id"], "grade": {"allowNegative": True, "modifiers": ["+"]}})
+    assert set_cell(client, first["id"], count["id"], "3+")["errors"] == []
+    # Da voto a numero soltanto senza modificatori.
+    refused = gql(client, update, input={"columnId": count["id"], "kind": "NUMBER"})["updateColumn"]["errors"]
+    assert refused == [{"field": "kind", "code": "INVALID_EXISTING_VALUES"}]
+    set_cell(client, first["id"], count["id"], "3")
+    assert gql(client, update, input={"columnId": count["id"], "kind": "NUMBER"})["updateColumn"]["column"] == {"kind": "NUMBER", "grade": None}
+    assert gql(client, update, input={"columnId": count["id"], "kind": "TEXT"})["updateColumn"]["errors"][0]["field"] == "kind"
+    rows = gql(client, f"query($id: ID!) {{ studentRows(tableId: $id) {{ {ROW} }} }}", id=table_id)["studentRows"]
+    assert sorted(row["cells"][0]["display"] for row in rows) == ["-2", "3"]
+
+
 def test_code_columns_switch_with_text(users):
     client, owner, _ = users
     client.cookies.set(COOKIE, owner)

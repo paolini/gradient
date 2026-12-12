@@ -1,14 +1,14 @@
 """Registrazione dei risultati di una scansione nella tabella del compito.
 
 La registrazione copia valori nella tabella, che resta indipendente dal compito: codice, risposte,
-risposte attese (colonne codice, o testo), punteggio e numero di risposte esatte, sbagliate e vuote (colonne
-voto). Per ogni dato il docente sceglie una colonna esistente, una nuova colonna o nessuna. Le
+risposte attese (colonne codice, o testo), punteggio (colonna voto) e numero di risposte esatte, sbagliate
+e vuote (colonne numero, o voto). Per ogni dato il docente sceglie una colonna esistente, una nuova colonna o nessuna. Le
 celle vuote si scrivono; quelle con un valore diverso soltanto con la conferma di sovrascriverle.
 Qui stanno i dati e i confronti, senza accesso al database (vedi Store.scan_record_plan)."""
 from dataclasses import dataclass, field
 from decimal import Decimal
 
-from gradient.cells import TEXT_KINDS, GradeScale, format_decimal
+from gradient.cells import NUMBER_KINDS, TEXT_KINDS, GradeScale, format_decimal
 
 # (dato, tipo di colonna, nome proposto)
 FIELDS = (
@@ -16,17 +16,20 @@ FIELDS = (
     ("answers", "code", "Risposte"),
     ("key", "code", "Risposte attese"),
     ("score", "grade", "Punteggio"),
-    ("correct", "grade", "Esatte"),
-    ("wrong", "grade", "Sbagliate"),
-    ("blank", "grade", "Vuote"),
+    ("correct", "number", "Esatte"),
+    ("wrong", "number", "Sbagliate"),
+    ("blank", "number", "Vuote"),
 )
 FIELD_KINDS = {name: kind for name, kind, _ in FIELDS}
 FIELD_NAMES = {name: label for name, _, label in FIELDS}
 
 
 def compatible(field_kind: str, column_kind: str) -> bool:
-    """Una colonna esistente accoglie il dato se è del suo tipo; codice e testo si equivalgono."""
-    return column_kind == field_kind or (field_kind in TEXT_KINDS and column_kind in TEXT_KINDS)
+    """Una colonna esistente accoglie il dato se è del suo tipo; codice e testo si equivalgono, e i
+    conteggi (numero) si scrivono anche in colonne voto."""
+    if column_kind == field_kind or (field_kind in TEXT_KINDS and column_kind in TEXT_KINDS):
+        return True
+    return field_kind == "number" and column_kind in NUMBER_KINDS
 
 
 def sheet_values(code: int, answers: str, key: str, score: Decimal) -> dict[str, str]:
@@ -51,13 +54,11 @@ def proposed_name(label: str, exam_title: str, taken: set[str]) -> str:
     return f"{label} ({exam_title}) {number}"[:100]
 
 
-def new_column_scale(field_name: str, questions: int, points: tuple[Decimal, Decimal, Decimal]) -> GradeScale:
-    """Scala delle nuove colonne voto: il punteggio fino a domande × punteggio massimo, negativo se
-    lo schema lo consente; i conteggi fino al numero di domande."""
-    if field_name == "score":
-        best = max(points)
-        return GradeScale(maximum=best * questions if best > 0 and questions else None, allow_negative=min(points) < 0)
-    return GradeScale(maximum=Decimal(questions) if questions else None)
+def new_column_scale(questions: int, points: tuple[Decimal, Decimal, Decimal]) -> GradeScale:
+    """Scala della nuova colonna voto del punteggio: fino a domande × punteggio massimo, negativo se
+    lo schema lo consente. I conteggi vanno in colonne numero, senza scala."""
+    best = max(points)
+    return GradeScale(maximum=best * questions if best > 0 and questions else None, allow_negative=min(points) < 0)
 
 
 def same_value(kind: str, current, value: str) -> bool:

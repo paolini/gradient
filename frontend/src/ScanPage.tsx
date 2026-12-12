@@ -4,7 +4,7 @@ import type { ColumnKind, ExamScan, MutationResult, ScanRecordColumn, ScanRecord
 import Dialog from './Dialog';
 import { scanStatusText } from './ExamPage';
 import { LoadError, NotFound, examHref, formatDateTime, message } from './common';
-import { isTextKind } from './columns';
+import { isNumberKind, isTextKind } from './columns';
 
 type Filter = 'all' | 'review' | 'error';
 
@@ -121,9 +121,9 @@ function RecordPanel({ scan }: { scan: ExamScan }) {
   const updateEntries = preview.entries.filter(entry => entry.studentChanges.length > 0);
   const CHANGE_LABELS = { matricola: 'matricola', lastName: 'cognome', firstName: 'nome' } as const;
   const fieldLabel = (field: string) => labels[field] ?? choices.find(choice => choice.field === field)?.name ?? field;
-  const allFields: { field: Choice['field']; label: string; kind: 'CODE' | 'GRADE' }[] = [
+  const allFields: { field: Choice['field']; label: string; kind: 'CODE' | 'GRADE' | 'NUMBER' }[] = [
     { field: 'CODE', label: 'Codice', kind: 'CODE' }, { field: 'ANSWERS', label: 'Risposte', kind: 'CODE' }, { field: 'KEY', label: 'Risposte attese', kind: 'CODE' },
-    { field: 'SCORE', label: 'Punteggio', kind: 'GRADE' }, { field: 'CORRECT', label: 'Esatte', kind: 'GRADE' }, { field: 'WRONG', label: 'Sbagliate', kind: 'GRADE' }, { field: 'BLANK', label: 'Vuote', kind: 'GRADE' }];
+    { field: 'SCORE', label: 'Punteggio', kind: 'GRADE' }, { field: 'CORRECT', label: 'Esatte', kind: 'NUMBER' }, { field: 'WRONG', label: 'Sbagliate', kind: 'NUMBER' }, { field: 'BLANK', label: 'Vuote', kind: 'NUMBER' }];
 
   return <div className="record-panel">
     <p className="hint">Scegli in quali colonne della tabella registrare ogni dato e controlla l'anteprima: la tabella cambia soltanto con il pulsante «Registra nella tabella» in fondo.</p>
@@ -142,7 +142,7 @@ function RecordPanel({ scan }: { scan: ExamScan }) {
               : (() => { const next = [...choices, { ...choice, target: event.target.value }]; setChoices(next); void load(next); })()}>
               <option value={NONE}>Non registrare</option>
               <option value={CREATE}>Nuova colonna</option>
-              {columns.filter(column => kind === 'CODE' ? isTextKind(column.kind) : column.kind === kind).map(column => <option key={column.id} value={column.id}>{column.name}</option>)}
+              {columns.filter(column => kind === 'CODE' ? isTextKind(column.kind) : kind === 'NUMBER' ? isNumberKind(column.kind) : column.kind === kind).map(column => <option key={column.id} value={column.id}>{column.name}</option>)}
             </select>
             {choice.target === CREATE && <input aria-label={`Nome della nuova colonna per ${label}`} value={choice.name} maxLength={100}
               onChange={event => change(field, { name: event.target.value })} onBlur={() => void load(choices)} />}

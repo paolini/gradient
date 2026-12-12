@@ -87,6 +87,7 @@ class ColumnKind(Enum):
     GRADE = "grade"
     TEXT = "text"
     CODE = "code"
+    NUMBER = "number"
 
 
 @strawberry.type
@@ -287,7 +288,7 @@ class UpdateColumnInput:
     column_id: strawberry.ID
     name: str | None = None
     grade: GradeScaleInput | None = None
-    kind: ColumnKind | None = strawberry.field(default=None, description="Nuovo tipo: soltanto fra TEXT e CODE, senza toccare le celle.")
+    kind: ColumnKind | None = strawberry.field(default=None, description="Nuovo tipo: soltanto fra TEXT e CODE o fra GRADE e NUMBER, senza toccare le celle.")
 
 
 @strawberry.input
@@ -979,7 +980,7 @@ class ScanRecordColumnInput:
 class ScanRecordColumn:
     field: ScanRecordField
     label: str
-    kind: ColumnKind = strawberry.field(description="Tipo della colonna: CODE (accetta anche colonne TEXT) o GRADE.")
+    kind: ColumnKind = strawberry.field(description="Tipo della colonna: CODE (accetta anche colonne TEXT), GRADE oppure NUMBER (accetta anche colonne GRADE).")
     column_id: strawberry.ID | None
     new_name: str | None
 
