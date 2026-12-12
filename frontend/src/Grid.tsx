@@ -200,10 +200,12 @@ export default function Grid({ columns, rows, header, footer, onCommit, selected
       <thead>{headers.map((cells, level) => <tr key={level}>
         {level === 0 && <th scope="col" rowSpan={headers.length} className="row-head"><SelectAll checked={rowCount > 0 && selected.size === rowCount} partial={selected.size > 0 && selected.size < rowCount} onChange={selectAll} /></th>}
         {cells.map(cell => cell.kind === 'group'
-          // La cornice dei gruppi di primo livello coincide con i bordi delle colonne, che la proseguono.
-          ? <th key={cell.key} scope="colgroup" colSpan={cell.colSpan} className={`group-head${level ? ` ${edges(cell.start, cell.colSpan)}` : ' outer'}`} title={cell.title}>
+          // Le cornici dei gruppi coincidono con i bordi delle colonne: i titoli sotto un gruppo le proseguono,
+          // e quelle dei gruppi di primo livello continuano nelle righe. La cornice di un gruppo disegna da sé
+          // i propri lati, quindi le celle dei gruppi non hanno altri bordi.
+          ? <th key={cell.key} scope="colgroup" colSpan={cell.colSpan} className="group-head" title={cell.title}>
               <span className="group-label">{cell.label}</span></th>
-          : <th key={cell.column.id} scope="col" rowSpan={cell.rowSpan} className={`kind-${cell.column.kind.toLowerCase()}${level ? ` ${edges(cell.index)}` : ''}`}>{header(cell.column, cell.label)}</th>)}
+          : <th key={cell.column.id} scope="col" rowSpan={cell.rowSpan} className={`kind-${cell.column.kind.toLowerCase()} ${edges(cell.index, 1, level)}`}>{header(cell.column, cell.label)}</th>)}
       </tr>)}</thead>
       <tbody>
         {rows.map((row, rowIndex) => <tr key={row.id} className={selected.has(row.id) ? 'selected' : undefined}>
@@ -220,7 +222,7 @@ export default function Grid({ columns, rows, header, footer, onCommit, selected
           const isActive = rowIndex === current.row && columnIndex === current.column;
           const state = states[key(row.id, column.id)];
           const classes = [`kind-${column.kind.toLowerCase()}`];
-          const edge = edges(columnIndex);
+          const edge = edges(columnIndex, 1, 1);
           if (edge) classes.push(edge);
           if (column.formula) classes.push('computed');
           if (isActive) classes.push('active');
@@ -241,7 +243,7 @@ export default function Grid({ columns, rows, header, footer, onCommit, selected
           </td>;
         })}</tr>)}
       </tbody>
-      {footer && <tfoot><tr className="new-row"><td className="row-head" />{columns.map((column, index) => <td key={column.id} className={edges(index) || undefined}>{footer(column)}</td>)}</tr></tfoot>}
+      {footer && <tfoot><tr className="new-row"><td className="row-head" />{columns.map((column, index) => <td key={column.id} className={edges(index, 1, 1) || undefined}>{footer(column)}</td>)}</tr></tfoot>}
     </table>
   </div>;
 }

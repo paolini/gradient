@@ -147,16 +147,24 @@ export function gradeColor(cell: Cell | undefined, column: TableColumn): string 
 }
 
 /**
- * Bordi dei gruppi di primo livello, per le linee verticali che proseguono la loro cornice
- * nell'intestazione e nelle righe: classi di una cella che copre le colonne [start, start + span).
+ * Bordi dei gruppi, per le linee verticali che proseguono le loro cornici: classi di una cella che copre le
+ * colonne [start, start + span), considerando i gruppi dei livelli inferiori a levels. Nell'intestazione una
+ * cella del livello L prosegue le cornici di tutti i gruppi sopra di lei; nelle righe si usa levels = 1,
+ * cioè soltanto i gruppi di primo livello.
  */
-export function groupEdges(rows: HeaderCell[][]): (start: number, span?: number) => string {
-  const starts = new Set<number>();
-  const ends = new Set<number>();
-  for (const cell of rows[0] ?? []) {
-    if (cell.kind !== 'group') continue;
-    starts.add(cell.start);
-    ends.add(cell.start + cell.colSpan - 1);
-  }
-  return (start, span = 1) => [starts.has(start) && 'group-start', ends.has(start + span - 1) && 'group-end'].filter(Boolean).join(' ');
+export function groupEdges(rows: HeaderCell[][]): (start: number, span: number, levels: number) => string {
+  const starts: Set<number>[] = [];
+  const ends: Set<number>[] = [];
+  rows.forEach((cells, level) => {
+    starts[level] = new Set(); ends[level] = new Set();
+    for (const cell of cells) {
+      if (cell.kind !== 'group') continue;
+      starts[level].add(cell.start);
+      ends[level].add(cell.start + cell.colSpan - 1);
+    }
+  });
+  return (start, span, levels) => {
+    const above = (sets: Set<number>[], index: number) => sets.slice(0, levels).some(set => set.has(index));
+    return [above(starts, start) && 'group-start', above(ends, start + span - 1) && 'group-end'].filter(Boolean).join(' ');
+  };
 }
