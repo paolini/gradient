@@ -24,7 +24,7 @@ export type CsvMerge = { addedCount: number; updatedCount: number; unchangedCoun
 export type ExamExercise = { id: string; sourceId: string | null; courseSourceId: string | null; revisionId: string; newerCount: number; title: string; kind: ExerciseKind; points: string | null; fixedOptions: boolean; variants: ExerciseVariant[] };
 export type ExamSheetItem = { exerciseId: string; variant: number; options: number[] };
 export type ExamCode = { id: string; code: number; personal: boolean; matricola: string | null; firstName: string | null; lastName: string | null; key: string; layout: ExamSheetItem[] };
-export type Exam = { id: string; courseId: string; title: string; pointsCorrect: string; pointsWrong: string; pointsBlank: string; header: string; date: string | null; durationMinutes: number | null; complementCorrection: boolean; template: ExamTemplate; answersToken: string | null; createdAt: string; updatedAt: string; exercises: ExamExercise[]; codes: ExamCode[] };
+export type Exam = { id: string; courseId: string; title: string; pointsCorrect: string; pointsWrong: string; pointsBlank: string; header: string; date: string | null; durationMinutes: number | null; complementCorrection: boolean; template: ExamTemplate; answersToken: string | null; answersEnabled: boolean; createdAt: string; updatedAt: string; exercises: ExamExercise[]; codes: ExamCode[] };
 export type ExamSummary = { id: string; title: string; updatedAt: string; exerciseCount: number; codeCount: number };
 export type ScanStatus = 'queued' | 'running' | 'done' | 'failed' | 'interrupted';
 export type ScanQuestion = { status: string; levels: number[] };
@@ -64,7 +64,7 @@ const SCAN = 'id examId filename status pagesTotal pagesDone error createdAt she
 const SCAN_SHEET = 'id page code status readAnswers reviewedAnswers answers key score lastName firstName matricola personal warnings error questions { status levels }';
 const EXERCISE = 'id revisionId courseId title kind points createdAt updatedAt variants { text options correct solution }';
 const REVISION = 'id parentId author createdAt title kind points variants { text options correct solution } exams { examId courseId title }';
-const EXAM = 'id courseId title pointsCorrect pointsWrong pointsBlank header date durationMinutes complementCorrection template answersToken createdAt updatedAt exercises { id sourceId courseSourceId revisionId newerCount title kind points fixedOptions variants { text options correct solution } } codes { id code personal matricola firstName lastName key layout { exerciseId variant options } }';
+const EXAM = 'id courseId title pointsCorrect pointsWrong pointsBlank header date durationMinutes complementCorrection template answersToken answersEnabled createdAt updatedAt exercises { id sourceId courseSourceId revisionId newerCount title kind points fixedOptions variants { text options correct solution } } codes { id code personal matricola firstName lastName key layout { exerciseId variant options } }';
 
 export const operations = {
   courses: 'query Courses { courses { id name academicYear degreeProgram } }',
@@ -114,6 +114,8 @@ export const operations = {
   removeExamExercise: `mutation RemoveExamExercise($id: ID!) { removeExamExercise(id: $id) { exam { ${EXAM} } errors { field code message } } }`,
   reorderExamExercises: `mutation ReorderExamExercises($input: ReorderExamExercisesInput!) { reorderExamExercises(input: $input) { exam { ${EXAM} } errors { field code message } } }`,
   generateExamCodes: `mutation GenerateExamCodes($input: GenerateExamCodesInput!) { generateExamCodes(input: $input) { createdCount warnings exam { ${EXAM} } errors { field code message } } }`,
+  createExamAnswersLink: `mutation CreateExamAnswersLink($examId: ID!) { createExamAnswersLink(examId: $examId) { exam { ${EXAM} } errors { field code message } } }`,
+  deleteExamAnswersLink: `mutation DeleteExamAnswersLink($examId: ID!) { deleteExamAnswersLink(examId: $examId) { exam { ${EXAM} } errors { field code message } } }`,
   setExamAnswersLink: `mutation SetExamAnswersLink($examId: ID!, $enabled: Boolean!) { setExamAnswersLink(examId: $examId, enabled: $enabled) { exam { ${EXAM} } errors { field code message } } }`,
   deleteExamCodes: `mutation DeleteExamCodes($examId: ID!) { deleteExamCodes(examId: $examId) { exam { ${EXAM} } errors { field code message } } }`,
   examScans: `query ExamScans($examId: ID!) { examScans(examId: $examId) { ${SCAN} } }`,

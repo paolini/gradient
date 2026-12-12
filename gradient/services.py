@@ -1136,7 +1136,7 @@ class Store:
         created = now()
         correct, wrong, blank = DEFAULT_POINTS
         exam = Exam(id=new_id(), course_id=course_id, title=text(title, "title"), points_correct=correct,
-                    points_wrong=wrong, points_blank=blank, complement_correction=True, created_at=created, updated_at=created)
+                    points_wrong=wrong, points_blank=blank, complement_correction=True, answers_enabled=False, created_at=created, updated_at=created)
         async with self.sessions.begin() as session:
             await self.require(session, Course, course_id, "courseId")
             session.add(exam)
@@ -1398,32 +1398,54 @@ class Store:
 
     # Link pubblico con le risposte giuste
 
-    async def set_exam_answers_link(self, exam_id: str, enabled: bool) -> ExamData:
-        """Attiva il link pubblico con un nuovo codice, se non è già attivo, oppure lo disattiva.
-        Riattivandolo dopo averlo disattivato il codice cambia."""
+    @staticmethod
+    async def ensure_answers_token(session, exam: Exam):
+        """Crea il codice del link, se manca; una volta creato non cambia più."""
+        if exam.answers_token is not None:
+            return
+        for _ in range(20):
+            token = "".join(secrets.choice(ANSWERS_CONSONANTS) + secrets.choice(ANSWERS_VOWELS) for _ in range(ANSWERS_SYLLABLES))
+            if not await session.scalar(select(func.count()).select_from(Exam).where(Exam.answers_token == token)):
+                break
+        else:
+            raise InputError("examId", "Impossibile generare un codice libero: riprovare.")
+        exam.answers_token = token
+
+    async def create_exam_answers_link(self, exam_id: str) -> ExamData:
+        """Crea il link pubblico disattivato, per esempio per stamparne il QR prima della prova;
+        se esiste già lo lascia com'è."""
         async with self.sessions.begin() as session:
             exam = await self.require_exam(session, exam_id)
-            if not enabled:
-                exam.answers_token = None
-            elif exam.answers_token is None:
-                for _ in range(20):
-                    token = "".join(secrets.choice(ANSWERS_CONSONANTS) + secrets.choice(ANSWERS_VOWELS) for _ in range(ANSWERS_SYLLABLES))
-                    if not await session.scalar(select(func.count()).select_from(Exam).where(Exam.answers_token == token)):
-                        break
-                else:
-                    raise InputError("examId", "Impossibile generare un codice libero: riprovare.")
-                exam.answers_token = token
+            await self.ensure_answers_token(session, exam)
+            return await self.load_exam(session, exam)
+
+    async def delete_exam_answers_link(self, exam_id: str) -> ExamData:
+        """Elimina il link: il vecchio codice, e il QR stampato, non funzionano più; se ne può creare uno nuovo."""
+        async with self.sessions.begin() as session:
+            exam = await self.require_exam(session, exam_id)
+            exam.answers_token = None
+            exam.answers_enabled = False
+            return await self.load_exam(session, exam)
+
+    async def set_exam_answers_link(self, exam_id: str, enabled: bool) -> ExamData:
+        """Attiva o disattiva il link pubblico senza cambiarne il codice; attivandolo lo crea, se manca."""
+        async with self.sessions.begin() as session:
+            exam = await self.require_exam(session, exam_id)
+            if enabled:
+                await self.ensure_answers_token(session, exam)
+            exam.answers_enabled = enabled
             return await self.load_exam(session, exam)
 
     async def public_answers(self, token: str, code: int | None) -> PublicAnswers | None:
         """Risposte giuste di un codice compito tramite il link pubblico, senza utente.
-        None se il link non esiste o è disattivato; non restituisce dati degli studenti."""
+        None se il link non esiste o è disattivato, senza distinguere i due casi;
+        non restituisce dati degli studenti."""
         token = token.strip().lower()
         if not ANSWERS_TOKEN_PATTERN.fullmatch(token):
             return None
         async with self.sessions() as session:
             row = (await session.execute(select(Exam, Course).join(Course, Course.id == Exam.course_id)
-                                         .where(Exam.answers_token == token))).first()
+                                         .where(Exam.answers_token == token, Exam.answers_enabled.is_(True)))).first()
             if row is None:
                 return None
             exam, course = row

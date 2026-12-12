@@ -14,9 +14,10 @@ from fastapi.responses import JSONResponse, Response
 
 from gradient.auth import check_origin, require_user
 from gradient.cells import format_decimal
-from gradient.exams import OPEN, PrintSheet, copy_of, open_print_document, print_document
+from gradient.exams import OPEN, PrintSheet, answer_key, copy_of, open_print_document, print_document
 from gradient.services import InputError, Store
-from gradient.typst_render import EXAM_TEMPLATE, OPEN_TEMPLATE, TypstRenderError, render_exam_pdf
+from gradient.answers_sheet import SheetOverflow, sheet_data
+from gradient.typst_render import ANSWERS_QR_TEMPLATE, EXAM_TEMPLATE, OPEN_TEMPLATE, TypstRenderError, render_document_pdf, render_exam_pdf
 
 router = APIRouter()
 MAX_LISTED_CODES = 10
@@ -176,3 +177,32 @@ async def exam_typst(exam_id: str, request: Request, paper: str = "a3", flip_bac
         "Content-Disposition": f"attachment; filename=\"{name}\"; filename*=UTF-8''{quote(name)}",
         "Cache-Control": "no-store",
     })
+
+
+@router.get("/exams/{exam_id}/answers-qr", include_in_schema=False)
+async def exam_answers_qr(exam_id: str, request: Request, user=Depends(require_user)):
+    """Foglio A4 con il QR del link pubblico alle risposte e l'elenco codice compito → risposte giuste.
+    Si scarica anche con il link disattivato, per stamparlo prima della prova."""
+    loaded = await load(exam_id, request, user)
+    if isinstance(loaded, JSONResponse):
+        return loaded
+    _, course, data = loaded
+    if data.exam.answers_token is None:
+        return problem("Il compito non ha un link alle risposte: crearlo prima di stampare il QR.", "NO_ANSWERS_LINK", 409)
+    url = request.app.state.settings.auth_base_url.rstrip("/") + f"/r/{data.exam.answers_token}"
+    copies = {item.id: copy_of(item) for item in data.exercises}
+    keys = [(code.code, answer_key(code.layout, copies)) for code in data.codes]
+    date = data.exam.date.strftime("%d/%m/%Y") if data.exam.date else ""
+    try:
+        document = sheet_data(f"{course.name} · {course.academic_year}", data.exam.title, date, url, keys)
+    except SheetOverflow:
+        return problem("I codici sono troppi per stare in una pagina insieme al QR.", "SHEET_OVERFLOW")
+    try:
+        pdf = await to_thread.run_sync(lambda: render_document_pdf(document, ANSWERS_QR_TEMPLATE))
+    except TypstRenderError as error:
+        return typst_problem(error, {})
+    import pypdfium2
+
+    if len(pypdfium2.PdfDocument(pdf)) > 1:
+        return problem("I codici sono troppi per stare in una pagina insieme al QR.", "SHEET_OVERFLOW")
+    return pdf_response(pdf, data.exam.title + " risposte QR")

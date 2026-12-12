@@ -252,9 +252,16 @@ def test_exams_are_private(users):
     assert len(read_exam(client, exam_id)["exercises"]) == 1
 
 
+LINK = "exam { answersToken answersEnabled } errors { code }"
+
+
 def answers_link(client, exam_id, enabled):
-    return gql(client, "mutation($id: ID!, $on: Boolean!) { setExamAnswersLink(examId: $id, enabled: $on) { exam { answersToken } errors { code } } }",
+    return gql(client, f"mutation($id: ID!, $on: Boolean!) {{ setExamAnswersLink(examId: $id, enabled: $on) {{ {LINK} }} }}",
                id=exam_id, on=enabled)["setExamAnswersLink"]
+
+
+def link_operation(client, name, exam_id):
+    return gql(client, f"mutation($id: ID!) {{ {name}(examId: $id) {{ {LINK} }} }}", id=exam_id)[name]
 
 
 def test_public_answers_link(users):
@@ -267,12 +274,23 @@ def test_public_answers_link(users):
                                     save_exercise(client, "Serie", [variant("y", ["a", "b"], 0)])])
     exam = generate(client, exam_id, table_id=table_id)["exam"]
     key = exam["codes"][0]["key"]
-    assert answers_link(client, exam_id, False)["exam"]["answersToken"] is None
+    assert answers_link(client, exam_id, False)["exam"] == {"answersToken": None, "answersEnabled": False}
+    assert client.get(f"/exams/{exam_id}/answers-qr").json()["code"] == "NO_ANSWERS_LINK"
 
-    token = answers_link(client, exam_id, True)["exam"]["answersToken"]
-    assert re.fullmatch("([bdflmnprstvz][aeiou]){5}", token) and answers_link(client, exam_id, True)["exam"]["answersToken"] == token
+    # Il link si crea disattivato e il codice non cambia più, né ricreandolo né attivandolo.
+    created = link_operation(client, "createExamAnswersLink", exam_id)["exam"]
+    token = created["answersToken"]
+    assert re.fullmatch("([bdflmnprstvz][aeiou]){5}", token) and created["answersEnabled"] is False
+    assert link_operation(client, "createExamAnswersLink", exam_id)["exam"]["answersToken"] == token
+    client.cookies.clear()
+    assert client.get(f"/r/{token}", params={"codice": "101"}).status_code == 404
+    client.cookies.set(COOKIE, owner)
+    assert answers_link(client, exam_id, True)["exam"] == {"answersToken": token, "answersEnabled": True}
     client.cookies.set(COOKIE, other)
-    assert answers_link(client, exam_id, True)["errors"][0]["code"] == "NOT_FOUND"
+    for name in ("createExamAnswersLink", "deleteExamAnswersLink"):
+        assert link_operation(client, name, exam_id)["errors"][0]["code"] == "NOT_FOUND"
+    assert answers_link(client, exam_id, False)["errors"][0]["code"] == "NOT_FOUND"
+    assert client.get(f"/exams/{exam_id}/answers-qr").status_code == 404
 
     # Pagina pubblica: senza cookie, senza nomi degli studenti, codice del link senza distinzione di maiuscole.
     client.cookies.clear()
@@ -285,13 +303,34 @@ def test_public_answers_link(users):
     assert client.get(f"/r/{token}").status_code == 200
     assert client.get("/r/zuzuzuzuzu").status_code == 404
     assert client.get("/r/babababa").status_code == 404
+    assert client.get(f"/exams/{exam_id}/answers-qr").status_code == 401
 
+    # Disattivato e riattivato, il link resta lo stesso.
     client.cookies.set(COOKIE, owner)
-    assert answers_link(client, exam_id, False)["exam"]["answersToken"] is None
+    assert answers_link(client, exam_id, False)["exam"] == {"answersToken": token, "answersEnabled": False}
     client.cookies.clear()
     assert client.get(f"/r/{token}", params={"codice": "101"}).status_code == 404
     client.cookies.set(COOKIE, owner)
-    assert answers_link(client, exam_id, True)["exam"]["answersToken"] != token
+    assert answers_link(client, exam_id, True)["exam"]["answersToken"] == token
+    client.cookies.clear()
+    assert client.get(f"/r/{token}", params={"codice": "101"}).status_code == 200
+
+    # Foglio con il QR e le risposte, in una pagina.
+    client.cookies.set(COOKIE, owner)
+    response = client.get(f"/exams/{exam_id}/answers-qr")
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"] == "application/pdf" and response.headers["cache-control"] == "no-store"
+    import pypdfium2
+    document = pypdfium2.PdfDocument(response.content)
+    text = document[0].get_textpage().get_text_range()
+    assert len(document) == 1 and f"/r/{token}" in text and f"101 {key}" in text and "Rossi" not in text
+
+    # Eliminato, il vecchio link non funziona più; ricreandolo il codice cambia.
+    assert link_operation(client, "deleteExamAnswersLink", exam_id)["exam"] == {"answersToken": None, "answersEnabled": False}
+    client.cookies.clear()
+    assert client.get(f"/r/{token}", params={"codice": "101"}).status_code == 404
+    client.cookies.set(COOKIE, owner)
+    assert answers_link(client, exam_id, True)["exam"]["answersToken"] not in (None, token)
 
 
 async def session_user(client, token):

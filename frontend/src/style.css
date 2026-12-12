@@ -305,3 +305,5 @@ td.token-actions { text-align: right; }
 .plain-list li small { color: #71817d; margin-left: 0.4rem; }
 .answers-link { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0; }
 .answers-link a { font-family: "DejaVu Sans Mono", ui-monospace, monospace; font-size: 20px; font-weight: 700; letter-spacing: 1px; }
+.answers-state { padding: 3px 10px; border-radius: 999px; background: #eef2f1; color: #536770; font-size: 14px; font-weight: 600; }
+.answers-state.active { background: #dcf1e8; color: #1d6b4f; }

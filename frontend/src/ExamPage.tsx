@@ -318,9 +318,15 @@ function ExercisesSection({ exam, onChange }: { exam: Exam; onChange: (exam: Exa
 /** Scarica il PDF di stampa, oppure il suo sorgente Typst in uno ZIP, secondo il modello del
  * compito; paper vale per il modello A3. */
 async function downloadPrint(exam: Exam, paper: Paper, flipBack: boolean, format: 'pdf' | 'typst') {
+  await downloadFile(`/exams/${encodeURIComponent(exam.id)}/${format}?paper=${paper}${flipBack ? '&flip_back=true' : ''}`,
+    format === 'pdf' ? 'compito.pdf' : 'compito-typst.zip');
+}
+
+/** Scarica un file generato dal backend con il nome indicato nella risposta. */
+async function downloadFile(path: string, fallbackName: string) {
   let response: Response;
   try {
-    response = await fetch(`/exams/${encodeURIComponent(exam.id)}/${format}?paper=${paper}${flipBack ? '&flip_back=true' : ''}`, { headers: { 'X-Gradient-Request': '1' } });
+    response = await fetch(path, { headers: { 'X-Gradient-Request': '1' } });
   } catch {
     throw new Error('Backend non raggiungibile. Verifica che sia avviato.');
   }
@@ -333,7 +339,7 @@ async function downloadPrint(exam: Exam, paper: Paper, flipBack: boolean, format
     throw new Error(body?.detail ?? `Il backend ha risposto con errore HTTP ${response.status}.`);
   }
   const disposition = response.headers.get('Content-Disposition') ?? '';
-  const name = /filename="([^"]+)"/.exec(disposition)?.[1] ?? (format === 'pdf' ? 'compito.pdf' : 'compito-typst.zip');
+  const name = /filename="([^"]+)"/.exec(disposition)?.[1] ?? fallbackName;
   const url = URL.createObjectURL(await response.blob());
   const link = document.createElement('a');
   link.href = url; link.download = name;
@@ -438,19 +444,24 @@ function CodesSection({ exam, tables, onChange }: { exam: Exam; tables: CourseTa
   </section>;
 }
 
-/** Link pubblico, senza login, con le risposte giuste di ogni codice compito. */
+/** Link pubblico, senza login, con le risposte giuste di ogni codice compito. Il codice del link
+ * si crea una volta e non cambia attivando o disattivando il link: il QR si stampa prima della prova. */
 function AnswersLinkSection({ exam, onChange }: { exam: Exam; onChange: (exam: Exam) => void }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
   const url = exam.answersToken ? `${window.location.origin}/r/${exam.answersToken}` : '';
 
-  async function toggle(enabled: boolean) {
-    if (!enabled && !window.confirm('Disattivare il link? Riattivandolo il codice cambierà.')) return;
+  async function run(operation: string, field: string, variables: Record<string, unknown> = {}) {
     setPending(true); setError(''); setCopied(false);
-    try { onChange(await mutateExam(operations.setExamAnswersLink, { examId: exam.id, enabled }, 'setExamAnswersLink')); }
+    try { onChange(await mutateExam(operation, { examId: exam.id, ...variables }, field)); }
     catch (failure) { setError(message(failure, 'Operazione non riuscita.')); }
     finally { setPending(false); }
+  }
+
+  function remove() {
+    if (!window.confirm('Eliminare il link? Il vecchio indirizzo e il QR già stampato non funzioneranno più; se ne potrà creare uno nuovo.')) return;
+    void run(operations.deleteExamAnswersLink, 'deleteExamAnswersLink');
   }
 
   async function copy() {
@@ -458,16 +469,31 @@ function AnswersLinkSection({ exam, onChange }: { exam: Exam; onChange: (exam: E
     catch { setError('Copia non riuscita: selezionare il link a mano.'); }
   }
 
+  async function downloadQr() {
+    setPending(true); setError('');
+    try { await downloadFile(`/exams/${encodeURIComponent(exam.id)}/answers-qr`, 'risposte-qr.pdf'); }
+    catch (failure) { setError(message(failure, 'Scaricamento non riuscito.')); }
+    finally { setPending(false); }
+  }
+
   return <section className="exam-section">
     <div className="section-heading"><h2>Risposte per gli studenti</h2>
-      {exam.answersToken
-        ? <button type="button" className="secondary danger" disabled={pending} onClick={() => void toggle(false)}>Disattiva link</button>
-        : <button type="button" disabled={pending} onClick={() => void toggle(true)}>Attiva link</button>}</div>
+      {!exam.answersToken
+        ? <button type="button" disabled={pending} onClick={() => void run(operations.createExamAnswersLink, 'createExamAnswersLink')}>Crea link</button>
+        : exam.answersEnabled
+          ? <button type="button" className="secondary danger" disabled={pending} onClick={() => void run(operations.setExamAnswersLink, 'setExamAnswersLink', { enabled: false })}>Disattiva link</button>
+          : <button type="button" disabled={pending} onClick={() => void run(operations.setExamAnswersLink, 'setExamAnswersLink', { enabled: true })}>Attiva link</button>}</div>
     {exam.answersToken
       ? <><p className="answers-link"><a href={url} target="_blank" rel="noreferrer">{url}</a>
-          <button type="button" className="secondary" onClick={() => void copy()}>{copied ? 'Copiato' : 'Copia'}</button></p>
-        <p className="hint">Chiunque abbia il link, anche senza login, inserendo un codice compito vede le lettere giuste nell'ordine del foglio; non vede testi né nomi degli studenti. Il link resta attivo finché non lo disattivi.</p></>
-      : <p className="hint">Attivando il link, chi lo apre, anche senza login, può vedere le risposte giuste di un codice compito. Attivarlo soltanto a prova conclusa.</p>}
+          <span className={exam.answersEnabled ? 'answers-state active' : 'answers-state'}>{exam.answersEnabled ? 'Attivo' : 'Non attivo'}</span>
+          <button type="button" className="secondary" onClick={() => void copy()}>{copied ? 'Copiato' : 'Copia'}</button>
+          <button type="button" className="secondary" disabled={pending} onClick={() => void downloadQr()}>Scarica QR (PDF)</button>
+          <button type="button" className="secondary danger" disabled={pending} onClick={remove}>Elimina link</button></p>
+        <p className="hint">{exam.answersEnabled
+          ? 'Chiunque abbia il link, anche senza login, inserendo un codice compito vede le lettere giuste nell\'ordine del foglio; non vede testi né nomi degli studenti. Il link resta attivo finché non lo disattivi.'
+          : 'Il link non mostra ancora nulla: attivarlo a prova conclusa. Attivando e disattivando il link l\'indirizzo resta lo stesso, quindi il QR si può stampare subito.'}
+          {' '}Il PDF contiene il QR e, più in piccolo, le risposte giuste di ogni codice compito: non mostrarlo prima della fine della prova.</p></>
+      : <p className="hint">Il link permetterà a chi lo apre, anche senza login, di vedere le risposte giuste di un codice compito. Si crea disattivato: si può stampare subito il QR e attivare il link a prova conclusa.</p>}
     {error && <p role="alert" className="error">{error}</p>}
   </section>;
 }
