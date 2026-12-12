@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import type { StudentRow, TableColumn } from './api';
-import { belowThreshold, editText, findCell, gradeColor, headerRows } from './columns';
+import { belowThreshold, editText, findCell, gradeColor, groupEdges, headerRows } from './columns';
 
 type Position = { row: number; column: number };
 type CellState = { status: 'saving' | 'error'; draft: string; message?: string };
@@ -192,14 +192,17 @@ export default function Grid({ columns, rows, header, footer, onCommit, selected
   }
 
   const headers = useMemo(() => headerRows(columns), [columns]);
+  const edges = useMemo(() => groupEdges(headers), [headers]);
 
   return <div className="table-scroll sheet grid-scroll" onKeyDown={onGridKey}>
     <table ref={tableRef} className="grid">
       <thead>{headers.map((cells, level) => <tr key={level}>
         {level === 0 && <th scope="col" rowSpan={headers.length} className="row-head"><SelectAll checked={rowCount > 0 && selected.size === rowCount} partial={selected.size > 0 && selected.size < rowCount} onChange={selectAll} /></th>}
         {cells.map(cell => cell.kind === 'group'
-          ? <th key={cell.key} scope="colgroup" colSpan={cell.colSpan} className="group-head" title={cell.title}>{cell.label}</th>
-          : <th key={cell.column.id} scope="col" rowSpan={cell.rowSpan} className={`kind-${cell.column.kind.toLowerCase()}`}>{header(cell.column, cell.label)}</th>)}
+          // La cornice dei gruppi di primo livello coincide con i bordi delle colonne, che la proseguono.
+          ? <th key={cell.key} scope="colgroup" colSpan={cell.colSpan} className={`group-head${level ? ` ${edges(cell.start, cell.colSpan)}` : ' outer'}`} title={cell.title}>
+              <span className="group-label">{cell.label}</span></th>
+          : <th key={cell.column.id} scope="col" rowSpan={cell.rowSpan} className={`kind-${cell.column.kind.toLowerCase()}${level ? ` ${edges(cell.index)}` : ''}`}>{header(cell.column, cell.label)}</th>)}
       </tr>)}</thead>
       <tbody>
         {rows.map((row, rowIndex) => <tr key={row.id} className={selected.has(row.id) ? 'selected' : undefined}>
@@ -216,6 +219,8 @@ export default function Grid({ columns, rows, header, footer, onCommit, selected
           const isActive = rowIndex === current.row && columnIndex === current.column;
           const state = states[key(row.id, column.id)];
           const classes = [`kind-${column.kind.toLowerCase()}`];
+          const edge = edges(columnIndex);
+          if (edge) classes.push(edge);
           if (isActive) classes.push('active');
           if (state) classes.push(state.status);
           const colored = column.kind === 'GRADE' && !uncolored?.includes(column.id);
@@ -234,7 +239,7 @@ export default function Grid({ columns, rows, header, footer, onCommit, selected
           </td>;
         })}</tr>)}
       </tbody>
-      {footer && <tfoot><tr className="new-row"><td className="row-head" />{columns.map(column => <td key={column.id}>{footer(column)}</td>)}</tr></tfoot>}
+      {footer && <tfoot><tr className="new-row"><td className="row-head" />{columns.map((column, index) => <td key={column.id} className={edges(index) || undefined}>{footer(column)}</td>)}</tr></tfoot>}
     </table>
   </div>;
 }
