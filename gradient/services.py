@@ -198,15 +198,8 @@ class View:
     row_sort: list[dict]
     active: bool
     uncolored_columns: list[str] = field(default_factory=list)
-
-
-@dataclass
-class PreviewColumn:
-    """Colonna calcolata provvisoria dell'anteprima di una formula."""
-    id: str
-    config: dict
-    kind: str = "number"
-    name: str = ""
+    row_filter: dict | None = None  # formula sì/no: si mostrano le righe in cui dà sì
+    matching_rows: list[str] | None = None  # righe che soddisfano il filtro, calcolate alla lettura
 
 
 @dataclass
@@ -302,12 +295,14 @@ class Store:
             return pairs
         result = []
         for row, cells in pairs:
-            values = formulas.row_values(columns, cells)
+            values = formulas.row_values(columns, cells, row)
             result.append((row, list(cells) + [ComputedCell(column_id, value) for column_id, value in values.items()]))
         return result
 
-    async def formula_preview(self, table_id: str, column_id: str | None, formula: dict, row_ids: list[str]) -> list[tuple[str, object]]:
-        """Valori che la formula darebbe nelle righe indicate, senza salvarla: per l'editor."""
+    async def formula_preview(self, table_id: str, column_id: str | None, formula: dict, row_ids: list[str],
+                              expected: str = formulas.NUMBER) -> tuple[list[tuple[str, object]], int | None]:
+        """Valori che la formula darebbe nelle righe indicate, senza salvarla, per l'editor; per una
+        formula sì/no anche il numero di righe della tabella in cui dà sì (quelle che un filtro mostra)."""
         table_id = identifier(table_id, "tableId")
         column_id = identifier(column_id, "columnId") if column_id else None
         ids = list(dict.fromkeys(identifier(row_id, "rowIds") for row_id in row_ids))[:20]
@@ -316,15 +311,19 @@ class Store:
             columns = await self.load_columns(session, table_id)
             if column_id is not None and column_id not in {column.id for column in columns}:
                 raise InputError("columnId", "La colonna non appartiene alla tabella.", "NOT_FOUND")
-            tree = self.checked_formula(formula, column_id, columns)
-            target = column_id or "anteprima"
-            stand_in = PreviewColumn(target, {"formula": tree})
-            columns = [column for column in columns if column.id != column_id] + [stand_in]
-            cells: dict[str, list[Cell]] = {row_id: [] for row_id in ids}
-            rows = set(await session.scalars(select(StudentRow.id).where(StudentRow.table_id == table_id, StudentRow.id.in_(ids))))
-            for cell in await session.scalars(select(Cell).where(Cell.row_id.in_(list(rows)))):
-                cells[cell.row_id].append(cell)
-        return [(row_id, formulas.row_values(columns, cells[row_id]).get(target)) for row_id in ids if row_id in rows]
+            tree = self.checked_formula(formula, column_id, columns, expected)
+            rows, cells = await self.table_rows(session, table_id)
+        target = column_id or "anteprima"
+        values = {row.id: formulas.row_values(columns, cells.get(row.id, []), row, {target: tree}).get(target) for row in rows}
+        count = sum(1 for value in values.values() if value is True) if expected == formulas.BOOLEAN else None
+        return [(row_id, values[row_id]) for row_id in ids if row_id in values], count
+
+    async def table_rows(self, session, table_id: str) -> tuple[list[StudentRow], dict[str, list[Cell]]]:
+        rows = list(await session.scalars(select(StudentRow).where(StudentRow.table_id == table_id)))
+        cells: dict[str, list[Cell]] = {}
+        for cell in await session.scalars(select(Cell).join(StudentRow, Cell.row_id == StudentRow.id).where(StudentRow.table_id == table_id)):
+            cells.setdefault(cell.row_id, []).append(cell)
+        return rows, cells
 
     async def columns(self, table_id: str):
         table_id = identifier(table_id, "tableId")
@@ -628,15 +627,15 @@ class Store:
         table_id = identifier(table_id, "tableId")
         if kind not in CUSTOM_KINDS:
             raise InputError("kind", "Tipo di colonna non valido.")
-        if formula is not None and kind not in NUMBER_KINDS:
-            raise InputError("formula", "Soltanto le colonne voto e numero possono essere calcolate.")
+        if formula is not None and kind not in formulas.COMPUTED_KINDS:
+            raise InputError("formula", "Soltanto le colonne voto, numero e flag possono essere calcolate.")
         name = text(name, "name", 100)
         config = self.grade_scale(grade).to_json() if kind == "grade" else None
         try:
             async with self.sessions.begin() as session:
                 await self.require(session, CourseTable, table_id, "tableId")
                 if formula is not None:
-                    tree = self.checked_formula(formula, None, await self.load_columns(session, table_id))
+                    tree = self.checked_formula(formula, None, await self.load_columns(session, table_id), formulas.COMPUTED_KINDS[kind])
                     config = {**(config or {}), "formula": tree}
                 last = await session.scalar(select(func.max(TableColumn.position)).where(TableColumn.table_id == table_id))
                 column = TableColumn(id=new_id(), table_id=table_id, position=(last if last is not None else -1) + 1, kind=kind, name=name, config=config)
@@ -648,9 +647,9 @@ class Store:
         return column
 
     @staticmethod
-    def checked_formula(formula: dict, column_id: str | None, columns: list[TableColumn]) -> dict:
+    def checked_formula(formula: dict, column_id: str | None, columns: list[TableColumn], expected: str) -> dict:
         try:
-            return formulas.validate(formula, column_id, columns)
+            return formulas.validate(formula, column_id, columns, expected)
         except FormulaError as error:
             raise InputError("formula", str(error)) from None
 
@@ -676,7 +675,7 @@ class Store:
                 if formula is not None:
                     if not formula_of(column):
                         raise InputError("formula", "Una colonna diventa calcolata soltanto alla creazione.")
-                    tree = self.checked_formula(formula, column.id, await self.load_columns(session, column.table_id))
+                    tree = self.checked_formula(formula, column.id, await self.load_columns(session, column.table_id), formulas.COMPUTED_KINDS[column.kind])
                     column.config = with_formula(column.config, tree)
         except IntegrityError as error:
             if duplicate_key(error):
@@ -882,7 +881,16 @@ class Store:
             await self.require(session, CourseTable, table_id, "tableId")
             columns = await self.load_columns(session, table_id)
             saved = await self.saved_views(session, table_id)
-            return self.effective_views(columns, saved)
+            return await self.with_matches(session, table_id, columns, self.effective_views(columns, saved))
+
+    async def with_matches(self, session, table_id: str, columns: list[TableColumn], views: list[View]) -> list[View]:
+        """Calcola sul server le righe che soddisfano il filtro di ogni vista."""
+        if any(view.row_filter for view in views):
+            rows, cells = await self.table_rows(session, table_id)
+            for view in views:
+                if view.row_filter:
+                    view.matching_rows = [row.id for row in rows if formulas.matches(view.row_filter, columns, cells.get(row.id, []), row)]
+        return views
 
     async def saved_views(self, session, table_id: str) -> list[TableView]:
         if not self.user_id:
@@ -909,10 +917,17 @@ class Store:
         else:
             kinds = {column.kind: column.id for column in columns if column.kind in BUILTIN_KINDS}
             sort = [{"column": kinds[item["column"]], "descending": item["descending"]} for item in DEFAULT_SORT if item["column"] in kinds]
-        return View(saved.id if saved else None, saved.name if saved else DEFAULT_VIEW_NAME, order, hidden, sort, active, uncolored)
+        row_filter = None
+        if saved and saved.row_filter:
+            # Un filtro che non vale più, per esempio perché usa una colonna eliminata, si ignora.
+            try:
+                row_filter = formulas.validate(saved.row_filter, None, columns, formulas.BOOLEAN)
+            except FormulaError:
+                row_filter = None
+        return View(saved.id if saved else None, saved.name if saved else DEFAULT_VIEW_NAME, order, hidden, sort, active, uncolored, row_filter)
 
     async def save_view(self, table_id: str, view_id: str | None, name: str, column_order: list[str], hidden_columns: list[str], row_sort: list[dict],
-                        uncolored_columns: list[str] | None = None) -> View:
+                        uncolored_columns: list[str] | None = None, row_filter: dict | None = None) -> View:
         """Crea (view_id assente) o aggiorna una vista e la rende quella in uso."""
         table_id = identifier(table_id, "tableId")
         if not self.user_id:
@@ -938,9 +953,11 @@ class Store:
                     view = await self.require_view(session, view_id, table_id)
                 view.name, view.column_order, view.hidden_columns, view.row_sort = name, column_order, sorted(set(hidden_columns)), row_sort
                 view.uncolored_columns = sorted(set(uncolored_columns))
+                view.row_filter = None if row_filter is None else self.checked_formula(row_filter, None, columns, formulas.BOOLEAN)
                 view.last_used = now()
                 await session.flush()
-                return self.effective_view(columns, view, True)
+                [result] = await self.with_matches(session, table_id, columns, [self.effective_view(columns, view, True)])
+                return result
         except IntegrityError as error:
             if duplicate_key(error):
                 raise InputError("name", "Esiste già una vista con questo nome.", "DUPLICATE_NAME") from None
@@ -958,7 +975,8 @@ class Store:
             view = await self.require_view(session, view_id)
             view.last_used = now()
             columns = await self.load_columns(session, view.table_id)
-            return self.effective_view(columns, view, True)
+            [result] = await self.with_matches(session, view.table_id, columns, [self.effective_view(columns, view, True)])
+            return result
 
     async def delete_view(self, view_id: str) -> list[View]:
         async with self.sessions.begin() as session:
@@ -967,7 +985,7 @@ class Store:
             await session.delete(view)
             await session.flush()
             columns = await self.load_columns(session, table_id)
-            return self.effective_views(columns, await self.saved_views(session, table_id))
+            return await self.with_matches(session, table_id, columns, self.effective_views(columns, await self.saved_views(session, table_id)))
 
     # Archivio degli esercizi
 

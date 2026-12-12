@@ -211,6 +211,10 @@ def flat(tree):
             nodes[index] = {"function": node[0], "args": [add(arg) for arg in node[1:]]}
         elif node.startswith("id:"):
             nodes[index] = {"column": node[3:]}
+        elif node.startswith("text:"):
+            nodes[index] = {"text": node[5:]}
+        elif node in ("sì", "no"):
+            nodes[index] = {"boolean": node == "sì"}
         else:
             nodes[index] = {"number": node}
         return index
@@ -277,6 +281,64 @@ def test_computed_columns(users):
     assert result["values"] == [] and "ciclo" in result["error"]
     functions = gql(client, "{ formulaFunctions { key label minArgs maxArgs argLabels } }")["formulaFunctions"]
     assert {"key": "round", "label": "Arrotonda", "minArgs": 2, "maxArgs": 2, "argLabels": ["valore", "decimali"]} in functions
+
+
+def test_computed_flags_and_view_filters(users):
+    client, owner, _ = users
+    client.cookies.set(COOKIE, owner)
+    _, table_id = setup_table(client)
+    grade = add_column(client, table_id, "GRADE", "Voto")["column"]
+    group = add_column(client, table_id, "CODE", "Gruppo")["column"]
+    by_kind = {column["kind"]: column["id"] for column in columns(client, table_id)}
+    add = f"mutation($input: AddColumnInput!) {{ addColumn(input: $input) {{ column {{ {FORMULA_COLUMN} }} errors {{ field code message }} }} }}"
+    failing = gql(client, add, input={"tableId": table_id, "kind": "FLAG", "name": "Insufficiente",
+                                      "formula": flat(("lt", f"id:{grade['id']}", "18"))})["addColumn"]
+    assert failing["errors"] == []
+    failing = failing["column"]
+    wrong = gql(client, add, input={"tableId": table_id, "kind": "FLAG", "name": "Errata", "formula": flat(("sum", f"id:{grade['id']}", "1"))})["addColumn"]
+    assert "serve un sì/no" in wrong["errors"][0]["message"]
+
+    rows = {}
+    for matricola, value, team in (("001", "15", "A"), ("002", "27", "b"), ("003", None, "B")):
+        row = add_student(client, table_id, matricola)
+        if value:
+            set_cell(client, row["id"], grade["id"], value)
+        result = set_cell(client, row["id"], group["id"], team)["row"]
+        rows[matricola] = result
+    flags = {matricola: next((cell["display"] for cell in row["cells"] if cell["columnId"] == failing["id"]), None) for matricola, row in rows.items()}
+    assert flags == {"001": "sì", "002": "no", "003": None}
+
+    # Filtro della vista: formula sì/no valutata dal server; vuoto e no escludono la riga.
+    order = [column["id"] for column in columns(client, table_id)]
+    view_fields = "id filter { root nodes { column number boolean text function args } } matchingRows"
+    save = f"mutation($input: SaveViewInput!) {{ saveTableView(input: $input) {{ view {{ {view_fields} }} errors {{ field message }} }} }}"
+    def save_filter(tree, view_id=None):
+        return gql(client, save, input={"tableId": table_id, "viewId": view_id, "name": "Filtrata", "columnOrder": order, "hiddenColumns": [],
+                                        "rowSort": [], **({"filter": flat(tree)} if tree else {})})["saveTableView"]
+    team_b = save_filter(("text_eq", f"id:{group['id']}", "text:B"))
+    assert team_b["errors"] == [] and set(team_b["view"]["matchingRows"]) == {rows["002"]["id"], rows["003"]["id"]}
+    view_id = team_b["view"]["id"]
+    # Con E e O rigorosi i vuoti si gestiscono con Se, che valuta soltanto il ramo scelto.
+    assert save_filter(("or", f"id:{failing['id']}", ("is_empty", f"id:{grade['id']}")), view_id)["view"]["matchingRows"] == [rows["001"]["id"]]
+    insufficient = save_filter(("if", ("is_empty", f"id:{grade['id']}"), "sì", f"id:{failing['id']}"), view_id)["view"]
+    assert set(insufficient["matchingRows"]) == {rows["001"]["id"], rows["003"]["id"]}
+    dsa = save_filter(("not", f"id:{by_kind['DSA']}"), view_id)["view"]
+    assert len(dsa["matchingRows"]) == 3
+    assert "serve un sì/no" in save_filter(("sum", f"id:{grade['id']}", "1"), view_id)["errors"][0]["message"]
+    views = gql(client, f"query($id: ID!) {{ tableViews(tableId: $id) {{ {view_fields} }} }}", id=table_id)["tableViews"]
+    assert len(views[0]["matchingRows"]) == 3 and views[0]["filter"]["nodes"][0]["function"] == "not"
+    cleared = save_filter(None, view_id)["view"]
+    assert cleared["filter"] is None and cleared["matchingRows"] is None
+
+    # Un filtro che usa una colonna eliminata si ignora.
+    save_filter(("text_eq", f"id:{group['id']}", "text:B"), view_id)
+    gql(client, "mutation($id: ID!) { deleteColumn(columnId: $id) { errors { code } } }", id=group["id"])
+    views = gql(client, f"query($id: ID!) {{ tableViews(tableId: $id) {{ {view_fields} }} }}", id=table_id)["tableViews"]
+    assert views[0]["filter"] is None and views[0]["matchingRows"] is None
+
+    preview = "query($t: ID!, $f: FormulaInput!, $r: [ID!]!) { formulaPreview(tableId: $t, formula: $f, rowIds: $r, type: BOOLEAN) { values { rowId display } error matchCount } }"
+    result = gql(client, preview, t=table_id, f=flat(("ge", f"id:{grade['id']}", "18")), r=[rows["002"]["id"]])["formulaPreview"]
+    assert result == {"values": [{"rowId": rows["002"]["id"], "display": "sì"}], "error": None, "matchCount": 1}
 
 
 def test_code_columns_switch_with_text(users):

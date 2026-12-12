@@ -618,6 +618,12 @@ type FormulaFunction {
 
   """Nomi degli argomenti per le funzioni con argomenti fissi."""
   argLabels: [String!]!
+
+  """
+  Tipo di ogni argomento; con argomenti a piacere un solo tipo per tutti.
+  """
+  argTypes: [FormulaValueType!]!
+  resultType: FormulaValueType!
 }
 
 """
@@ -629,13 +635,15 @@ input FormulaInput {
 }
 
 """
-Elemento di una formula: una colonna, un numero oppure una funzione con i suoi argomenti.
+Elemento di una formula: una colonna, un valore (numero, sì/no, testo) oppure una funzione con i suoi argomenti.
 """
 type FormulaNode {
   column: ID
 
   """Numero decimale con il punto."""
   number: String
+  boolean: Boolean
+  text: String
 
   """Chiave di una funzione di formulaFunctions."""
   function: String
@@ -647,6 +655,8 @@ type FormulaNode {
 input FormulaNodeInput {
   column: ID = null
   number: String = null
+  boolean: Boolean = null
+  text: String = null
   function: String = null
   args: [Int!]! = []
 }
@@ -656,6 +666,9 @@ type FormulaPreview {
 
   """Formula non valida: il motivo."""
   error: String
+
+  """Per le formule sì/no: righe della tabella in cui dà sì."""
+  matchCount: Int
 }
 
 type FormulaPreviewValue {
@@ -663,6 +676,17 @@ type FormulaPreviewValue {
 
   """Valore mostrato; assente se il risultato è vuoto."""
   display: String
+}
+
+"""
+Tipo di un valore nelle formule; ANY e SAME soltanto nei parametri delle funzioni (qualunque tipo; lo stesso tipo del risultato).
+"""
+enum FormulaValueType {
+  NUMBER
+  BOOLEAN
+  TEXT
+  ANY
+  SAME
 }
 
 input GenerateExamCodesInput {
@@ -905,9 +929,9 @@ type Query {
   formulaFunctions: [FormulaFunction!]!
 
   """
-  Valori che una formula darebbe nelle righe indicate (al massimo 20), senza salvarla. columnId: la colonna che si sta modificando.
+  Valori che una formula darebbe nelle righe indicate (al massimo 20), senza salvarla. columnId: la colonna che si sta modificando; type: tipo del risultato (NUMBER, BOOLEAN o TEXT).
   """
-  formulaPreview(tableId: ID!, formula: FormulaInput!, rowIds: [ID!]!, columnId: ID = null): FormulaPreview!
+  formulaPreview(tableId: ID!, formula: FormulaInput!, rowIds: [ID!]!, columnId: ID = null, type: FormulaValueType! = NUMBER): FormulaPreview!
 
   """
   Esercizi dell'archivio personale o, con courseId, del corso, dal più recente; la ricerca considera titolo, testi e risposte.
@@ -1054,6 +1078,9 @@ input SaveViewInput {
 
   """Colonne voto senza colori."""
   uncoloredColumns: [ID!]! = []
+
+  """Filtro delle righe (formula sì/no); assente per nessun filtro."""
+  filter: FormulaInput = null
 }
 
 type ScanHandwriting {
@@ -1339,6 +1366,14 @@ type TableView {
   Colonne voto in cui la vista non colora i voti secondo sufficienza e massimo.
   """
   uncoloredColumns: [ID!]!
+
+  """Filtro delle righe: formula sì/no; si mostrano le righe in cui dà sì."""
+  filter: Formula
+
+  """
+  Righe che soddisfano il filtro, calcolate dal server alla lettura; assente senza filtro.
+  """
+  matchingRows: [ID!]
 }
 
 type TypstIssue {
