@@ -4,7 +4,7 @@ import { graphql, operations, requireSuccess } from './api';
 import type { Course, CourseTable, MutationResult, RowSort, StudentRow, TableColumn, TableView } from './api';
 import ColumnDialog from './ColumnDialog';
 import CsvImport from './CsvImport';
-import { KIND_LABELS, isBuiltin, isTextKind, sortRows } from './columns';
+import { KIND_LABELS, isBuiltin, isNumberKind, isTextKind, sortRows } from './columns';
 import { LoadError, NotFound, courseHref, message, tableDetails, useList, Required, RequiredLegend } from './common';
 import Dialog from './Dialog';
 import Grid from './Grid';
@@ -384,7 +384,7 @@ export default function TablePage({ courseId, tableId }: { courseId: string; tab
                 {label}{sort?.columnId === column.id ? (sort.descending ? ' ▼' : ' ▲') : ''}
               </button>
               <Menu label="⋮" title={`Opzioni della colonna ${column.name}`}>{close => <>
-                <button type="button" role="menuitem" onClick={() => { close(); setDialog({ type: 'edit-column', column }); }}>{column.kind === 'GRADE' || isTextKind(column.kind) ? 'Rinomina e configura…' : 'Rinomina…'}</button>
+                <button type="button" role="menuitem" onClick={() => { close(); setDialog({ type: 'edit-column', column }); }}>{isNumberKind(column.kind) || isTextKind(column.kind) ? 'Rinomina e configura…' : 'Rinomina…'}</button>
                 <button type="button" role="menuitem" onClick={() => { close(); moveColumn(column, -1); }}>Sposta a sinistra</button>
                 <button type="button" role="menuitem" onClick={() => { close(); moveColumn(column, 1); }}>Sposta a destra</button>
                 <button type="button" role="menuitem" onClick={() => { close(); updateView({ hiddenColumns: [...view.hiddenColumns, column.id] }); }}>Nascondi</button>

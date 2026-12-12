@@ -2,13 +2,16 @@ import type { Cell, ColumnKind, RowSort, StudentRow, TableColumn } from './api';
 
 export const KIND_LABELS: Record<ColumnKind, string> = {
   MATRICOLA: 'Matricola', LAST_NAME: 'Cognome', FIRST_NAME: 'Nome', EMAIL: 'Email', DSA: 'DSA', DIS: 'DIS',
-  FLAG: 'Flag', GRADE: 'Voto', TEXT: 'Testo', CODE: 'Codice',
+  FLAG: 'Flag', GRADE: 'Voto', NUMBER: 'Numero', TEXT: 'Testo', CODE: 'Codice',
 };
 
-export const isBuiltin = (column: TableColumn) => !['FLAG', 'GRADE', 'TEXT', 'CODE'].includes(column.kind);
+export const isBuiltin = (column: TableColumn) => !['FLAG', 'GRADE', 'NUMBER', 'TEXT', 'CODE'].includes(column.kind);
 
 /** Tipi con celle di testo, fra i quali una colonna può cambiare tipo. */
 export const isTextKind = (kind: ColumnKind) => kind === 'TEXT' || kind === 'CODE';
+
+/** Tipi con celle numeriche, fra i quali una colonna può cambiare tipo. */
+export const isNumberKind = (kind: ColumnKind) => kind === 'GRADE' || kind === 'NUMBER';
 
 export function findCell(row: StudentRow, column: TableColumn): Cell | undefined {
   return row.cells.find(cell => cell.columnId === column.id);
@@ -45,6 +48,7 @@ function sortKey(row: StudentRow, column: TableColumn): SortKey {
   if (!cell) return { missing: true };
   if (column.kind === 'FLAG') return { missing: false, number: cell.flag ? 1 : 0 };
   if (column.kind === 'GRADE') return { missing: false, number: Number(cell.gradeBase), rank: MODIFIER_RANK[cell.gradeModifier] ?? 1 };
+  if (column.kind === 'NUMBER') return { missing: false, number: Number(cell.gradeBase) };
   if (column.kind === 'CODE') return cell.text ? { missing: false, text: cell.text, exact: true } : { missing: true };
   return textKey(cell.text);
 }

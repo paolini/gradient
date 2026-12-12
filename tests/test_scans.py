@@ -270,6 +270,7 @@ def test_record_scan_results(users):
     named = {column["name"]: column for column in data["tableColumns"]}
     assert "Sbagliate" not in named and named["Punteggio"]["grade"] == {"maximum": "8", "allowNegative": True}
     assert {named[name]["kind"] for name in ("Codice", "Risposte", "Risposte attese")} == {"CODE"}
+    assert named["Punteggio"]["kind"] == "GRADE" and {named[name]["kind"] for name in ("Esatte", "Vuote")} == {"NUMBER"}
     rows = {row["lastName"]: row for row in data["studentRows"]}
     assert rows["Neri"]["matricola"] == "999"
     score_cell = next(cell for cell in rows["Neri"]["cells"] if cell["columnId"] == named["Punteggio"]["id"])
@@ -281,6 +282,8 @@ def test_record_scan_results(users):
         r=scored["id"], c=named["Punteggio"]["id"])
     # Una colonna testo accoglie le risposte come una colonna codice.
     gql(client, "mutation($c: ID!) { updateColumn(input: {columnId: $c, kind: TEXT}) { errors { code } } }", c=named["Risposte"]["id"])
+    # E una colonna voto accoglie i conteggi come una colonna numero.
+    gql(client, "mutation($c: ID!) { updateColumn(input: {columnId: $c, kind: GRADE}) { errors { code } } }", c=named["Esatte"]["id"])
     again = gql(client, RECORD_PREVIEW, id=scan_id)["scanRecordPreview"]
     # Lo studente aggiunto non si ripropone come nuovo: il foglio è collegato alla sua riga.
     assert next(entry for entry in again["entries"] if entry["code"] == 103)["rowId"] == rows["Neri"]["id"]

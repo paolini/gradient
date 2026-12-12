@@ -13,8 +13,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased, defer
 
 from gradient.cells import (
-    BUILTIN_KINDS, BUILTIN_NAMES, CUSTOM_KINDS, TEXT_KINDS, CellError, GradeScale,
-    grade_violation, parse_decimal, parse_flag, parse_grade, parse_text,
+    BUILTIN_KINDS, BUILTIN_NAMES, CUSTOM_KINDS, NUMBER_KINDS, TEXT_KINDS, CellError, GradeScale,
+    grade_violation, parse_decimal, parse_flag, parse_grade, parse_number, parse_text,
 )
 from gradient.database import Database
 from gradient.handwriting import Candidate, match_sheets
@@ -591,10 +591,7 @@ class Store:
                 if name is not None:
                     column.name = text(name, "name", 100)
                 if kind is not None and kind != column.kind:
-                    # Testo e codice hanno le stesse celle: il cambio non tocca i valori.
-                    if kind not in TEXT_KINDS or column.kind not in TEXT_KINDS:
-                        raise InputError("kind", "Il tipo di una colonna si cambia soltanto fra testo e codice.")
-                    column.kind = kind
+                    await self.change_kind(session, column, kind)
                 if grade is not None:
                     if column.kind != "grade":
                         raise InputError("grade", "La scala si configura soltanto nelle colonne voto.")
@@ -609,6 +606,26 @@ class Store:
                 raise InputError("name", "Esiste già una colonna con questo nome.", "DUPLICATE_NAME") from None
             raise
         return column
+
+    @staticmethod
+    async def change_kind(session, column: TableColumn, kind: str):
+        """Testo e codice hanno le stesse celle; voto e numero lo stesso valore decimale. Il cambio
+        non tocca le celle: da voto a numero soltanto senza modificatori (la scala si perde), da
+        numero a voto senza massimo né sufficienza, con i negativi ammessi se ce ne sono."""
+        if kind in TEXT_KINDS and column.kind in TEXT_KINDS:
+            column.kind = kind
+            return
+        if kind not in NUMBER_KINDS or column.kind not in NUMBER_KINDS:
+            raise InputError("kind", "Il tipo di una colonna si cambia soltanto fra testo e codice o fra voto e numero.")
+        cells = list(await session.scalars(select(Cell).where(Cell.column_id == column.id)))
+        if kind == "number":
+            modified = sum(1 for cell in cells if cell.grade_modifier)
+            if modified:
+                raise InputError("kind", f"{modified} voti hanno un modificatore, che un numero non ammette.", "INVALID_EXISTING_VALUES")
+            column.config = None
+        else:
+            column.config = GradeScale(allow_negative=any(cell.grade_base is not None and cell.grade_base < 0 for cell in cells)).to_json()
+        column.kind = kind
 
     async def delete_column(self, column_id: str):
         column_id = identifier(column_id, "columnId")
@@ -754,6 +771,9 @@ class Store:
             empty = grade is None
             if grade:
                 values["grade_base"], values["grade_modifier"] = grade
+        elif column.kind == "number":
+            values["grade_base"] = parse_number(value)
+            empty = values["grade_base"] is None
         else:
             values["text_value"] = parse_text(value)
             empty = values["text_value"] is None
@@ -1700,7 +1720,7 @@ class Store:
                 if choice.column_id:
                     column = columns.get(choice.column_id)
                     if column is None or not compatible(FIELD_KINDS[choice.field], column.kind):
-                        kind = "codice o testo" if FIELD_KINDS[choice.field] in TEXT_KINDS else "voto"
+                        kind = {"code": "codice o testo", "number": "numero o voto"}.get(FIELD_KINDS[choice.field], "voto")
                         raise InputError("columns", f"{FIELD_LABELS[choice.field]}: scegliere una colonna {kind} della tabella del compito.", "NOT_FOUND")
                     if choice.column_id in names:
                         raise InputError("columns", "La stessa colonna è scelta per due dati.")
@@ -1831,7 +1851,7 @@ class Store:
                         kind = FIELD_KINDS[choice.field]
                         config = None
                         if kind == "grade":
-                            config = new_column_scale(choice.field, questions, (exam.points_correct, exam.points_wrong, exam.points_blank)).to_json()
+                            config = new_column_scale(questions, (exam.points_correct, exam.points_wrong, exam.points_blank)).to_json()
                         column = TableColumn(id=new_id(), table_id=plan.table_id, position=position, kind=kind, name=choice.new_name, config=config)
                         position += 1
                         session.add(column)

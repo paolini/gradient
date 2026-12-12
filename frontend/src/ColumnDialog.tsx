@@ -3,14 +3,16 @@ import type { FormEvent } from 'react';
 import { graphql, operations, requireSuccess } from './api';
 import type { ColumnKind, GradeScale, MutationResult, TableColumn } from './api';
 import { message, Required, RequiredLegend } from './common';
-import { isBuiltin, isTextKind } from './columns';
+import { isBuiltin, isNumberKind, isTextKind } from './columns';
 import Dialog from './Dialog';
 
 const CODE_LABEL = 'Codice: risposte, codici, sigle (spaziatura fissa)';
+const GRADE_LABEL = 'Voto (anche punteggio di un esercizio)';
+const NUMBER_LABEL = 'Numero: conteggi e altre quantità che non sono voti';
 
 const MODIFIERS: [string, string][] = [['+', '+ (più)'], ['-', '− (meno)'], ['L', 'L (lode)']];
 
-/** Crea una colonna (column assente) oppure ne modifica nome e scala, o il tipo fra testo e codice. */
+/** Crea una colonna (column assente) oppure ne modifica nome e scala, o il tipo fra testo e codice o fra voto e numero. */
 export default function ColumnDialog({ tableId, column, onSaved, onClose }: {
   tableId: string; column?: TableColumn; onSaved: (column: TableColumn) => void; onClose: () => void;
 }) {
@@ -59,10 +61,15 @@ export default function ColumnDialog({ tableId, column, onSaved, onClose }: {
         <label><span>Nome<Required /></span><input value={name} onChange={event => setName(event.target.value)} required maxLength={100} autoFocus /></label>
         <p className="hint">Con «|» il nome si divide su più righe dell'intestazione e le colonne vicine con la stessa parte iniziale si raggruppano: «Voto|1», «Voto|2».</p>
         {!column && <label>Tipo<select value={kind} onChange={event => setKind(event.target.value as ColumnKind)}>
-          <option value="GRADE">Voto (anche punteggio di un esercizio)</option>
+          <option value="GRADE">{GRADE_LABEL}</option>
+          <option value="NUMBER">{NUMBER_LABEL}</option>
           <option value="FLAG">Flag: sì, no o vuoto (presente, consegna…)</option>
           <option value="TEXT">Testo</option>
           <option value="CODE">{CODE_LABEL}</option>
+        </select></label>}
+        {column && isNumberKind(column.kind) && <label>Tipo<select value={kind} onChange={event => setKind(event.target.value as ColumnKind)}>
+          <option value="GRADE">{GRADE_LABEL}</option>
+          <option value="NUMBER">{NUMBER_LABEL}</option>
         </select></label>}
         {column && isTextKind(column.kind) && <label>Tipo<select value={kind} onChange={event => setKind(event.target.value as ColumnKind)}>
           <option value="TEXT">Testo</option>

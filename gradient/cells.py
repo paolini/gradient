@@ -10,7 +10,10 @@ BUILTIN_NAMES = {
     "matricola": "Matricola", "last_name": "Cognome", "first_name": "Nome",
     "email": "Email", "dsa": "DSA", "dis": "DIS",
 }
-CUSTOM_KINDS = ("flag", "grade", "text", "code")
+CUSTOM_KINDS = ("flag", "grade", "number", "text", "code")
+# Tipi con celle numeriche: il numero (conteggi e altre quantità che non sono voti) è un decimale
+# senza modificatori né scala. Fra questi due tipi una colonna può cambiare tipo.
+NUMBER_KINDS = ("grade", "number")
 # Tipi con celle di testo: il codice (risposte, codici, sigle) si confronta carattere per carattere
 # e si mostra a spaziatura fissa. Fra questi due tipi una colonna può cambiare tipo.
 TEXT_KINDS = ("text", "code")
@@ -104,6 +107,12 @@ def grade_violation(base: Decimal, modifier: str, scale: GradeScale) -> str | No
     except CellError as error:
         return str(error)
     return None
+
+
+def parse_number(value: str) -> Decimal | None:
+    """Valore di una colonna numero, oppure None per la cella vuota."""
+    value = value.strip()
+    return parse_decimal(value, "Il numero") if value else None
 
 
 def parse_flag(value: str, allow_empty: bool = True) -> bool | None:
