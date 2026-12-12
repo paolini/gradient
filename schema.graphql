@@ -85,6 +85,29 @@ type ColumnResult {
   errors: [FieldError!]!
 }
 
+input ConfirmScanSheetInput {
+  id: ID!
+
+  """Risposte confermate; assenti per lasciarle invariate."""
+  answers: String
+
+  """Studente del foglio anonimo; assente per lasciarlo invariato."""
+  student: ConfirmScanSheetStudentInput = null
+}
+
+input ConfirmScanSheetStudentInput {
+  """Studente della tabella della scansione; null per nessuno."""
+  rowId: ID = null
+
+  """
+  Studente assente dalla tabella, da aggiungere quando si registrano i risultati.
+  """
+  new: Boolean! = false
+
+  """Con new: matricola, cognome e nome corretti."""
+  newStudent: ScanNewStudentDataInput = null
+}
+
 type Course {
   id: ID!
   name: String!
@@ -756,6 +779,11 @@ type Mutation {
   reviewScanSheet(input: ReviewScanSheetInput!): ExamScanResult!
 
   """
+  Conferma la revisione di un foglio scansionato in un'unica operazione: risposte e, nei codici anonimi, studente. Modifica soltanto la scansione: la tabella cambia con recordScanResults.
+  """
+  confirmScanSheet(input: ConfirmScanSheetInput!): ExamScanResult!
+
+  """
   Sceglie a mano lo studente di un foglio scansionato, o torna alla proposta del riconoscimento; gli altri fogli non scelti a mano si riabbinano.
   """
   assignScanSheetStudent(input: AssignScanSheetStudentInput!): ExamScanResult!
@@ -1070,9 +1098,17 @@ type ScanSheet {
   code: Int
 
   """
-  ok, review (da rivedere), reviewed (confermato a mano), error (pagina non leggibile).
+  ok, review (risposte o studente da rivedere), reviewed (rivisto a mano), error (pagina non leggibile).
   """
   status: String!
+
+  """Lettura delle risposte incerta, non ancora confermata."""
+  answersToReview: Boolean!
+
+  """
+  Codice anonimo il cui studente è soltanto proposto o non ancora scelto.
+  """
+  studentToConfirm: Boolean!
 
   """
   Una lettera per domanda; '-' vuota o annullata, '*' multipla, '?' incerta.
