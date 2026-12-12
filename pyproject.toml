@@ -1,6 +1,6 @@
 [project]
 name = "gradient"
-version = "0.9.3"
+version = "0.9.4"
 description = "Registro delle valutazioni universitarie"
 readme = "README.md"
 requires-python = ">=3.14"
