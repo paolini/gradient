@@ -10,7 +10,10 @@ BUILTIN_NAMES = {
     "matricola": "Matricola", "last_name": "Cognome", "first_name": "Nome",
     "email": "Email", "dsa": "DSA", "dis": "DIS",
 }
-CUSTOM_KINDS = ("flag", "grade", "text")
+CUSTOM_KINDS = ("flag", "grade", "text", "code")
+# Tipi con celle di testo: il codice (risposte, codici, sigle) si confronta carattere per carattere
+# e si mostra a spaziatura fissa. Fra questi due tipi una colonna può cambiare tipo.
+TEXT_KINDS = ("text", "code")
 MODIFIERS = ("+", "-", "L")
 TEXT_MAX = 1000
 GRADE_LIMIT = Decimal("1000000")

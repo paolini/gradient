@@ -78,6 +78,7 @@ enum ColumnKind {
   FLAG
   GRADE
   TEXT
+  CODE
 }
 
 type ColumnResult {
@@ -1012,7 +1013,7 @@ type ScanRecordColumn {
   field: ScanRecordField!
   label: String!
 
-  """Tipo della colonna: TEXT o GRADE."""
+  """Tipo della colonna: CODE (accetta anche colonne TEXT) o GRADE."""
   kind: ColumnKind!
   columnId: ID
   newName: String
@@ -1263,6 +1264,9 @@ input UpdateColumnInput {
   columnId: ID!
   name: String = null
   grade: GradeScaleInput = null
+
+  """Nuovo tipo: soltanto fra TEXT e CODE, senza toccare le celle."""
+  kind: ColumnKind = null
 }
 
 input UpdateExamExerciseInput {

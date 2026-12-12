@@ -2,10 +2,13 @@ import type { Cell, ColumnKind, RowSort, StudentRow, TableColumn } from './api';
 
 export const KIND_LABELS: Record<ColumnKind, string> = {
   MATRICOLA: 'Matricola', LAST_NAME: 'Cognome', FIRST_NAME: 'Nome', EMAIL: 'Email', DSA: 'DSA', DIS: 'DIS',
-  FLAG: 'Flag', GRADE: 'Voto', TEXT: 'Testo',
+  FLAG: 'Flag', GRADE: 'Voto', TEXT: 'Testo', CODE: 'Codice',
 };
 
-export const isBuiltin = (column: TableColumn) => !['FLAG', 'GRADE', 'TEXT'].includes(column.kind);
+export const isBuiltin = (column: TableColumn) => !['FLAG', 'GRADE', 'TEXT', 'CODE'].includes(column.kind);
+
+/** Tipi con celle di testo, fra i quali una colonna può cambiare tipo. */
+export const isTextKind = (kind: ColumnKind) => kind === 'TEXT' || kind === 'CODE';
 
 export function findCell(row: StudentRow, column: TableColumn): Cell | undefined {
   return row.cells.find(cell => cell.columnId === column.id);
@@ -24,7 +27,7 @@ export function editText(row: StudentRow, column: TableColumn): string {
   }
 }
 
-type SortKey = { missing: true } | { missing: false; text?: string; number?: number; rank?: number };
+type SortKey = { missing: true } | { missing: false; text?: string; exact?: boolean; number?: number; rank?: number };
 
 const MODIFIER_RANK: Record<string, number> = { '-': 0, '': 1, '+': 2, L: 3 };
 
@@ -42,6 +45,7 @@ function sortKey(row: StudentRow, column: TableColumn): SortKey {
   if (!cell) return { missing: true };
   if (column.kind === 'FLAG') return { missing: false, number: cell.flag ? 1 : 0 };
   if (column.kind === 'GRADE') return { missing: false, number: Number(cell.gradeBase), rank: MODIFIER_RANK[cell.gradeModifier] ?? 1 };
+  if (column.kind === 'CODE') return cell.text ? { missing: false, text: cell.text, exact: true } : { missing: true };
   return textKey(cell.text);
 }
 
@@ -49,6 +53,8 @@ const collator = new Intl.Collator('it', { numeric: true, sensitivity: 'base' })
 
 function compareKeys(a: SortKey, b: SortKey): number {
   if (a.missing || b.missing) return 0;
+  // I codici si confrontano carattere per carattere, senza le regole della lingua.
+  if (a.exact && b.exact) return a.text! < b.text! ? -1 : a.text! > b.text! ? 1 : 0;
   if (a.text !== undefined && b.text !== undefined) return collator.compare(a.text, b.text);
   return (a.number ?? 0) - (b.number ?? 0) || (a.rank ?? 0) - (b.rank ?? 0);
 }

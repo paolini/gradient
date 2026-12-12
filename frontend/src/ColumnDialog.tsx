@@ -3,12 +3,14 @@ import type { FormEvent } from 'react';
 import { graphql, operations, requireSuccess } from './api';
 import type { ColumnKind, GradeScale, MutationResult, TableColumn } from './api';
 import { message, Required, RequiredLegend } from './common';
-import { isBuiltin } from './columns';
+import { isBuiltin, isTextKind } from './columns';
 import Dialog from './Dialog';
+
+const CODE_LABEL = 'Codice: risposte, codici, sigle (spaziatura fissa)';
 
 const MODIFIERS: [string, string][] = [['+', '+ (più)'], ['-', '− (meno)'], ['L', 'L (lode)']];
 
-/** Crea una colonna (column assente) oppure ne modifica nome e scala. */
+/** Crea una colonna (column assente) oppure ne modifica nome e scala, o il tipo fra testo e codice. */
 export default function ColumnDialog({ tableId, column, onSaved, onClose }: {
   tableId: string; column?: TableColumn; onSaved: (column: TableColumn) => void; onClose: () => void;
 }) {
@@ -34,7 +36,7 @@ export default function ColumnDialog({ tableId, column, onSaved, onClose }: {
       let saved: TableColumn | null;
       if (column) {
         const data = await graphql<{ updateColumn: MutationResult<{ column: TableColumn | null }> }>(operations.updateColumn, {
-          input: { columnId: column.id, name, ...(grade ? { grade } : {}) },
+          input: { columnId: column.id, name, ...(grade ? { grade } : {}), ...(kind !== column.kind ? { kind } : {}) },
         });
         saved = requireSuccess(data.updateColumn).column;
       } else {
@@ -60,6 +62,11 @@ export default function ColumnDialog({ tableId, column, onSaved, onClose }: {
           <option value="GRADE">Voto (anche punteggio di un esercizio)</option>
           <option value="FLAG">Flag: sì, no o vuoto (presente, consegna…)</option>
           <option value="TEXT">Testo</option>
+          <option value="CODE">{CODE_LABEL}</option>
+        </select></label>}
+        {column && isTextKind(column.kind) && <label>Tipo<select value={kind} onChange={event => setKind(event.target.value as ColumnKind)}>
+          <option value="TEXT">Testo</option>
+          <option value="CODE">{CODE_LABEL}</option>
         </select></label>}
         {kind === 'GRADE' && (!column || !isBuiltin(column)) && <>
           <div className="field-row">

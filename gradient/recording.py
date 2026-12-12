@@ -1,20 +1,20 @@
 """Registrazione dei risultati di una scansione nella tabella del compito.
 
 La registrazione copia valori nella tabella, che resta indipendente dal compito: codice, risposte,
-risposte attese (colonne testo), punteggio e numero di risposte esatte, sbagliate e vuote (colonne
+risposte attese (colonne codice, o testo), punteggio e numero di risposte esatte, sbagliate e vuote (colonne
 voto). Per ogni dato il docente sceglie una colonna esistente, una nuova colonna o nessuna. Le
 celle vuote si scrivono; quelle con un valore diverso soltanto con la conferma di sovrascriverle.
 Qui stanno i dati e i confronti, senza accesso al database (vedi Store.scan_record_plan)."""
 from dataclasses import dataclass, field
 from decimal import Decimal
 
-from gradient.cells import GradeScale, format_decimal
+from gradient.cells import TEXT_KINDS, GradeScale, format_decimal
 
 # (dato, tipo di colonna, nome proposto)
 FIELDS = (
-    ("code", "text", "Codice"),
-    ("answers", "text", "Risposte"),
-    ("key", "text", "Risposte attese"),
+    ("code", "code", "Codice"),
+    ("answers", "code", "Risposte"),
+    ("key", "code", "Risposte attese"),
     ("score", "grade", "Punteggio"),
     ("correct", "grade", "Esatte"),
     ("wrong", "grade", "Sbagliate"),
@@ -22,6 +22,11 @@ FIELDS = (
 )
 FIELD_KINDS = {name: kind for name, kind, _ in FIELDS}
 FIELD_NAMES = {name: label for name, _, label in FIELDS}
+
+
+def compatible(field_kind: str, column_kind: str) -> bool:
+    """Una colonna esistente accoglie il dato se è del suo tipo; codice e testo si equivalgono."""
+    return column_kind == field_kind or (field_kind in TEXT_KINDS and column_kind in TEXT_KINDS)
 
 
 def sheet_values(code: int, answers: str, key: str, score: Decimal) -> dict[str, str]:
@@ -59,7 +64,7 @@ def same_value(kind: str, current, value: str) -> bool:
     """current: cella esistente (o None); value: valore da scrivere già formattato."""
     if current is None:
         return False
-    if kind == "text":
+    if kind in TEXT_KINDS:
         return current.text_value == value
     return current.grade_base is not None and current.grade_modifier == "" and current.grade_base == Decimal(value)
 
@@ -67,7 +72,7 @@ def same_value(kind: str, current, value: str) -> bool:
 def current_text(kind: str, current) -> str | None:
     if current is None:
         return None
-    if kind == "text":
+    if kind in TEXT_KINDS:
         return current.text_value
     if current.grade_base is None:
         return None
