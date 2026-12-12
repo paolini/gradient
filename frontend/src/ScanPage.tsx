@@ -1,9 +1,10 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { graphql, operations, requireSuccess } from './api';
-import type { ExamScan, MutationResult, ScanRecordColumn, ScanRecordPreview, ScanRecordSummary, ScanSheet } from './api';
+import type { ColumnKind, ExamScan, MutationResult, ScanRecordColumn, ScanRecordPreview, ScanRecordSummary, ScanSheet } from './api';
 import Dialog from './Dialog';
 import { scanStatusText } from './ExamPage';
 import { LoadError, NotFound, examHref, formatDateTime, message } from './common';
+import { isTextKind } from './columns';
 
 type Filter = 'all' | 'review' | 'error';
 
@@ -54,7 +55,7 @@ const CREATE = '__create__';
 /** Registrazione dei risultati nella tabella del compito: colonne, anteprima e conferma. */
 function RecordPanel({ scan }: { scan: ExamScan }) {
   const [preview, setPreview] = useState<ScanRecordPreview | null>(null);
-  const [columns, setColumns] = useState<{ id: string; name: string; kind: string }[]>([]);
+  const [columns, setColumns] = useState<{ id: string; name: string; kind: ColumnKind }[]>([]);
   const [choices, setChoices] = useState<Choice[] | null>(null);
   const [students, setStudents] = useState<Record<string, { include: boolean; matricola: string; lastName: string; firstName: string }>>({});
   const [overwrite, setOverwrite] = useState(false);
@@ -75,7 +76,7 @@ function RecordPanel({ scan }: { scan: ExamScan }) {
       setPreview(result);
       if (!list) {
         setChoices(result.columns.map(column => ({ field: column.field, target: column.columnId ?? CREATE, name: column.newName ?? column.label })));
-        const tableColumns = await graphql<{ tableColumns: { id: string; name: string; kind: string }[] }>(operations.recordColumns, { tableId: result.tableId });
+        const tableColumns = await graphql<{ tableColumns: { id: string; name: string; kind: ColumnKind }[] }>(operations.recordColumns, { tableId: result.tableId });
         setColumns(tableColumns.tableColumns);
       }
       setStudents(current => Object.fromEntries(result.entries.filter(entry => !entry.rowId).map(entry => [entry.sheetId,
@@ -104,7 +105,7 @@ function RecordPanel({ scan }: { scan: ExamScan }) {
       const result = requireSuccess(data.recordScanResults);
       setSummary(result.summary);
       setOverwrite(false);
-      const tableColumns = await graphql<{ tableColumns: { id: string; name: string; kind: string }[] }>(operations.recordColumns, { tableId: preview!.tableId });
+      const tableColumns = await graphql<{ tableColumns: { id: string; name: string; kind: ColumnKind }[] }>(operations.recordColumns, { tableId: preview!.tableId });
       setColumns(tableColumns.tableColumns);
       setStudents({});
       await load(null);
@@ -120,8 +121,8 @@ function RecordPanel({ scan }: { scan: ExamScan }) {
   const updateEntries = preview.entries.filter(entry => entry.studentChanges.length > 0);
   const CHANGE_LABELS = { matricola: 'matricola', lastName: 'cognome', firstName: 'nome' } as const;
   const fieldLabel = (field: string) => labels[field] ?? choices.find(choice => choice.field === field)?.name ?? field;
-  const allFields: { field: Choice['field']; label: string; kind: 'TEXT' | 'GRADE' }[] = [
-    { field: 'CODE', label: 'Codice', kind: 'TEXT' }, { field: 'ANSWERS', label: 'Risposte', kind: 'TEXT' }, { field: 'KEY', label: 'Risposte attese', kind: 'TEXT' },
+  const allFields: { field: Choice['field']; label: string; kind: 'CODE' | 'GRADE' }[] = [
+    { field: 'CODE', label: 'Codice', kind: 'CODE' }, { field: 'ANSWERS', label: 'Risposte', kind: 'CODE' }, { field: 'KEY', label: 'Risposte attese', kind: 'CODE' },
     { field: 'SCORE', label: 'Punteggio', kind: 'GRADE' }, { field: 'CORRECT', label: 'Esatte', kind: 'GRADE' }, { field: 'WRONG', label: 'Sbagliate', kind: 'GRADE' }, { field: 'BLANK', label: 'Vuote', kind: 'GRADE' }];
 
   return <div className="record-panel">
@@ -141,7 +142,7 @@ function RecordPanel({ scan }: { scan: ExamScan }) {
               : (() => { const next = [...choices, { ...choice, target: event.target.value }]; setChoices(next); void load(next); })()}>
               <option value={NONE}>Non registrare</option>
               <option value={CREATE}>Nuova colonna</option>
-              {columns.filter(column => column.kind === kind).map(column => <option key={column.id} value={column.id}>{column.name}</option>)}
+              {columns.filter(column => kind === 'CODE' ? isTextKind(column.kind) : column.kind === kind).map(column => <option key={column.id} value={column.id}>{column.name}</option>)}
             </select>
             {choice.target === CREATE && <input aria-label={`Nome della nuova colonna per ${label}`} value={choice.name} maxLength={100}
               onChange={event => change(field, { name: event.target.value })} onBlur={() => void load(choices)} />}

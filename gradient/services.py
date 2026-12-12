@@ -13,14 +13,14 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased, defer
 
 from gradient.cells import (
-    BUILTIN_KINDS, BUILTIN_NAMES, CUSTOM_KINDS, CellError, GradeScale,
+    BUILTIN_KINDS, BUILTIN_NAMES, CUSTOM_KINDS, TEXT_KINDS, CellError, GradeScale,
     grade_violation, parse_decimal, parse_flag, parse_grade, parse_text,
 )
 from gradient.database import Database
 from gradient.handwriting import Candidate, match_sheets
 from gradient.recording import (
     FIELD_KINDS, FIELD_NAMES as FIELD_LABELS, FIELDS as RECORD_FIELDS, ColumnChoice, Entry, EntryValue, RecordPlan,
-    RecordSummary, Skipped, StudentChange, current_text, new_column_scale, proposed_name, same_value, sheet_values,
+    RecordSummary, Skipped, StudentChange, compatible, current_text, new_column_scale, proposed_name, same_value, sheet_values,
 )
 from gradient.models import (
     ApiToken, Cell, Container, ContainerRef, Course, CourseInvitation, CourseTable, CourseTeacher, Exam, ExamCode, ExamExercise, ExamPrint, ExamScan, ExamScanSheet, Revision,
@@ -582,13 +582,18 @@ class Store:
             raise
         return column
 
-    async def update_column(self, column_id: str, name: str | None = None, grade: dict | None = None):
+    async def update_column(self, column_id: str, name: str | None = None, grade: dict | None = None, kind: str | None = None):
         column_id = identifier(column_id, "columnId")
         try:
             async with self.sessions.begin() as session:
                 column = await self.require(session, TableColumn, column_id, "columnId")
                 if name is not None:
                     column.name = text(name, "name", 100)
+                if kind is not None and kind != column.kind:
+                    # Testo e codice hanno le stesse celle: il cambio non tocca i valori.
+                    if kind not in TEXT_KINDS or column.kind not in TEXT_KINDS:
+                        raise InputError("kind", "Il tipo di una colonna si cambia soltanto fra testo e codice.")
+                    column.kind = kind
                 if grade is not None:
                     if column.kind != "grade":
                         raise InputError("grade", "La scala si configura soltanto nelle colonne voto.")
@@ -1675,7 +1680,7 @@ class Store:
             choices = []
             for name, kind, label in RECORD_FIELDS:
                 column = columns.get(remembered.get(name) or "")
-                if column is not None and column.kind == kind:
+                if column is not None and compatible(kind, column.kind):
                     choices.append(ColumnChoice(name, column_id=column.id))
                 else:
                     new_name = proposed_name(label, exam.title, taken_names)
@@ -1689,8 +1694,8 @@ class Store:
                 seen.add(choice.field)
                 if choice.column_id:
                     column = columns.get(choice.column_id)
-                    if column is None or column.kind != FIELD_KINDS[choice.field]:
-                        kind = "testo" if FIELD_KINDS[choice.field] == "text" else "voto"
+                    if column is None or not compatible(FIELD_KINDS[choice.field], column.kind):
+                        kind = "codice o testo" if FIELD_KINDS[choice.field] in TEXT_KINDS else "voto"
                         raise InputError("columns", f"{FIELD_LABELS[choice.field]}: scegliere una colonna {kind} della tabella del compito.", "NOT_FOUND")
                     if choice.column_id in names:
                         raise InputError("columns", "La stessa colonna è scelta per due dati.")

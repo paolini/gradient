@@ -86,6 +86,7 @@ class ColumnKind(Enum):
     FLAG = "flag"
     GRADE = "grade"
     TEXT = "text"
+    CODE = "code"
 
 
 @strawberry.type
@@ -284,6 +285,7 @@ class UpdateColumnInput:
     column_id: strawberry.ID
     name: str | None = None
     grade: GradeScaleInput | None = None
+    kind: ColumnKind | None = strawberry.field(default=None, description="Nuovo tipo: soltanto fra TEXT e CODE, senza toccare le celle.")
 
 
 @strawberry.input
@@ -974,7 +976,7 @@ class ScanRecordColumnInput:
 class ScanRecordColumn:
     field: ScanRecordField
     label: str
-    kind: ColumnKind = strawberry.field(description="Tipo della colonna: TEXT o GRADE.")
+    kind: ColumnKind = strawberry.field(description="Tipo della colonna: CODE (accetta anche colonne TEXT) o GRADE.")
     column_id: strawberry.ID | None
     new_name: str | None
 
@@ -1456,7 +1458,7 @@ class Mutation:
 
     @strawberry.mutation
     async def update_column(self, info: Info, input: UpdateColumnInput) -> ColumnResult:
-        return await mutate(info.context["store"].update_column(str(input.column_id), input.name, scale_data(input.grade)), ColumnResult, "column", column_type)
+        return await mutate(info.context["store"].update_column(str(input.column_id), input.name, scale_data(input.grade), input.kind.value if input.kind else None), ColumnResult, "column", column_type)
 
     @strawberry.mutation
     async def delete_column(self, info: Info, column_id: strawberry.ID) -> ColumnResult:

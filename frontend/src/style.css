@@ -133,6 +133,7 @@ label.inline select { width: auto; padding: 8px 10px; }
 .grid td.below { color: #a33a1f; }
 .grid td.kind-grade, .grid td.kind-flag, .grid td.kind-dsa, .grid td.kind-dis { text-align: center; }
 .grid td.kind-email { color: #536770; }
+.grid td.kind-code, .grid td.kind-code .cell-editor { font-family: "DejaVu Sans Mono", ui-monospace, monospace; font-size: 13px; letter-spacing: 1px; }
 .cell-editor { padding: 2px 4px; margin: -3px -5px; border-radius: 3px; border-color: #21634f; min-width: 4em; width: calc(100% + 10px); }
 .column-header { position: relative; display: flex; align-items: center; }
 .sort-button { flex: 1; text-align: left; background: transparent; color: #172c35; padding: 10px 12px; font-size: 12px; font-weight: 700; }

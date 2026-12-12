@@ -169,6 +169,24 @@ def test_grade_configuration_respects_existing_values(users):
     assert result["column"]["name"] == "Orale finale"
 
 
+def test_code_columns_switch_with_text(users):
+    client, owner, _ = users
+    client.cookies.set(COOKIE, owner)
+    _, table_id = setup_table(client)
+    answers = add_column(client, table_id, "CODE", "Risposte")["column"]
+    grade = add_column(client, table_id, "GRADE", "Voto")["column"]
+    row = add_student(client, table_id, "001")
+    assert set_cell(client, row["id"], answers["id"], " AB-D  C ")["row"]["cells"][0]["text"] == "AB-D  C"
+    update = "mutation($input: UpdateColumnInput!) { updateColumn(input: $input) { column { kind } errors { field } } }"
+    # Testo e codice si scambiano senza toccare le celle; gli altri tipi non cambiano.
+    assert gql(client, update, input={"columnId": answers["id"], "kind": "TEXT"})["updateColumn"]["column"]["kind"] == "TEXT"
+    assert gql(client, update, input={"columnId": answers["id"], "kind": "CODE"})["updateColumn"]["column"]["kind"] == "CODE"
+    assert gql(client, update, input={"columnId": answers["id"], "kind": "GRADE"})["updateColumn"]["errors"] == [{"field": "kind"}]
+    assert gql(client, update, input={"columnId": grade["id"], "kind": "TEXT"})["updateColumn"]["errors"] == [{"field": "kind"}]
+    rows = gql(client, f"query($id: ID!) {{ studentRows(tableId: $id) {{ {ROW} }} }}", id=table_id)["studentRows"]
+    assert rows[0]["cells"][0]["text"] == "AB-D  C"
+
+
 def test_delete_column_removes_cells_but_not_builtins(users):
     client, owner, _ = users
     client.cookies.set(COOKIE, owner)
