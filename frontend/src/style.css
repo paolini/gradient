@@ -121,10 +121,9 @@ label.inline select { width: auto; padding: 8px 10px; }
 .grid tfoot { position: sticky; bottom: 0; z-index: 1; }
 .grid th { padding: 0; white-space: nowrap; vertical-align: middle; }
 .grid th.group-head { padding: 4px 0 0; vertical-align: bottom; text-align: center; font-weight: 700; color: #172c35; }
-/* Cornice dei gruppi aperta in basso, con gli angoli superiori arrotondati; quella dei gruppi di primo
-   livello coincide con i bordi delle colonne, che la proseguono fino in fondo alla tabella. */
-.grid .group-label { display: block; margin: 0 4px; padding: 3px 8px 4px; border: 1px solid #b8c8c2; border-bottom: 0; border-radius: 8px 8px 0 0; }
-.grid th.group-head.outer .group-label { margin: 0; }
+/* Cornice dei gruppi aperta in basso, con gli angoli superiori arrotondati e i lati sui bordi delle colonne:
+   li proseguono i titoli sotto il gruppo e, per i gruppi di primo livello, le righe fino in fondo. */
+.grid .group-label { display: block; margin: 0; padding: 3px 8px 4px; border: 1px solid #b8c8c2; border-bottom: 0; border-radius: 8px 8px 0 0; }
 .grid .group-start { border-left: 1px solid #b8c8c2; }
 .grid .group-end { border-right: 1px solid #b8c8c2; }
 .grid td { padding: 8px 12px; white-space: nowrap; cursor: cell; outline: none; }
