@@ -1565,19 +1565,31 @@ class Store:
             if scan is not None:
                 await self.match_scan(session, scan)
 
-    async def assign_scan_sheet_student(self, sheet_id: str, row_id: str | None, automatic: bool = False, new: bool = False) -> ScanData:
+    async def assign_scan_sheet_student(self, sheet_id: str, row_id: str | None, automatic: bool = False, new: bool = False,
+                                        new_student: dict | None = None) -> ScanData:
         """Sceglie a mano lo studente del foglio (None: nessuno), oppure con automatic torna alla
         proposta del riconoscimento, oppure con new lo segna come studente assente dalla tabella, da
-        aggiungere alla registrazione dei risultati. Gli altri fogli non scelti a mano si riabbinano."""
+        aggiungere alla registrazione dei risultati, con i dati corretti in new_student (matricola,
+        last_name, first_name). Gli altri fogli non scelti a mano si riabbinano."""
+        if new and new_student is not None:
+            new_student = {
+                "matricola": text(new_student.get("matricola") or "", "matricola", 64, required=False) or None,
+                "last_name": text(new_student.get("last_name") or "", "lastName", required=False),
+                "first_name": text(new_student.get("first_name") or "", "firstName", required=False),
+            }
         async with self.sessions.begin() as session:
             sheet = await session.get(ExamScanSheet, identifier(sheet_id, "id"))
             if sheet is None:
                 raise InputError("id", "Foglio non trovato.", "NOT_FOUND")
             exam, scan = await self.require_scan(session, sheet.scan_id)
+            if not new:
+                sheet.new_student = None
             if automatic:
                 sheet.student_row_id, sheet.student_match, sheet.match_margin = None, None, None
             elif new:
                 sheet.student_row_id, sheet.student_match, sheet.match_margin = None, "new", None
+                if new_student is not None:
+                    sheet.new_student = new_student
             else:
                 if row_id is not None:
                     row = await session.get(StudentRow, identifier(row_id, "rowId"))
@@ -1661,6 +1673,9 @@ class Store:
             if code.first_name is not None:
                 row = by_id.get(code.row_id) or (by_matricola.get(code.matricola) if code.matricola else None)
                 student = (row.id, row.matricola, row.last_name, row.first_name) if row else (None, code.matricola, code.last_name or "", code.first_name or "")
+            elif sheet.student_match == "new" and sheet.new_student:
+                given = sheet.new_student
+                student = (None, given.get("matricola"), given.get("last_name") or "", given.get("first_name") or "")
             elif sheet.student_match == "new":
                 reading = sheet.handwriting or {}
                 read = {name: (reading.get(name) or {}).get("text", "") for name in ("last_name", "first_name", "matricola")}

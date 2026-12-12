@@ -228,8 +228,15 @@ def test_record_scan_results(users):
     sheets = {sheet["code"]: sheet for sheet in wait_scan(client, scan_id)["sheets"]}
     assign = "mutation($input: AssignScanSheetStudentInput!) { assignScanSheetStudent(input: $input) { errors { code } } }"
     assert not gql(client, assign, input={"id": sheets[103]["id"], "new": True})["assignScanSheetStudent"]["errors"]
+    # I dati corretti a mano sul foglio si salvano e passano all'anteprima della registrazione.
+    corrected = {"matricola": " 998 ", "lastName": " Neri", "firstName": "Ugo "}
+    assert not gql(client, assign, input={"id": sheets[103]["id"], "new": True, "newStudent": corrected})["assignScanSheetStudent"]["errors"]
+    saved = next(sheet for sheet in gql(client, "query($id: ID!) { examScan(id: $id) { sheets { code studentMatch newStudent { matricola lastName firstName } } } }",
+                                        id=scan_id)["examScan"]["sheets"] if sheet["code"] == 103)
+    assert saved == {"code": 103, "studentMatch": "new", "newStudent": {"matricola": "998", "lastName": "Neri", "firstName": "Ugo"}}
     entries = {entry["code"]: entry for entry in gql(client, RECORD_PREVIEW, id=scan_id)["scanRecordPreview"]["entries"]}
     assert entries[103]["rowId"] is None
+    assert (entries[103]["matricola"], entries[103]["lastName"], entries[103]["firstName"]) == ("998", "Neri", "Ugo")
     new_values = {item["field"]: item["value"] for item in entries[103]["values"]}
     assert (new_values["SCORE"], new_values["CORRECT"], new_values["BLANK"], new_values["ANSWERS"][3]) == ("6", "3", "1", "-")
 

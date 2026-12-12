@@ -323,3 +323,6 @@ td.token-actions { text-align: right; }
 .hint.warning { color: #8a4b00; }
 .scan-table tr.student-pending td:first-child { box-shadow: inset 3px 0 0 #d99a1e; }
 .scan-table tr.student-pending td:last-child { color: #8a5a00; font-weight: 600; }
+.new-student { display: grid; grid-template-columns: repeat(3, minmax(120px, 1fr)); gap: 8px; margin-top: 8px; }
+.new-student label { display: flex; flex-direction: column; font-size: 13px; }
+.unsaved { color: #8a4b00; font-weight: 600; align-self: center; }

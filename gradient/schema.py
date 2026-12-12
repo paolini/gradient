@@ -878,6 +878,20 @@ class ScanHandwriting:
     matricola: str
 
 
+@strawberry.type(description="Studente nuovo di un foglio anonimo, con i dati corretti a mano.")
+class ScanNewStudent:
+    matricola: str | None
+    last_name: str
+    first_name: str
+
+
+@strawberry.input
+class ScanNewStudentDataInput:
+    matricola: str | None = None
+    last_name: str = ""
+    first_name: str = ""
+
+
 @strawberry.type
 class ScanSheet:
     id: strawberry.ID
@@ -900,6 +914,7 @@ class ScanSheet:
     student_match: str | None = strawberry.field(description="auto (abbinato dal riconoscimento), review (proposta da confermare), manual (scelto a mano).")
     match_margin: float | None = strawberry.field(description="Scarto del riconoscimento tra il primo e il secondo candidato; più è grande, più l'abbinamento è sicuro.")
     handwriting: ScanHandwriting | None = strawberry.field(description="Lettura libera della scrittura a mano, se riconosciuta.")
+    new_student: ScanNewStudent | None = strawberry.field(default=None, description="Dati corretti a mano dello studente nuovo (studentMatch new).")
 
 
 @strawberry.type
@@ -931,6 +946,7 @@ class AssignScanSheetStudentInput:
     row_id: strawberry.ID | None = strawberry.field(default=None, description="Studente della tabella della scansione; null per nessuno.")
     automatic: bool = strawberry.field(default=False, description="Torna alla proposta del riconoscimento, ignorando rowId.")
     new: bool = strawberry.field(default=False, description="Studente assente dalla tabella, da aggiungere quando si registrano i risultati; ignora rowId.")
+    new_student: ScanNewStudentDataInput | None = strawberry.field(default=None, description="Con new: matricola, cognome e nome corretti; assente per lasciare quelli salvati.")
 
 
 @strawberry.enum(description="Dati di una scansione registrabili nella tabella.")
@@ -1091,6 +1107,8 @@ def scan_type(data):
             handwriting=ScanHandwriting(**{key: (sheet.handwriting.get(field) or {}).get("text", "") for key, field in
                                            (("last_name", "last_name"), ("first_name", "first_name"), ("matricola", "matricola"))})
             if sheet.handwriting else None,
+            new_student=ScanNewStudent(matricola=sheet.new_student.get("matricola"), last_name=sheet.new_student.get("last_name") or "",
+                                       first_name=sheet.new_student.get("first_name") or "") if sheet.new_student else None,
         ))
     review = sum(1 for sheet in sheets if sheet.status == "review")
     errors = sum(1 for sheet in sheets if sheet.status == "error")
@@ -1523,7 +1541,10 @@ class Mutation:
     @strawberry.mutation(description="Sceglie a mano lo studente di un foglio scansionato, o torna alla proposta del riconoscimento; "
                                      "gli altri fogli non scelti a mano si riabbinano.")
     async def assign_scan_sheet_student(self, info: Info, input: AssignScanSheetStudentInput) -> ExamScanResult:
-        operation = info.context["store"].assign_scan_sheet_student(str(input.id), str(input.row_id) if input.row_id else None, input.automatic, input.new)
+        operation = info.context["store"].assign_scan_sheet_student(
+            str(input.id), str(input.row_id) if input.row_id else None, input.automatic, input.new,
+            {"matricola": input.new_student.matricola, "last_name": input.new_student.last_name, "first_name": input.new_student.first_name}
+            if input.new_student else None)
         return await mutate(operation, ExamScanResult, "scan", scan_type)
 
     @strawberry.mutation(description="Registra i risultati della scansione nella tabella del compito, in modo atomico: crea le nuove colonne, "
