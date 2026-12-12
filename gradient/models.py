@@ -146,7 +146,8 @@ class Cell(Base):
 
 
 class TableView(Base):
-    """Vista personale con nome: ordine e visibilità delle colonne, ordinamento delle righe."""
+    """Vista personale con nome: ordine e visibilità delle colonne, ordinamento delle righe,
+    colonne voto senza colori."""
     __tablename__ = "table_views"
     __table_args__ = (UniqueConstraint("user_id", "table_id", "name"),)
 
@@ -157,6 +158,8 @@ class TableView(Base):
     column_order: Mapped[list] = mapped_column(JSON)
     hidden_columns: Mapped[list] = mapped_column(JSON)
     row_sort: Mapped[list] = mapped_column(JSON)
+    # Colonne voto in cui la vista non colora i voti; None nelle viste salvate prima (nessuna).
+    uncolored_columns: Mapped[list | None] = mapped_column(JSON, nullable=True)
     # Si riapre la vista usata più di recente.
     last_used: Mapped[datetime] = mapped_column(DateTime().with_variant(DATETIME(fsp=6), "mysql", "mariadb"))
 

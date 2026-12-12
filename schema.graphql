@@ -971,6 +971,9 @@ input SaveViewInput {
   columnOrder: [ID!]!
   hiddenColumns: [ID!]!
   rowSort: [RowSortInput!]!
+
+  """Colonne voto senza colori."""
+  uncoloredColumns: [ID!]! = []
 }
 
 type ScanHandwriting {
@@ -1244,6 +1247,11 @@ type TableView {
   columnOrder: [ID!]!
   hiddenColumns: [ID!]!
   rowSort: [RowSort!]!
+
+  """
+  Colonne voto in cui la vista non colora i voti secondo sufficienza e massimo.
+  """
+  uncoloredColumns: [ID!]!
 }
 
 type TypstIssue {

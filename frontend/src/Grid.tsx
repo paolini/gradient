@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import type { StudentRow, TableColumn } from './api';
-import { belowThreshold, editText, findCell, headerRows } from './columns';
+import { belowThreshold, editText, findCell, gradeColor, headerRows } from './columns';
 
 type Position = { row: number; column: number };
 type CellState = { status: 'saving' | 'error'; draft: string; message?: string };
@@ -34,7 +34,7 @@ function SelectAll({ checked, partial, onChange }: { checked: boolean; partial: 
  * Maiusc+Spazio per selezionare una riga, Maiusc+clic o Maiusc+frecce per un intervallo,
  * Ctrl+A per tutte, Esc per deselezionare.
  */
-export default function Grid({ columns, rows, header, footer, onCommit, selected, onSelect }: {
+export default function Grid({ columns, rows, header, footer, onCommit, selected, onSelect, uncolored }: {
   columns: TableColumn[];
   rows: StudentRow[];
   /** Contenuto della cella in fondo all'intestazione; label è l'ultimo pezzo del nome. */
@@ -43,6 +43,8 @@ export default function Grid({ columns, rows, header, footer, onCommit, selected
   onCommit: (row: StudentRow, column: TableColumn, value: string) => Promise<string | null>;
   selected: ReadonlySet<string>;
   onSelect: (selected: Set<string>) => void;
+  /** Colonne voto in cui non colorare i voti secondo sufficienza e massimo. */
+  uncolored?: readonly string[];
 }) {
   const [active, setActive] = useState<Position>({ row: 0, column: 0 });
   const [editing, setEditing] = useState<{ draft: string } | null>(null);
@@ -216,8 +218,12 @@ export default function Grid({ columns, rows, header, footer, onCommit, selected
           const classes = [`kind-${column.kind.toLowerCase()}`];
           if (isActive) classes.push('active');
           if (state) classes.push(state.status);
-          if (column.kind === 'GRADE' && belowThreshold(findCell(row, column), column)) classes.push('below');
+          const colored = column.kind === 'GRADE' && !uncolored?.includes(column.id);
+          // Durante il salvataggio o con un errore la cella mostra il proprio stato, senza colore.
+          const background = colored && !state ? gradeColor(findCell(row, column), column) : undefined;
+          if (column.kind === 'GRADE' && !colored && belowThreshold(findCell(row, column), column)) classes.push('below');
           return <td key={column.id} data-cell={`${rowIndex}:${columnIndex}`} tabIndex={isActive ? 0 : -1} className={classes.join(' ')}
+            style={background ? { background } : undefined}
             title={state?.status === 'error' ? state.message : undefined}
             onClick={() => { if (!isActive) setActive({ row: rowIndex, column: columnIndex }); }}
             onDoubleClick={() => { setActive({ row: rowIndex, column: columnIndex }); startEdit(); }}>

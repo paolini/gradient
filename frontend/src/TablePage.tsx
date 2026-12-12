@@ -10,7 +10,7 @@ import Dialog from './Dialog';
 import Grid from './Grid';
 
 type TableData = { tableColumns: TableColumn[]; studentRows: StudentRow[]; tableViews: TableView[] };
-type ViewSettings = Pick<TableView, 'columnOrder' | 'hiddenColumns' | 'rowSort'>;
+type ViewSettings = Pick<TableView, 'columnOrder' | 'hiddenColumns' | 'uncoloredColumns' | 'rowSort'>;
 
 function Menu({ label, title, children }: { label: ReactNode; title: string; children: (close: () => void) => ReactNode }) {
   const [open, setOpen] = useState(false);
@@ -193,7 +193,7 @@ export default function TablePage({ courseId, tableId }: { courseId: string; tab
       try {
         const result = await graphql<{ saveTableView: MutationResult<{ view: TableView | null }> }>(operations.saveTableView, { input: {
           tableId, viewId: viewIdRef.current, name: next.name,
-          columnOrder: next.columnOrder, hiddenColumns: next.hiddenColumns, rowSort: next.rowSort,
+          columnOrder: next.columnOrder, hiddenColumns: next.hiddenColumns, uncoloredColumns: next.uncoloredColumns, rowSort: next.rowSort,
         } });
         const saved = requireSuccess(result.saveTableView).view;
         if (saved) { viewIdRef.current = saved.id; setActiveView(saved); }
@@ -204,7 +204,7 @@ export default function TablePage({ courseId, tableId }: { courseId: string; tab
   async function createView(name: string) {
     if (!view) return;
     const result = await graphql<{ saveTableView: MutationResult<{ view: TableView | null }> }>(operations.saveTableView, { input: {
-      tableId, viewId: null, name, columnOrder: view.columnOrder, hiddenColumns: view.hiddenColumns, rowSort: view.rowSort,
+      tableId, viewId: null, name, columnOrder: view.columnOrder, hiddenColumns: view.hiddenColumns, uncoloredColumns: view.uncoloredColumns, rowSort: view.rowSort,
     } });
     const saved = requireSuccess(result.saveTableView).view;
     if (saved) setActiveView(saved);
@@ -213,7 +213,7 @@ export default function TablePage({ courseId, tableId }: { courseId: string; tab
   async function renameView(name: string) {
     if (!view) return;
     const result = await graphql<{ saveTableView: MutationResult<{ view: TableView | null }> }>(operations.saveTableView, { input: {
-      tableId, viewId: view.id, name, columnOrder: view.columnOrder, hiddenColumns: view.hiddenColumns, rowSort: view.rowSort,
+      tableId, viewId: view.id, name, columnOrder: view.columnOrder, hiddenColumns: view.hiddenColumns, uncoloredColumns: view.uncoloredColumns, rowSort: view.rowSort,
     } });
     const saved = requireSuccess(result.saveTableView).view;
     if (saved) {
@@ -271,7 +271,7 @@ export default function TablePage({ courseId, tableId }: { courseId: string; tab
         ...current,
         tableColumns: current.tableColumns.filter(item => item.id !== column.id),
         studentRows: current.studentRows.map(row => ({ ...row, cells: row.cells.filter(cell => cell.columnId !== column.id) })),
-        tableViews: current.tableViews.map(item => ({ ...item, columnOrder: item.columnOrder.filter(id => id !== column.id), hiddenColumns: item.hiddenColumns.filter(id => id !== column.id), rowSort: item.rowSort.filter(sort => sort.columnId !== column.id) })),
+        tableViews: current.tableViews.map(item => ({ ...item, columnOrder: item.columnOrder.filter(id => id !== column.id), hiddenColumns: item.hiddenColumns.filter(id => id !== column.id), uncoloredColumns: item.uncoloredColumns.filter(id => id !== column.id), rowSort: item.rowSort.filter(sort => sort.columnId !== column.id) })),
       });
     } catch (failure) { setError(message(failure, 'Impossibile eliminare la colonna.')); }
   }
@@ -378,7 +378,7 @@ export default function TablePage({ courseId, tableId }: { courseId: string; tab
         <button type="button" className="secondary small danger" disabled={deleting} onClick={() => void deleteSelected()}>{deleting ? 'Rimozione…' : 'Rimuovi dalla tabella…'}</button>
       </div>}
       {visibleColumns.length
-        ? <Grid columns={visibleColumns} rows={orderedRows} onCommit={commitCell} selected={selected} onSelect={setSelected}
+        ? <Grid columns={visibleColumns} rows={orderedRows} onCommit={commitCell} selected={selected} onSelect={setSelected} uncolored={view.uncoloredColumns}
             header={(column, label) => <div className="column-header">
               <button type="button" className="sort-button" onClick={() => sortBy(column)} title={`Ordina per «${column.name}»`}>
                 {label}{sort?.columnId === column.id ? (sort.descending ? ' ▼' : ' ▲') : ''}
@@ -388,6 +388,9 @@ export default function TablePage({ courseId, tableId }: { courseId: string; tab
                 <button type="button" role="menuitem" onClick={() => { close(); moveColumn(column, -1); }}>Sposta a sinistra</button>
                 <button type="button" role="menuitem" onClick={() => { close(); moveColumn(column, 1); }}>Sposta a destra</button>
                 <button type="button" role="menuitem" onClick={() => { close(); updateView({ hiddenColumns: [...view.hiddenColumns, column.id] }); }}>Nascondi</button>
+                {column.kind === 'GRADE' && <button type="button" role="menuitem" title={column.grade?.passThreshold ? undefined : 'I colori richiedono la sufficienza della colonna'}
+                  onClick={() => { close(); updateView({ uncoloredColumns: view.uncoloredColumns.includes(column.id) ? view.uncoloredColumns.filter(id => id !== column.id) : [...view.uncoloredColumns, column.id] }); }}>
+                  {view.uncoloredColumns.includes(column.id) ? 'Mostra i colori' : 'Nascondi i colori'}</button>}
                 {!isBuiltin(column) && <button type="button" role="menuitem" className="danger" onClick={() => { close(); void deleteColumn(column); }}>Elimina colonna…</button>}
               </>}</Menu>
             </div>}

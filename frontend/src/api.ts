@@ -16,7 +16,7 @@ export type ExerciseRevision = { id: string; parentId: string | null; author: st
 export type ExerciseSummary = { id: string; title: string; kind: ExerciseKind; points: string | null; updatedAt: string; variantCount: number };
 export type TypstIssue = { field: string; message: string; line: number | null; column: number | null };
 export type TypstPreview = { pages: string[]; errors: TypstIssue[] };
-export type TableView = { id: string | null; name: string; active: boolean; columnOrder: string[]; hiddenColumns: string[]; rowSort: RowSort[] };
+export type TableView = { id: string | null; name: string; active: boolean; columnOrder: string[]; hiddenColumns: string[]; uncoloredColumns: string[]; rowSort: RowSort[] };
 export type CsvMapping = { matricola: number | null; lastName: number | null; firstName: number | null; email: number | null; dsa: number | null; dis: number | null };
 export type CsvIssue = { row: number | null; field: string; message: string };
 export type CsvPreview = { headers: string[]; mapping: CsvMapping; totalRows: number; rows: Omit<StudentRow, 'id' | 'tableId'>[]; errors: CsvIssue[]; warnings: CsvIssue[]; delimiter: string; headerRow: number };
@@ -65,7 +65,7 @@ export async function graphql<T>(query: string, variables: Record<string, unknow
 
 const ROW = 'id tableId matricola firstName lastName email dsa dis cells { columnId display flag gradeBase gradeModifier text }';
 const COLUMN = 'id tableId kind name grade { maximum allowAboveMaximum allowNegative passThreshold modifiers }';
-const VIEW = 'id name active columnOrder hiddenColumns rowSort { columnId descending }';
+const VIEW = 'id name active columnOrder hiddenColumns uncoloredColumns rowSort { columnId descending }';
 const API_TOKEN = 'id name readOnly createdAt expiresAt lastUsedAt';
 const SCAN = 'id examId filename status tableId pagesTotal pagesDone error createdAt sheetCount reviewCount errorCount';
 const SCAN_SHEET = 'id page code status answersToReview studentToConfirm readAnswers reviewedAnswers answers key score lastName firstName matricola personal warnings error questions { status levels } student { rowId matricola lastName firstName } studentMatch matchMargin handwriting { lastName firstName matricola } newStudent { matricola lastName firstName } studentUpdate { matricola lastName firstName }';

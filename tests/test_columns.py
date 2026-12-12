@@ -202,14 +202,29 @@ def test_delete_column_removes_cells_but_not_builtins(users):
     assert len(columns(client, table_id)) == 6
 
 
-VIEW = "id name active columnOrder hiddenColumns rowSort { columnId descending }"
+VIEW = "id name active columnOrder hiddenColumns uncoloredColumns rowSort { columnId descending }"
 VIEWS = f"query($id: ID!) {{ tableViews(tableId: $id) {{ {VIEW} }} }}"
 SAVE = f"mutation($input: SaveViewInput!) {{ saveTableView(input: $input) {{ view {{ {VIEW} }} errors {{ field code }} }} }}"
 
 
-def save_view(client, table_id, name, order, view_id=None, hidden=(), sort=()):
+def save_view(client, table_id, name, order, view_id=None, hidden=(), sort=(), uncolored=None):
+    extra = {} if uncolored is None else {"uncoloredColumns": list(uncolored)}
     return gql(client, SAVE, input={"tableId": table_id, "viewId": view_id, "name": name, "columnOrder": order,
-                                     "hiddenColumns": list(hidden), "rowSort": list(sort)})["saveTableView"]
+                                     "hiddenColumns": list(hidden), "rowSort": list(sort), **extra})["saveTableView"]
+
+
+def test_view_uncolored_columns(users):
+    client, owner, _ = users
+    client.cookies.set(COOKIE, owner)
+    _, table_id = setup_table(client)
+    grade = add_column(client, table_id, "GRADE", "Voto")["column"]["id"]
+    order = [column["id"] for column in columns(client, table_id)]
+    # Colori dei voti disattivati per colonna nella vista; senza il campo la vista li riattiva tutti.
+    plain = save_view(client, table_id, "Senza colori", order, uncolored=[grade])["view"]
+    assert plain["uncoloredColumns"] == [grade]
+    assert gql(client, VIEWS, id=table_id)["tableViews"][0]["uncoloredColumns"] == [grade]
+    assert save_view(client, table_id, "Senza colori", order, view_id=plain["id"])["view"]["uncoloredColumns"] == []
+    assert save_view(client, table_id, "Errata", order, uncolored=[str(uuid4())])["errors"][0]["code"] == "NOT_FOUND"
 
 
 def test_personal_views(users):
@@ -221,7 +236,7 @@ def test_personal_views(users):
     # Senza viste salvate si usa una predefinita non memorizzata.
     [default] = gql(client, VIEWS, id=table_id)["tableViews"]
     assert default["id"] is None and default["active"] and default["name"] == "Predefinita"
-    assert default["columnOrder"] == ids and default["hiddenColumns"] == []
+    assert default["columnOrder"] == ids and default["hiddenColumns"] == [] and default["uncoloredColumns"] == []
     assert [item["columnId"] for item in default["rowSort"]] == [ids[1], ids[2]]
 
     first = save_view(client, table_id, "Predefinita", [ids[2], ids[1], ids[0]], hidden=[ids[3]], sort=[{"columnId": ids[0], "descending": True}])
