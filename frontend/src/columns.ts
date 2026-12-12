@@ -95,7 +95,7 @@ export function nameParts(name: string): string[] {
 }
 
 export type HeaderCell =
-  | { kind: 'group'; label: string; title: string; colSpan: number; key: string }
+  | { kind: 'group'; label: string; title: string; colSpan: number; key: string; start: number }
   | { kind: 'leaf'; label: string; rowSpan: number; column: TableColumn; index: number };
 
 /**
@@ -119,7 +119,7 @@ export function headerRows(columns: TableColumn[]): HeaderCell[][] {
       const continues = previous.length - 1 > level && prefix.every((part, at) => previous[at] === part);
       const last = rows[level][rows[level].length - 1];
       if (continues && last?.kind === 'group') last.colSpan += 1;
-      else rows[level].push({ kind: 'group', label, title: prefix.join(` ${NAME_SEPARATOR} `), colSpan: 1, key: `${index}:${level}` });
+      else rows[level].push({ kind: 'group', label, title: prefix.join(` ${NAME_SEPARATOR} `), colSpan: 1, key: `${index}:${level}`, start: index });
     });
   });
   return rows;
@@ -144,4 +144,19 @@ export function gradeColor(cell: Cell | undefined, column: TableColumn): string 
   }
   const ratio = threshold > 0 ? clamp(value / threshold) : 0;
   return `hsl(${52 * ratio} 90% ${83 + 3 * ratio}%)`;
+}
+
+/**
+ * Bordi dei gruppi di primo livello, per le linee verticali che proseguono la loro cornice
+ * nell'intestazione e nelle righe: classi di una cella che copre le colonne [start, start + span).
+ */
+export function groupEdges(rows: HeaderCell[][]): (start: number, span?: number) => string {
+  const starts = new Set<number>();
+  const ends = new Set<number>();
+  for (const cell of rows[0] ?? []) {
+    if (cell.kind !== 'group') continue;
+    starts.add(cell.start);
+    ends.add(cell.start + cell.colSpan - 1);
+  }
+  return (start, span = 1) => [starts.has(start) && 'group-start', ends.has(start + span - 1) && 'group-end'].filter(Boolean).join(' ');
 }

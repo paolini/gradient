@@ -119,24 +119,32 @@ label.inline select { width: auto; padding: 8px 10px; }
 .grid { font-size: 14px; }
 .grid thead { position: sticky; top: 0; z-index: 2; }
 .grid tfoot { position: sticky; bottom: 0; z-index: 1; }
-.grid th { padding: 0; white-space: nowrap; vertical-align: bottom; }
-.grid th.group-head { padding: 7px 12px; text-align: center; font-weight: 700; color: #172c35; border-left: 1px solid #dbe3e0; border-right: 1px solid #dbe3e0; }
+.grid th { padding: 0; white-space: nowrap; vertical-align: middle; }
+.grid th.group-head { padding: 4px 0 0; vertical-align: bottom; text-align: center; font-weight: 700; color: #172c35; }
+/* Cornice dei gruppi aperta in basso, con gli angoli superiori arrotondati; quella dei gruppi di primo
+   livello coincide con i bordi delle colonne, che la proseguono fino in fondo alla tabella. */
+.grid .group-label { display: block; margin: 0 4px; padding: 3px 8px 4px; border: 1px solid #b8c8c2; border-bottom: 0; border-radius: 8px 8px 0 0; }
+.grid th.group-head.outer .group-label { margin: 0; }
+.grid .group-start { border-left: 1px solid #b8c8c2; }
+.grid .group-end { border-right: 1px solid #b8c8c2; }
 .grid td { padding: 8px 12px; white-space: nowrap; cursor: cell; outline: none; }
 .grid .row-head { width: 1%; padding: 0 8px 0 10px; color: #71817d; font-size: 12px; text-align: right; cursor: default; }
 .grid .row-head label { flex-direction: row; align-items: center; gap: 6px; margin: 0; font-weight: 400; cursor: pointer; }
 .grid .row-head input { width: auto; margin: 0; cursor: pointer; }
+.grid th.row-head { text-align: left; vertical-align: bottom; padding-bottom: 10px; }
 .grid tr.selected td { background: #eef4f2; }
 .grid tr.selected td.row-head { color: #21634f; font-weight: 700; }
 .grid td.active { box-shadow: inset 0 0 0 2px #21634f; background: #f6fbf9; }
 .grid td.saving { color: #71817d; }
 .grid td.error { background: #fff0ec; box-shadow: inset 0 0 0 2px #c4502e; }
 .grid td.below { color: #a33a1f; }
-.grid td.kind-grade, .grid td.kind-number, .grid td.kind-flag, .grid td.kind-dsa, .grid td.kind-dis { text-align: center; }
+.grid td.kind-grade, .grid td.kind-number, .grid td.kind-flag, .grid td.kind-dsa, .grid td.kind-dis, .grid td.kind-code, .grid td.kind-matricola { text-align: center; }
+.grid :is(th.kind-grade, th.kind-number, th.kind-flag, th.kind-dsa, th.kind-dis, th.kind-code, th.kind-matricola) .sort-button { text-align: center; }
 .grid td.kind-email { color: #536770; }
-.grid td.kind-code, .grid td.kind-code .cell-editor { font-family: "DejaVu Sans Mono", ui-monospace, monospace; font-size: 13px; letter-spacing: 1px; }
-.cell-editor { padding: 2px 4px; margin: -3px -5px; border-radius: 3px; border-color: #21634f; min-width: 4em; width: calc(100% + 10px); }
+.grid td.kind-code, .grid td.kind-code .cell-editor, .grid td.kind-matricola, .grid td.kind-matricola .cell-editor { font-family: "DejaVu Sans Mono", ui-monospace, monospace; font-size: 13px; letter-spacing: 1px; }
+.cell-editor { padding: 2px 4px; margin: -3px -5px; border-radius: 3px; border-color: #21634f; min-width: 4em; width: calc(100% + 10px); text-align: inherit; }
 .column-header { position: relative; display: flex; align-items: center; }
-.sort-button { flex: 1; text-align: left; background: transparent; color: #172c35; padding: 10px 12px; font-size: 12px; font-weight: 700; }
+.sort-button { flex: 1; text-align: left; background: transparent; color: #172c35; padding: 8px 12px; font-size: 12px; font-weight: 700; }
 .column-header:hover .sort-button { background: #e9efed; }
 .column-header .menu { position: absolute; top: 50%; right: 2px; transform: translateY(-50%); }
 .column-header .menu-button { opacity: 0; background: #e9efed; border: 0; padding: 6px 8px; color: #536770; font-size: 16px; font-weight: 700; line-height: 1; }
