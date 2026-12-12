@@ -383,7 +383,7 @@ export default function TablePage({ courseId, tableId }: { courseId: string; tab
               <button type="button" className="sort-button" onClick={() => sortBy(column)} title="Ordina per questa colonna">
                 {column.name}{sort?.columnId === column.id ? (sort.descending ? ' ▼' : ' ▲') : ''}
               </button>
-              <Menu label="▾" title={`Opzioni della colonna ${column.name}`}>{close => <>
+              <Menu label="⋮" title={`Opzioni della colonna ${column.name}`}>{close => <>
                 <button type="button" role="menuitem" onClick={() => { close(); setDialog({ type: 'edit-column', column }); }}>{column.kind === 'GRADE' ? 'Rinomina e configura…' : 'Rinomina…'}</button>
                 <button type="button" role="menuitem" onClick={() => { close(); moveColumn(column, -1); }}>Sposta a sinistra</button>
                 <button type="button" role="menuitem" onClick={() => { close(); moveColumn(column, 1); }}>Sposta a destra</button>
