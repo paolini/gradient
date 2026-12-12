@@ -8,6 +8,8 @@ Il progetto è nella fase di definizione dei requisiti e sviluppo del primo prot
 
 Applicazione web per inserire e gestire i risultati di compitini, esami scritti e orali dei corsi universitari. L'obiettivo principale è rendere l'inserimento dei voti rapido e naturale come in un foglio di calcolo, mantenendo dati strutturati e calcoli configurabili. È previsto un utilizzo ridotto, con pochissimi utenti.
 
+Le date mostrate e stampate dall'applicazione usano il formato giorno.mese.anno senza zeri iniziali, per esempio 20.1.2027, e non gg/mm/aaaa, che è ambiguo (deciso il 12 dicembre 2026).
+
 ## Stato del prototipo
 
 Sono implementati:

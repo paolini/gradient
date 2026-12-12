@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, Response
 
 from gradient.auth import check_origin, require_user
-from gradient.cells import format_decimal
+from gradient.cells import format_date, format_decimal
 from gradient.exams import OPEN, PrintSheet, answer_key, copy_of, open_print_document, print_document
 from gradient.services import InputError, Store
 from gradient.answers_sheet import SheetOverflow, sheet_data
@@ -61,7 +61,7 @@ class Prepared:
 
 def prepare(course, data, paper: str, flip_back: bool = False) -> Prepared | JSONResponse:
     """Dati e frammenti del modello del compito, oppure l'errore da restituire."""
-    date = data.exam.date.strftime("%d/%m/%Y") if data.exam.date else ""
+    date = format_date(data.exam.date) if data.exam.date else ""
     heading = f"{course.name} · {course.academic_year}"
     titles = {item.id: item.title for item in data.exercises}
     exercises = [copy_of(item) for item in data.exercises]
@@ -192,7 +192,7 @@ async def exam_answers_qr(exam_id: str, request: Request, user=Depends(require_u
     url = request.app.state.settings.auth_base_url.rstrip("/") + f"/r/{data.exam.answers_token}"
     copies = {item.id: copy_of(item) for item in data.exercises}
     keys = [(code.code, answer_key(code.layout, copies)) for code in data.codes]
-    date = data.exam.date.strftime("%d/%m/%Y") if data.exam.date else ""
+    date = format_date(data.exam.date) if data.exam.date else ""
     try:
         document = sheet_data(f"{course.name} · {course.academic_year}", data.exam.title, date, url, keys)
     except SheetOverflow:

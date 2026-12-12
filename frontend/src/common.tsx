@@ -23,14 +23,17 @@ export function useList<T>(query: string, field: string, parent: string | null, 
   return state.key === key ? state : { items: [], loading: true, error: '' };
 }
 
+/** Data nel formato g.m.aaaa, senza zeri iniziali (20.1.2027): dd/mm/yyyy è ambiguo. */
 export function formatDate(value: string) {
   const [year, month, day] = value.split('-');
-  return `${day}/${month}/${year}`;
+  return `${Number(day)}.${Number(month)}.${year}`;
 }
 
 export function formatDateTime(value: string) {
-  // Il server memorizza l'ora UTC senza fuso.
-  return new Date(value.endsWith('Z') ? value : `${value}Z`).toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' });
+  // Il server memorizza l'ora UTC senza fuso: data come formatDate, ora locale hh:mm.
+  const moment = new Date(value.endsWith('Z') ? value : `${value}Z`);
+  const time = moment.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+  return `${moment.getDate()}.${moment.getMonth() + 1}.${moment.getFullYear()} ${time}`;
 }
 
 export const courseDetails = (course: Course) => [course.degreeProgram, course.academicYear].filter(Boolean).join(' · ');
