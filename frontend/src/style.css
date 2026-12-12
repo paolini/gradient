@@ -102,7 +102,9 @@ div.notice[role="status"] button { margin-left: 12px; padding: 5px 10px; }
 
 /* Pagina della tabella */
 .toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
-.toolbar .spacer, .selection-bar .spacer { flex: 1; }
+.toolbar .spacer, .selection-bar .spacer, .filter-bar .spacer, .dialog-actions .spacer { flex: 1; }
+.filter-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; padding: 8px 12px; background: #f6f1e4; border: 1px solid #d8c89c; border-radius: 10px; font-size: 14px; }
+.filter-text { font-family: inherit; }
 .selection-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; padding: 8px 12px; background: #eef4f2; border: 1px solid #b8c8c2; border-radius: 10px; font-size: 14px; }
 label.inline { flex-direction: row; align-items: center; gap: 8px; margin: 0; }
 label.inline select { width: auto; padding: 8px 10px; }
@@ -360,7 +362,10 @@ td.token-actions { text-align: right; }
 .formula-column { padding: 4px 10px; background: #eef4f2; border: 1px solid #b9d8c5; border-radius: 6px; font-size: 14px; }
 .formula-function { font-weight: 700; font-size: 14px; }
 .formula-number { max-width: 8em; }
-.formula-number.invalid { border-color: #c4502e; }
+.formula-number.invalid, .formula-text-value.invalid { border-color: #c4502e; }
+.formula-text-value { max-width: 14em; }
+.formula-bool { width: auto; }
+.formula-count { font-weight: 600; margin: 4px 0; }
 .formula-node .formula-actions { width: 2em; padding: 3px 0; appearance: none; background-image: none; text-align: center; border-color: transparent; background-color: transparent; color: #536770; font-weight: 700; cursor: pointer; }
 .formula-node .formula-actions:hover, .formula-node .formula-actions:focus { border-color: #b8c8c2; background-color: white; }
 .formula-add { align-self: flex-start; }

@@ -6,10 +6,14 @@ export type Cell = { columnId: string; display: string; flag: boolean | null; gr
 export type StudentRow = { id: string; tableId: string; matricola: string | null; firstName: string; lastName: string; email: string | null; dsa: boolean; dis: boolean; cells: Cell[] };
 export type ColumnKind = 'MATRICOLA' | 'LAST_NAME' | 'FIRST_NAME' | 'EMAIL' | 'DSA' | 'DIS' | 'FLAG' | 'GRADE' | 'NUMBER' | 'TEXT' | 'CODE';
 export type GradeScale = { maximum: string | null; allowAboveMaximum: boolean; allowNegative: boolean; passThreshold: string | null; modifiers: string[] };
-export type FormulaNode = { column: string | null; number: string | null; function: string | null; args: number[] };
+export type FormulaNode = { column: string | null; number: string | null; boolean: boolean | null; text: string | null; function: string | null; args: number[] };
 export type Formula = { root: number; nodes: FormulaNode[] };
-export type FormulaFunction = { key: string; label: string; description: string; minArgs: number; maxArgs: number | null; argLabels: string[] };
-export type FormulaPreview = { values: { rowId: string; display: string | null }[]; error: string | null };
+export type FormulaValueType = 'NUMBER' | 'BOOLEAN' | 'TEXT' | 'ANY' | 'SAME';
+export type FormulaFunction = {
+  key: string; label: string; description: string; minArgs: number; maxArgs: number | null; argLabels: string[];
+  argTypes: FormulaValueType[]; resultType: FormulaValueType;
+};
+export type FormulaPreview = { values: { rowId: string; display: string | null }[]; error: string | null; matchCount: number | null };
 export type TableColumn = { id: string; tableId: string; kind: ColumnKind; name: string; grade: GradeScale | null; formula: Formula | null };
 export type RowSort = { columnId: string; descending: boolean };
 export type ExerciseKind = 'CHOICE' | 'OPEN';
@@ -20,7 +24,10 @@ export type ExerciseRevision = { id: string; parentId: string | null; author: st
 export type ExerciseSummary = { id: string; title: string; kind: ExerciseKind; points: string | null; updatedAt: string; variantCount: number };
 export type TypstIssue = { field: string; message: string; line: number | null; column: number | null };
 export type TypstPreview = { pages: string[]; errors: TypstIssue[] };
-export type TableView = { id: string | null; name: string; active: boolean; columnOrder: string[]; hiddenColumns: string[]; uncoloredColumns: string[]; rowSort: RowSort[] };
+export type TableView = {
+  id: string | null; name: string; active: boolean; columnOrder: string[]; hiddenColumns: string[]; uncoloredColumns: string[]; rowSort: RowSort[];
+  filter: Formula | null; matchingRows: string[] | null;
+};
 export type CsvMapping = { matricola: number | null; lastName: number | null; firstName: number | null; email: number | null; dsa: number | null; dis: number | null };
 export type CsvIssue = { row: number | null; field: string; message: string };
 export type CsvPreview = { headers: string[]; mapping: CsvMapping; totalRows: number; rows: Omit<StudentRow, 'id' | 'tableId'>[]; errors: CsvIssue[]; warnings: CsvIssue[]; delimiter: string; headerRow: number };
@@ -68,8 +75,8 @@ export async function graphql<T>(query: string, variables: Record<string, unknow
 }
 
 const ROW = 'id tableId matricola firstName lastName email dsa dis cells { columnId display flag gradeBase gradeModifier text }';
-const COLUMN = 'id tableId kind name grade { maximum allowAboveMaximum allowNegative passThreshold modifiers } formula { root nodes { column number function args } }';
-const VIEW = 'id name active columnOrder hiddenColumns uncoloredColumns rowSort { columnId descending }';
+const COLUMN = 'id tableId kind name grade { maximum allowAboveMaximum allowNegative passThreshold modifiers } formula { root nodes { column number boolean text function args } }';
+const VIEW = 'id name active columnOrder hiddenColumns uncoloredColumns rowSort { columnId descending } filter { root nodes { column number boolean text function args } } matchingRows';
 const API_TOKEN = 'id name readOnly createdAt expiresAt lastUsedAt';
 const SCAN = 'id examId filename status tableId pagesTotal pagesDone error createdAt sheetCount reviewCount errorCount';
 const SCAN_SHEET = 'id page code status answersToReview studentToConfirm readAnswers reviewedAnswers answers key score lastName firstName matricola personal warnings error questions { status levels } student { rowId matricola lastName firstName } studentMatch matchMargin handwriting { lastName firstName matricola } newStudent { matricola lastName firstName } studentUpdate { matricola lastName firstName }';
@@ -136,8 +143,8 @@ export const operations = {
   scanSheetHeaderImage: 'query ScanSheetHeaderImage($id: ID!) { scanSheetHeaderImage(id: $id) }',
   scanRecordPreview: 'query ScanRecordPreview($scanId: ID!, $columns: [ScanRecordColumnInput!]) { scanRecordPreview(scanId: $scanId, columns: $columns) { tableId columns { field label kind columnId newName } entries { sheetId page code rowId matricola lastName firstName studentChanges { field current value } values { field value current status } } skipped { sheetId page code reason } } }',
   recordColumns: 'query RecordColumns($tableId: ID!) { tableColumns(tableId: $tableId) { id name kind formula { root } } }',
-  formulaFunctions: '{ formulaFunctions { key label description minArgs maxArgs argLabels } }',
-  formulaPreview: 'query FormulaPreview($tableId: ID!, $formula: FormulaInput!, $rowIds: [ID!]!, $columnId: ID) { formulaPreview(tableId: $tableId, formula: $formula, rowIds: $rowIds, columnId: $columnId) { values { rowId display } error } }',
+  formulaFunctions: '{ formulaFunctions { key label description minArgs maxArgs argLabels argTypes resultType } }',
+  formulaPreview: 'query FormulaPreview($tableId: ID!, $formula: FormulaInput!, $rowIds: [ID!]!, $columnId: ID, $type: FormulaValueType!) { formulaPreview(tableId: $tableId, formula: $formula, rowIds: $rowIds, columnId: $columnId, type: $type) { values { rowId display } error matchCount } }',
   recordScanResults: 'mutation RecordScanResults($input: RecordScanResultsInput!) { recordScanResults(input: $input) { summary { written overwritten kept addedStudents createdColumns skipped updatedStudents } errors { field code message } } }',
   scanStudents: 'query ScanStudents($tableId: ID!) { studentRows(tableId: $tableId) { id matricola lastName firstName } }',
   assignScanSheetStudent: `mutation AssignScanSheetStudent($input: AssignScanSheetStudentInput!) { assignScanSheetStudent(input: $input) { scan { ${SCAN} sheets { ${SCAN_SHEET} } } errors { field code message } } }`,

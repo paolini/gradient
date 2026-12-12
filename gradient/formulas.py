@@ -1,28 +1,44 @@
-"""Colonne calcolate: alberi di valutazione, validazione e calcolo.
+"""Formule: colonne calcolate e filtri delle viste, come alberi di valutazione tipizzati.
 
-Una formula è un albero memorizzato nella configurazione della colonna (`config["formula"]`), con
-tre tipi di nodo:
+Una formula è un albero memorizzato nella configurazione della colonna (`config["formula"]`) o nel
+filtro di una vista (`table_views.row_filter`), con questi nodi:
 
-    {"col": id della colonna}   valore di una colonna voto o numero della stessa riga
-    {"num": "7.5"}              numero decimale
-    {"fn": chiave, "args": [...]} funzione del catalogo
+    {"col": id della colonna}      valore di una colonna della stessa riga
+    {"num": "7.5"}                 numero decimale
+    {"bool": true}                 sì o no
+    {"text": "B"}                  testo
+    {"fn": chiave, "args": [...]}  funzione del catalogo
 
-I riferimenti alle colonne sono identificativi, così rinominare una colonna non cambia le formule.
-Il calcolo avviene sul server a ogni lettura, con frazioni esatte (7+ vale esattamente 22/3), e i
-risultati non si memorizzano. Un valore mancante rende mancante il risultato di qualunque funzione
-che lo riceve; anche la divisione per zero dà un risultato mancante (in futuro potrebbe diventare
-un valore «errore» distinto)."""
+Ogni nodo ha un tipo: numero (voto, numero), sì/no (flag, DSA, DIS) o testo (testo, codice,
+anagrafica). Il catalogo dichiara il tipo degli argomenti e del risultato, e la validazione li
+controlla. I riferimenti alle colonne sono identificativi, così rinominare una colonna non cambia le
+formule. Il calcolo avviene sul server a ogni lettura, con frazioni esatte (7+ vale esattamente 22/3),
+e i risultati non si memorizzano. Un valore vuoto rende vuoto il risultato di qualunque funzione che
+lo riceve, salvo «È vuoto», e «Se» valuta soltanto il ramo scelto; anche la divisione per zero dà un risultato vuoto (in futuro potrebbe
+diventare un valore «errore» distinto). Un filtro mostra una riga soltanto se la formula dà sì."""
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from fractions import Fraction
 
-from gradient.cells import NUMBER_KINDS, parse_decimal, CellError
+from gradient.cells import BUILTIN_KINDS, CellError, parse_decimal
+
+NUMBER, BOOLEAN, TEXT = "number", "boolean", "text"
+ANY, SAME = "any", "same"  # nei parametri: qualunque tipo; lo stesso tipo del risultato
+TYPES = (NUMBER, BOOLEAN, TEXT)
+COLUMN_TYPES = {
+    "grade": NUMBER, "number": NUMBER,
+    "flag": BOOLEAN, "dsa": BOOLEAN, "dis": BOOLEAN,
+    "text": TEXT, "code": TEXT, "matricola": TEXT, "last_name": TEXT, "first_name": TEXT, "email": TEXT,
+}
+# Tipi di colonna che possono essere calcolati, con il tipo della formula.
+COMPUTED_KINDS = {"grade": NUMBER, "number": NUMBER, "flag": BOOLEAN}
 
 # Valore nei calcoli dei modificatori dei voti; per ora fisso per tutte le colonne voto.
 MODIFIER_VALUES = {"": Fraction(0), "+": Fraction(1, 3), "-": Fraction(-1, 3), "L": Fraction(0)}
 MAX_NODES = 200
 MAX_DEPTH = 30
 MAX_ROUND_DECIMALS = 6
+MAX_TEXT = 200
 DISPLAY_DECIMALS = 2
 VALUE_DECIMALS = 12
 
@@ -34,19 +50,41 @@ class FormulaFunction:
     description: str
     min_args: int
     max_args: int | None  # None: quanti se ne vuole
+    arg_types: tuple[str, ...]  # uno per argomento; con max_args None un solo tipo per tutti
+    result: str
     arg_labels: tuple[str, ...] = ()
+
+    def arg_type(self, index: int) -> str:
+        return self.arg_types[0] if self.max_args is None else self.arg_types[index]
+
+
+def compare(key: str, label: str, description: str) -> FormulaFunction:
+    return FormulaFunction(key, label, description, 2, 2, (NUMBER, NUMBER), BOOLEAN)
 
 
 FUNCTIONS = (
-    FormulaFunction("sum", "Somma", "Somma dei valori.", 2, None),
-    FormulaFunction("product", "Prodotto", "Prodotto dei valori.", 2, None),
-    FormulaFunction("mean", "Media", "Media aritmetica dei valori.", 2, None),
-    FormulaFunction("min", "Minimo", "Il più piccolo dei valori.", 2, None),
-    FormulaFunction("max", "Massimo", "Il più grande dei valori.", 2, None),
-    FormulaFunction("neg", "Opposto", "Il valore cambiato di segno: per sottrarre, sommare l'opposto.", 1, 1, ("valore",)),
-    FormulaFunction("inv", "Reciproco", "1 diviso il valore: per dividere, moltiplicare per il reciproco. Il reciproco di zero è vuoto.", 1, 1, ("valore",)),
-    FormulaFunction("round", "Arrotonda", "Arrotonda al numero di decimali indicato; da ,5 in su verso l'alto (lontano dallo zero per i negativi).", 2, 2, ("valore", "decimali")),
-    FormulaFunction("rescale", "Riscala", "Riporta il valore da una scala a un'altra: valore × a massimo / da massimo.", 3, 3, ("valore", "da massimo", "a massimo")),
+    FormulaFunction("sum", "Somma", "Somma dei valori.", 2, None, (NUMBER,), NUMBER),
+    FormulaFunction("product", "Prodotto", "Prodotto dei valori.", 2, None, (NUMBER,), NUMBER),
+    FormulaFunction("mean", "Media", "Media aritmetica dei valori.", 2, None, (NUMBER,), NUMBER),
+    FormulaFunction("min", "Minimo", "Il più piccolo dei valori.", 2, None, (NUMBER,), NUMBER),
+    FormulaFunction("max", "Massimo", "Il più grande dei valori.", 2, None, (NUMBER,), NUMBER),
+    FormulaFunction("neg", "Opposto", "Il valore cambiato di segno: per sottrarre, sommare l'opposto.", 1, 1, (NUMBER,), NUMBER, ("valore",)),
+    FormulaFunction("inv", "Reciproco", "1 diviso il valore: per dividere, moltiplicare per il reciproco. Il reciproco di zero è vuoto.", 1, 1, (NUMBER,), NUMBER, ("valore",)),
+    FormulaFunction("round", "Arrotonda", "Arrotonda al numero di decimali indicato; da ,5 in su verso l'alto (lontano dallo zero per i negativi).", 2, 2, (NUMBER, NUMBER), NUMBER, ("valore", "decimali")),
+    FormulaFunction("rescale", "Riscala", "Riporta il valore da una scala a un'altra: valore × a massimo / da massimo.", 3, 3, (NUMBER, NUMBER, NUMBER), NUMBER, ("valore", "da massimo", "a massimo")),
+    compare("eq", "Uguale (=)", "Sì se i due numeri sono uguali."),
+    compare("ne", "Diverso (≠)", "Sì se i due numeri sono diversi."),
+    compare("lt", "Minore (<)", "Sì se il primo numero è minore del secondo."),
+    compare("le", "Minore o uguale (≤)", "Sì se il primo numero è minore o uguale al secondo."),
+    compare("gt", "Maggiore (>)", "Sì se il primo numero è maggiore del secondo."),
+    compare("ge", "Maggiore o uguale (≥)", "Sì se il primo numero è maggiore o uguale al secondo."),
+    FormulaFunction("text_eq", "Testo uguale", "Sì se i due testi sono uguali, senza distinguere maiuscole e minuscole né spazi ai bordi.", 2, 2, (TEXT, TEXT), BOOLEAN),
+    FormulaFunction("contains", "Contiene", "Sì se il primo testo contiene il secondo, senza distinguere maiuscole e minuscole.", 2, 2, (TEXT, TEXT), BOOLEAN, ("testo", "cerca")),
+    FormulaFunction("and", "E", "Sì se tutte le condizioni sono sì.", 2, None, (BOOLEAN,), BOOLEAN),
+    FormulaFunction("or", "O", "Sì se almeno una condizione è sì.", 2, None, (BOOLEAN,), BOOLEAN),
+    FormulaFunction("not", "Non", "Sì se la condizione è no, e viceversa.", 1, 1, (BOOLEAN,), BOOLEAN, ("condizione",)),
+    FormulaFunction("is_empty", "È vuoto", "Sì se il valore è vuoto. È l'unica funzione che non dà mai un risultato vuoto.", 1, 1, (ANY,), BOOLEAN, ("valore",)),
+    FormulaFunction("if", "Se", "Il secondo valore se la condizione è sì, il terzo se è no.", 3, 3, (BOOLEAN, SAME, SAME), SAME, ("condizione", "allora", "altrimenti")),
 )
 CATALOG = {function.key: function for function in FUNCTIONS}
 
@@ -63,6 +101,8 @@ class FlatNode:
     number: str | None = None
     function: str | None = None
     args: tuple[int, ...] = ()
+    boolean: bool | None = None
+    text: str | None = None
 
 
 def from_flat(root: int, nodes: list[FlatNode]) -> dict:
@@ -80,12 +120,16 @@ def from_flat(root: int, nodes: list[FlatNode]) -> dict:
             raise FormulaError(f"La formula può avere al massimo {MAX_DEPTH} livelli.")
         used.add(index)
         node = nodes[index]
-        if sum(value is not None for value in (node.column, node.number, node.function)) != 1:
-            raise FormulaError("Ogni elemento della formula deve essere una colonna, un numero o una funzione.")
+        if sum(value is not None for value in (node.column, node.number, node.function, node.boolean, node.text)) != 1:
+            raise FormulaError("Ogni elemento della formula deve essere una colonna, un valore o una funzione.")
         if node.column is not None:
             return {"col": node.column}
         if node.number is not None:
             return {"num": node.number}
+        if node.boolean is not None:
+            return {"bool": node.boolean}
+        if node.text is not None:
+            return {"text": node.text}
         return {"fn": node.function, "args": [build(arg, depth + 1) for arg in node.args]}
 
     tree = build(root, 0)
@@ -104,6 +148,10 @@ def to_flat(tree: dict) -> tuple[int, list[FlatNode]]:
             nodes[index] = FlatNode(column=node["col"])
         elif "num" in node:
             nodes[index] = FlatNode(number=node["num"])
+        elif "bool" in node:
+            nodes[index] = FlatNode(boolean=node["bool"])
+        elif "text" in node:
+            nodes[index] = FlatNode(text=node["text"])
         else:
             nodes[index] = FlatNode(function=node["fn"], args=tuple(add(arg) for arg in node["args"]))
         return index
@@ -124,46 +172,81 @@ def formula_of(column) -> dict | None:
     return (column.config or {}).get("formula") if column.config else None
 
 
-def validate(tree: dict, column_id: str | None, columns: list, names: dict[str, str] | None = None) -> dict:
-    """Controlla l'albero rispetto alle colonne della tabella e lo restituisce normalizzato
-    (numeri in forma canonica). column_id è la colonna della formula (None se nuova)."""
+TYPE_NAMES = {NUMBER: "un numero", BOOLEAN: "un sì/no", TEXT: "un testo"}
+
+
+def validate(tree: dict, column_id: str | None, columns: list, expected: str) -> dict:
+    """Controlla l'albero rispetto alle colonne della tabella e al tipo atteso del risultato, e lo
+    restituisce normalizzato (numeri in forma canonica). column_id è la colonna della formula (None
+    se nuova, o per un filtro)."""
     by_id = {column.id: column for column in columns}
 
-    def check(node: dict) -> dict:
+    def check(node: dict, wanted: str) -> tuple[dict, str]:
+        """wanted: tipo atteso (ANY se qualunque). Restituisce il nodo normalizzato e il suo tipo."""
         if "col" in node:
             column = by_id.get(node["col"])
             if column is None:
                 raise FormulaError("La formula usa una colonna che non appartiene alla tabella.")
-            if column.kind not in NUMBER_KINDS:
-                raise FormulaError(f"La colonna «{column.name}» non è un voto né un numero.")
             if column.id == column_id:
                 raise FormulaError("Una colonna calcolata non può usare sé stessa.")
-            return {"col": column.id}
-        if "num" in node:
+            kind = COLUMN_TYPES.get(column.kind)
+            if kind is None:
+                raise FormulaError(f"La colonna «{column.name}» non si può usare nelle formule.")
+            if wanted not in (ANY, kind):
+                raise FormulaError(f"La colonna «{column.name}» contiene {TYPE_NAMES[kind]}: qui serve {TYPE_NAMES[wanted]}.")
+            normalized, found = {"col": column.id}, kind
+        elif "num" in node:
             try:
                 number = parse_decimal(str(node["num"]), "Il numero")
             except CellError as error:
                 raise FormulaError(str(error)) from None
-            return {"num": str(number)}
+            normalized, found = {"num": str(number)}, NUMBER
+        elif "bool" in node:
+            if not isinstance(node["bool"], bool):
+                raise FormulaError("Valore sì/no non valido.")
+            normalized, found = {"bool": node["bool"]}, BOOLEAN
+        elif "text" in node:
+            value = str(node["text"]).strip()
+            if not value or len(value) > MAX_TEXT:
+                raise FormulaError(f"I testi nelle formule devono avere da 1 a {MAX_TEXT} caratteri.")
+            normalized, found = {"text": value}, TEXT
+        else:
+            normalized, found = check_function(node, wanted)
+        if wanted not in (ANY, found):
+            raise FormulaError(f"Qui serve {TYPE_NAMES[wanted]}, non {TYPE_NAMES[found]}.")
+        return normalized, found
+
+    def check_function(node: dict, wanted: str) -> tuple[dict, str]:
         function = CATALOG.get(node.get("fn"))
         if function is None:
             raise FormulaError("Funzione sconosciuta nella formula.")
         args = node.get("args") or []
         if len(args) < function.min_args or (function.max_args is not None and len(args) > function.max_args):
             raise FormulaError(f"{function.label}: numero di argomenti non valido.")
-        checked = [check(arg) for arg in args]
+        same = wanted if function.result == SAME else None
+        checked = []
+        for index, arg in enumerate(args):
+            kind = function.arg_type(index)
+            if kind == SAME:
+                # Il tipo comune degli argomenti «same» è quello atteso dal risultato o, se qualunque, quello del primo.
+                normalized, found = check(arg, same or ANY)
+                same = same if same not in (None, ANY) else found
+            else:
+                normalized, found = check(arg, kind)
+            checked.append(normalized)
         if function.key == "round":
             decimals = checked[1]
             if "num" not in decimals or Decimal(decimals["num"]) != Decimal(decimals["num"]).to_integral_value() \
                     or not 0 <= int(Decimal(decimals["num"])) <= MAX_ROUND_DECIMALS:
                 raise FormulaError(f"Arrotonda: i decimali devono essere un numero intero da 0 a {MAX_ROUND_DECIMALS}.")
             checked[1] = {"num": str(int(Decimal(decimals["num"])))}
-        return {"fn": function.key, "args": checked}
+        result = same if function.result == SAME else function.result
+        return {"fn": function.key, "args": checked}, result
 
-    tree = check(tree)
+    tree, _ = check(tree, expected)
     # Cicli: la nuova formula insieme a quelle delle altre colonne calcolate.
-    graph = {column.id: references(formula) for column in columns if (formula := formula_of(column)) and column.id != column_id}
     if column_id is not None:
+        graph = {column.id: references(formula) for column in columns if (formula := formula_of(column)) and column.id != column_id}
         graph[column_id] = references(tree)
         if column_id in reachable(graph, references(tree)):
             raise FormulaError("La formula forma un ciclo: usa una colonna che dipende da questa.")
@@ -189,9 +272,22 @@ def dependents(column_id: str, columns: list) -> list:
 
 # Calcolo.
 
-def cell_value(cell) -> Fraction | None:
-    """Valore nei calcoli di una cella voto o numero (None se vuota)."""
-    if cell is None or cell.grade_base is None:
+def cell_value(column, cell, row):
+    """Valore nei calcoli di una colonna non calcolata nella riga (None se vuoto)."""
+    if column.kind in BUILTIN_KINDS:
+        if row is None:
+            return None
+        value = getattr(row, column.kind)
+        if column.kind in ("dsa", "dis"):
+            return bool(value)  # vuoto significa no
+        return value.strip() or None if isinstance(value, str) else None
+    if cell is None:
+        return None
+    if column.kind == "flag":
+        return cell.flag
+    if column.kind in ("text", "code"):
+        return cell.text_value or None
+    if cell.grade_base is None:
         return None
     return Fraction(cell.grade_base) + MODIFIER_VALUES.get(cell.grade_modifier or "", Fraction(0))
 
@@ -205,12 +301,26 @@ def round_half_up(value: Fraction, decimals: int) -> Fraction:
     return Fraction(whole if value >= 0 else -whole, scale)
 
 
-def evaluate(tree: dict, value_of) -> Fraction | None:
+def fold(text: str) -> str:
+    return text.strip().casefold()
+
+
+def evaluate(tree: dict, value_of):
     """value_of(column_id) restituisce il valore di una colonna nella riga (None se vuoto)."""
     if "col" in tree:
         return value_of(tree["col"])
     if "num" in tree:
         return Fraction(Decimal(tree["num"]))
+    if "bool" in tree:
+        return tree["bool"]
+    if "text" in tree:
+        return tree["text"]
+    if tree["fn"] == "is_empty":
+        return evaluate(tree["args"][0], value_of) is None
+    if tree["fn"] == "if":
+        # Si valuta soltanto il ramo scelto: così Se(È vuoto(x); …; …) può gestire i valori vuoti.
+        condition = evaluate(tree["args"][0], value_of)
+        return None if condition is None else evaluate(tree["args"][1 if condition else 2], value_of)
     args = [evaluate(arg, value_of) for arg in tree["args"]]
     if any(arg is None for arg in args):
         return None
@@ -236,26 +346,64 @@ def evaluate(tree: dict, value_of) -> Fraction | None:
             return round_half_up(args[0], int(args[1]))
         case "rescale":
             return None if args[1] == 0 else args[0] * args[2] / args[1]
+        case "eq":
+            return args[0] == args[1]
+        case "ne":
+            return args[0] != args[1]
+        case "lt":
+            return args[0] < args[1]
+        case "le":
+            return args[0] <= args[1]
+        case "gt":
+            return args[0] > args[1]
+        case "ge":
+            return args[0] >= args[1]
+        case "text_eq":
+            return fold(args[0]) == fold(args[1])
+        case "contains":
+            return fold(args[1]) in fold(args[0])
+        case "and":
+            return all(args)
+        case "or":
+            return any(args)
+        case "not":
+            return not args[0]
     raise FormulaError("Funzione sconosciuta nella formula.")
 
 
-def row_values(columns: list, cells: list) -> dict[str, Fraction]:
-    """Valori delle colonne calcolate in una riga (soltanto quelli non vuoti)."""
-    by_column = {cell.column_id: cell for cell in cells}
-    formulas = {column.id: formula for column in columns if (formula := formula_of(column))}
-    results: dict[str, Fraction | None] = {}
+class RowContext:
+    """Valori delle colonne in una riga, con le colonne calcolate valutate una volta sola."""
 
-    def value_of(column_id: str) -> Fraction | None:
-        if column_id in formulas:
-            if column_id not in results:
-                results[column_id] = None  # protezione da cicli, che la validazione già esclude
-                results[column_id] = evaluate(formulas[column_id], value_of)
-            return results[column_id]
-        return cell_value(by_column.get(column_id))
+    def __init__(self, columns: list, cells: list, row=None, extra: dict[str, dict] | None = None):
+        self.by_id = {column.id: column for column in columns}
+        self.cells = {cell.column_id: cell for cell in cells}
+        self.row = row
+        self.formulas = {column.id: formula for column in columns if (formula := formula_of(column))}
+        self.formulas.update(extra or {})
+        self.results: dict = {}
 
-    for column_id in formulas:
-        value_of(column_id)
-    return {column_id: value for column_id, value in results.items() if value is not None}
+    def value(self, column_id: str):
+        if column_id in self.formulas:
+            if column_id not in self.results:
+                self.results[column_id] = None  # protezione da cicli, che la validazione già esclude
+                self.results[column_id] = evaluate(self.formulas[column_id], self.value)
+            return self.results[column_id]
+        column = self.by_id.get(column_id)
+        return None if column is None else cell_value(column, self.cells.get(column_id), self.row)
+
+
+def row_values(columns: list, cells: list, row=None, extra: dict[str, dict] | None = None) -> dict:
+    """Valori delle colonne calcolate in una riga (soltanto quelli non vuoti); extra aggiunge formule
+    provvisorie con un proprio identificativo, per l'anteprima."""
+    context = RowContext(columns, cells, row, extra)
+    for column_id in context.formulas:
+        context.value(column_id)
+    return {column_id: value for column_id, value in context.results.items() if value is not None}
+
+
+def matches(tree: dict, columns: list, cells: list, row) -> bool:
+    """Una riga soddisfa il filtro soltanto se la formula dà sì: vuoto e no la escludono."""
+    return evaluate(tree, RowContext(columns, cells, row).value) is True
 
 
 def to_decimal(value: Fraction, decimals: int) -> Decimal:
@@ -278,6 +426,10 @@ def value_text(value: Fraction) -> str:
     return plain(to_decimal(value, VALUE_DECIMALS))
 
 
-def display_text(value: Fraction) -> str:
-    """Valore mostrato: al massimo due decimali, con la virgola. Soltanto visualizzazione."""
+def display_text(value) -> str:
+    """Valore mostrato: numeri con al massimo due decimali e la virgola, sì/no, testo."""
+    if isinstance(value, bool):
+        return "sì" if value else "no"
+    if isinstance(value, str):
+        return value
     return plain(to_decimal(value, DISPLAY_DECIMALS)).replace(".", ",")

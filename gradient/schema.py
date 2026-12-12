@@ -110,10 +110,21 @@ class TableColumn:
     formula: "Formula | None" = strawberry.field(description="Albero di valutazione delle colonne calcolate, in sola lettura nella griglia.")
 
 
-@strawberry.type(description="Elemento di una formula: una colonna, un numero oppure una funzione con i suoi argomenti.")
+@strawberry.enum(description="Tipo di un valore nelle formule; ANY e SAME soltanto nei parametri delle funzioni (qualunque tipo; lo stesso tipo del risultato).")
+class FormulaValueType(Enum):
+    NUMBER = "number"
+    BOOLEAN = "boolean"
+    TEXT = "text"
+    ANY = "any"
+    SAME = "same"
+
+
+@strawberry.type(description="Elemento di una formula: una colonna, un valore (numero, sì/no, testo) oppure una funzione con i suoi argomenti.")
 class FormulaNode:
     column: strawberry.ID | None
     number: str | None = strawberry.field(description="Numero decimale con il punto.")
+    boolean: bool | None
+    text: str | None
     function: str | None = strawberry.field(description="Chiave di una funzione di formulaFunctions.")
     args: list[int] = strawberry.field(description="Argomenti della funzione: indici in Formula.nodes.")
 
@@ -128,6 +139,8 @@ class Formula:
 class FormulaNodeInput:
     column: strawberry.ID | None = None
     number: str | None = None
+    boolean: bool | None = None
+    text: str | None = None
     function: str | None = None
     args: list[int] = strawberry.field(default_factory=list)
 
@@ -146,6 +159,8 @@ class FormulaFunction:
     min_args: int
     max_args: int | None = strawberry.field(description="Assente se la funzione accetta quanti argomenti si vuole.")
     arg_labels: list[str] = strawberry.field(description="Nomi degli argomenti per le funzioni con argomenti fissi.")
+    arg_types: list[FormulaValueType] = strawberry.field(description="Tipo di ogni argomento; con argomenti a piacere un solo tipo per tutti.")
+    result_type: FormulaValueType
 
 
 @strawberry.type
@@ -158,6 +173,7 @@ class FormulaPreviewValue:
 class FormulaPreview:
     values: list[FormulaPreviewValue]
     error: str | None = strawberry.field(description="Formula non valida: il motivo.")
+    match_count: int | None = strawberry.field(default=None, description="Per le formule sì/no: righe della tabella in cui dà sì.")
 
 
 @strawberry.type
@@ -198,6 +214,8 @@ class TableView:
     hidden_columns: list[strawberry.ID]
     row_sort: list[RowSort]
     uncolored_columns: list[strawberry.ID] = strawberry.field(description="Colonne voto in cui la vista non colora i voti secondo sufficienza e massimo.")
+    filter: Formula | None = strawberry.field(description="Filtro delle righe: formula sì/no; si mostrano le righe in cui dà sì.")
+    matching_rows: list[strawberry.ID] | None = strawberry.field(description="Righe che soddisfano il filtro, calcolate dal server alla lettura; assente senza filtro.")
 
 
 def course_type(row):
@@ -210,8 +228,9 @@ def table_type(row):
 
 def cell_type(cell):
     if isinstance(cell, ComputedCell):
-        return Cell(column_id=strawberry.ID(cell.column_id), display=formulas.display_text(cell.value), flag=None,
-                    grade_base=formulas.value_text(cell.value), grade_modifier="", text=None)
+        boolean = isinstance(cell.value, bool)
+        return Cell(column_id=strawberry.ID(cell.column_id), display=formulas.display_text(cell.value), flag=cell.value if boolean else None,
+                    grade_base=None if boolean else formulas.value_text(cell.value), grade_modifier="", text=None)
     if cell.flag is not None:
         display = format_flag(cell.flag)
     elif cell.grade_base is not None:
@@ -245,11 +264,7 @@ def column_type(column):
             modifiers=scale.modifiers,
         )
     tree = formulas.formula_of(column)
-    formula = None
-    if tree:
-        root, nodes = formulas.to_flat(tree)
-        formula = Formula(root=root, nodes=[FormulaNode(column=strawberry.ID(node.column) if node.column else None, number=node.number,
-                                                        function=node.function, args=list(node.args)) for node in nodes])
+    formula = formula_type(tree) if tree else None
     return TableColumn(id=strawberry.ID(column.id), table_id=strawberry.ID(column.table_id), kind=ColumnKind(column.kind), name=column.name,
                        grade=grade, formula=formula)
 
@@ -264,11 +279,24 @@ async def update_column(store, input: "UpdateColumnInput"):
                                      formula_data(input.formula))
 
 
+async def save_view(store, input: "SaveViewInput"):
+    sort = [{"column": str(item.column_id), "descending": item.descending} for item in input.row_sort]
+    return await store.save_view(str(input.table_id), str(input.view_id) if input.view_id else None, input.name, [str(item) for item in input.column_order],
+                                 [str(item) for item in input.hidden_columns], sort, [str(item) for item in input.uncolored_columns], formula_data(input.filter))
+
+
+def formula_type(tree: dict) -> Formula:
+    root, nodes = formulas.to_flat(tree)
+    return Formula(root=root, nodes=[FormulaNode(column=strawberry.ID(node.column) if node.column else None, number=node.number, boolean=node.boolean,
+                                                 text=node.text, function=node.function, args=list(node.args)) for node in nodes])
+
+
 def formula_data(formula: "FormulaInput | None") -> dict | None:
     """Albero dalla lista piatta del contratto; la struttura sbagliata diventa un errore di input."""
     if formula is None:
         return None
-    nodes = [formulas.FlatNode(str(node.column) if node.column is not None else None, node.number, node.function, tuple(node.args)) for node in formula.nodes]
+    nodes = [formulas.FlatNode(str(node.column) if node.column is not None else None, node.number, node.function, tuple(node.args), node.boolean, node.text)
+             for node in formula.nodes]
     try:
         return formulas.from_flat(formula.root, nodes)
     except formulas.FormulaError as error:
@@ -282,6 +310,8 @@ def view_type(view):
         hidden_columns=[strawberry.ID(item) for item in view.hidden_columns],
         row_sort=[RowSort(column_id=strawberry.ID(item["column"]), descending=item["descending"]) for item in view.row_sort],
         uncolored_columns=[strawberry.ID(item) for item in view.uncolored_columns],
+        filter=formula_type(view.row_filter) if view.row_filter else None,
+        matching_rows=None if view.matching_rows is None else [strawberry.ID(item) for item in view.matching_rows],
     )
 
 
@@ -418,6 +448,7 @@ class SaveViewInput:
     hidden_columns: list[strawberry.ID]
     row_sort: list[RowSortInput]
     uncolored_columns: list[strawberry.ID] = strawberry.field(default_factory=list, description="Colonne voto senza colori.")
+    filter: FormulaInput | None = strawberry.field(default=None, description="Filtro delle righe (formula sì/no); assente per nessun filtro.")
 
 
 @strawberry.input
@@ -1381,20 +1412,24 @@ class Query:
     @strawberry.field(description="Funzioni disponibili nelle colonne calcolate. Un valore vuoto rende vuoto il risultato di ogni funzione.")
     def formula_functions(self) -> list[FormulaFunction]:
         return [FormulaFunction(key=item.key, label=item.label, description=item.description, min_args=item.min_args,
-                                max_args=item.max_args, arg_labels=list(item.arg_labels)) for item in formulas.FUNCTIONS]
+                                max_args=item.max_args, arg_labels=list(item.arg_labels), arg_types=[FormulaValueType(kind) for kind in item.arg_types],
+                                result_type=FormulaValueType(item.result)) for item in formulas.FUNCTIONS]
 
-    @strawberry.field(description="Valori che una formula darebbe nelle righe indicate (al massimo 20), senza salvarla. columnId: la colonna che si sta modificando.")
+    @strawberry.field(description="Valori che una formula darebbe nelle righe indicate (al massimo 20), senza salvarla. columnId: la colonna che si sta "
+                                  "modificando; type: tipo del risultato (NUMBER, BOOLEAN o TEXT).")
     async def formula_preview(self, info: Info, table_id: strawberry.ID, formula: FormulaInput, row_ids: list[strawberry.ID],
-                              column_id: strawberry.ID | None = None) -> FormulaPreview:
+                              column_id: strawberry.ID | None = None, type: FormulaValueType = FormulaValueType.NUMBER) -> FormulaPreview:
+        if type.value not in formulas.TYPES:
+            return FormulaPreview(values=[], error="Tipo del risultato non valido.")
         try:
-            values = await info.context["store"].formula_preview(str(table_id), str(column_id) if column_id else None, formula_data(formula),
-                                                                 [str(item) for item in row_ids])
+            values, count = await info.context["store"].formula_preview(str(table_id), str(column_id) if column_id else None, formula_data(formula),
+                                                                        [str(item) for item in row_ids], type.value)
         except InputError as error:
             if error.field != "formula":
                 raise
             return FormulaPreview(values=[], error=str(error))
         return FormulaPreview(values=[FormulaPreviewValue(row_id=strawberry.ID(row_id), display=None if value is None else formulas.display_text(value))
-                                      for row_id, value in values], error=None)
+                                      for row_id, value in values], error=None, match_count=count)
 
     @strawberry.field(description="Esercizi dell'archivio personale o, con courseId, del corso, dal più recente; la ricerca considera titolo, testi e risposte.")
     async def exercises(self, info: Info, search: str | None = None, kind: ExerciseKind | None = None,
@@ -1582,10 +1617,7 @@ class Mutation:
 
     @strawberry.mutation
     async def save_table_view(self, info: Info, input: SaveViewInput) -> ViewResult:
-        sort = [{"column": str(item.column_id), "descending": item.descending} for item in input.row_sort]
-        operation = info.context["store"].save_view(str(input.table_id), str(input.view_id) if input.view_id else None, input.name, [str(item) for item in input.column_order], [str(item) for item in input.hidden_columns], sort,
-                                                     [str(item) for item in input.uncolored_columns])
-        return await mutate(operation, ViewResult, "view", view_type)
+        return await mutate(save_view(info.context["store"], input), ViewResult, "view", view_type)
 
     @strawberry.mutation
     async def save_exercise(self, info: Info, input: SaveExerciseInput) -> ExerciseResult:

@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { graphql, operations } from './api';
-import type { Formula, FormulaFunction, FormulaPreview, StudentRow, TableColumn } from './api';
-import { isNumberKind } from './columns';
+import type { ColumnKind, Formula, FormulaFunction, FormulaPreview, FormulaValueType, StudentRow, TableColumn } from './api';
 import { message } from './common';
 
 /** Albero della formula nell'editor: a differenza di quello salvato ammette caselle vuote. */
@@ -9,17 +8,31 @@ export type FormulaTree =
   | { t: 'empty' }
   | { t: 'col'; id: string }
   | { t: 'num'; text: string }
+  | { t: 'bool'; value: boolean }
+  | { t: 'text'; text: string }
   | { t: 'fn'; key: string; args: FormulaTree[] };
 
-const EMPTY: FormulaTree = { t: 'empty' };
+/** Tipo del risultato di una formula: numero, sì/no o testo. */
+export type ValueType = 'NUMBER' | 'BOOLEAN' | 'TEXT';
+type Wanted = ValueType | 'ANY';
+
+export const EMPTY: FormulaTree = { t: 'empty' };
 const NUMBER = /^-?\d+([.,]\d+)?$/;
+const TYPE_NAMES: Record<ValueType, string> = { NUMBER: 'numero', BOOLEAN: 'sì/no', TEXT: 'testo' };
+
+export const COLUMN_TYPES: Partial<Record<ColumnKind, ValueType>> = {
+  GRADE: 'NUMBER', NUMBER: 'NUMBER', FLAG: 'BOOLEAN', DSA: 'BOOLEAN', DIS: 'BOOLEAN',
+  TEXT: 'TEXT', CODE: 'TEXT', MATRICOLA: 'TEXT', LAST_NAME: 'TEXT', FIRST_NAME: 'TEXT', EMAIL: 'TEXT',
+};
 
 export function treeFromFormula(formula: Formula | null): FormulaTree {
   if (!formula) return EMPTY;
   const build = (index: number): FormulaTree => {
     const node = formula.nodes[index];
     if (node.column) return { t: 'col', id: node.column };
-    if (node.number !== null) return { t: 'num', text: node.number.replace('.', ',') };
+    if (node.number != null) return { t: 'num', text: node.number.replace('.', ',') };
+    if (node.boolean != null) return { t: 'bool', value: node.boolean };
+    if (node.text != null) return { t: 'text', text: node.text };
     return { t: 'fn', key: node.function ?? '', args: node.args.map(build) };
   };
   return build(formula.root);
@@ -28,29 +41,60 @@ export function treeFromFormula(formula: Formula | null): FormulaTree {
 export function isComplete(tree: FormulaTree): boolean {
   if (tree.t === 'empty') return false;
   if (tree.t === 'num') return NUMBER.test(tree.text.trim());
+  if (tree.t === 'text') return tree.text.trim() !== '';
   if (tree.t === 'fn') return tree.args.every(isComplete);
   return true;
 }
 
 /** Lista piatta del contratto GraphQL; soltanto per alberi completi. */
 export function formulaInput(tree: FormulaTree) {
-  const nodes: { column?: string; number?: string; function?: string; args?: number[] }[] = [];
+  const nodes: { column?: string; number?: string; boolean?: boolean; text?: string; function?: string; args?: number[] }[] = [];
   const add = (node: FormulaTree): number => {
     const index = nodes.length;
     nodes.push({});
     if (node.t === 'col') nodes[index] = { column: node.id };
     else if (node.t === 'num') nodes[index] = { number: node.text.trim().replace(',', '.') };
+    else if (node.t === 'bool') nodes[index] = { boolean: node.value };
+    else if (node.t === 'text') nodes[index] = { text: node.text.trim() };
     else if (node.t === 'fn') nodes[index] = { function: node.key, args: node.args.map(add) };
     return index;
   };
   return { root: add(tree), nodes };
 }
 
+/** Tipo di un elemento: wanted risolve le funzioni come «Se», che hanno il tipo del contesto. */
+function typeOf(node: FormulaTree, context: Context, wanted: Wanted): Wanted {
+  switch (node.t) {
+    case 'empty': return wanted;
+    case 'col': return COLUMN_TYPES[context.kinds.get(node.id) ?? 'TEXT'] ?? 'TEXT';
+    case 'num': return 'NUMBER';
+    case 'bool': return 'BOOLEAN';
+    case 'text': return 'TEXT';
+  }
+  const fn = context.byKey.get(node.key);
+  if (!fn) return wanted;
+  if (fn.resultType !== 'SAME') return fn.resultType as ValueType;
+  if (wanted !== 'ANY') return wanted;
+  const branch = node.args.slice(1).map(arg => typeOf(arg, context, 'ANY')).find(type => type !== 'ANY');
+  return branch ?? 'ANY';
+}
+
+/** Tipo atteso dall'argomento index di una funzione che deve dare wanted. */
+function argType(fn: FormulaFunction, index: number, node: FormulaTree & { t: 'fn' }, context: Context, wanted: Wanted): Wanted {
+  const type = fn.argTypes[fn.maxArgs === null ? 0 : index] ?? 'ANY';
+  if (type === 'SAME') return typeOf(node, context, wanted);
+  return type as Wanted;
+}
+
+function fits(type: FormulaValueType, wanted: Wanted): boolean {
+  return wanted === 'ANY' || type === 'SAME' || type === wanted;
+}
+
 function references(formula: Formula | null): string[] {
   return formula ? formula.nodes.map(node => node.column).filter(Boolean) as string[] : [];
 }
 
-/** Colonne utilizzabili nella formula di columnId: voti e numeri, esclusa la colonna e chi ne dipende. */
+/** Colonne utilizzabili nella formula di columnId: tutte quelle con un tipo, esclusa la colonna e chi ne dipende. */
 function usableColumns(columns: TableColumn[], columnId: string | undefined): TableColumn[] {
   const blocked = new Set<string>();
   if (columnId) {
@@ -63,21 +107,32 @@ function usableColumns(columns: TableColumn[], columnId: string | undefined): Ta
       }
     }
   }
-  return columns.filter(column => isNumberKind(column.kind) && !blocked.has(column.id));
+  return columns.filter(column => COLUMN_TYPES[column.kind] && !blocked.has(column.id));
 }
 
-/** Testo leggibile: Somma con Opposto si legge come sottrazione, Prodotto con Reciproco come divisione. */
+const INFIX: Record<string, string> = { eq: '=', ne: '≠', lt: '<', le: '≤', gt: '>', ge: '≥', text_eq: '=', contains: 'contiene' };
+
+/** Testo leggibile: Somma con Opposto si legge come sottrazione, Prodotto con Reciproco come divisione,
+ * confronti ed E/O fra gli argomenti. */
 export function formulaText(tree: FormulaTree, functions: FormulaFunction[], columns: TableColumn[]): string {
   const names = new Map(columns.map(column => [column.id, column.name]));
   const labels = new Map(functions.map(item => [item.key, item.label.toUpperCase()]));
-  // Precedenza: 1 somma, 2 prodotto, 3 elementi semplici e funzioni.
+  // Precedenza: -2 O, -1 E, 0 confronto, 1 somma, 2 prodotto, 3 elementi semplici e funzioni.
   const render = (node: FormulaTree): [string, number] => {
     switch (node.t) {
       case 'empty': return ['…', 3];
       case 'col': return [names.get(node.id) ?? '?', 3];
       case 'num': return [node.text || '…', 3];
+      case 'bool': return [node.value ? 'sì' : 'no', 3];
+      case 'text': return [`«${node.text}»`, 3];
     }
     const wrap = (child: FormulaTree, minimum: number) => { const [text, level] = render(child); return level < minimum ? `(${text})` : text; };
+    if (node.key === 'or' || node.key === 'and') {
+      const level = node.key === 'or' ? -2 : -1;
+      return [node.args.map(arg => wrap(arg, level + 1)).join(node.key === 'or' ? ' O ' : ' E '), level];
+    }
+    if (node.key in INFIX) return [`${wrap(node.args[0], 1)} ${INFIX[node.key]} ${wrap(node.args[1], 1)}`, 0];
+    if (node.key === 'not') return [`NON ${wrap(node.args[0], 3)}`, 3];
     if (node.key === 'sum') {
       return [node.args.map((arg, index) => arg.t === 'fn' && arg.key === 'neg'
         ? `${index ? ' − ' : '−'}${wrap(arg.args[0], 2)}` : `${index ? ' + ' : ''}${wrap(arg, 1)}`).join(''), 1];
@@ -93,7 +148,7 @@ export function formulaText(tree: FormulaTree, functions: FormulaFunction[], col
   return render(tree)[0];
 }
 
-type Context = { functions: FormulaFunction[]; byKey: Map<string, FormulaFunction>; columns: TableColumn[]; names: Map<string, string> };
+type Context = { functions: FormulaFunction[]; byKey: Map<string, FormulaFunction>; columns: TableColumn[]; names: Map<string, string>; kinds: Map<string, ColumnKind> };
 
 function fitArgs(args: FormulaTree[], fn: FormulaFunction): FormulaTree[] {
   const kept = fn.maxArgs === null ? args : args.slice(0, fn.maxArgs);
@@ -104,23 +159,40 @@ function newFunction(fn: FormulaFunction, first?: FormulaTree): FormulaTree {
   return { t: 'fn', key: fn.key, args: fitArgs(first ? [first] : [], fn) };
 }
 
-/** Scelta del contenuto di una casella vuota: colonna, numero o funzione. */
-function Chooser({ context, onChange }: { context: Context; onChange: (node: FormulaTree) => void }) {
-  return <select className="formula-choose" value="" aria-label="Scegli colonna, numero o funzione" onChange={event => {
-    const [type, value] = event.target.value.split(':');
-    if (type === 'col') onChange({ t: 'col', id: value });
-    else if (type === 'num') onChange({ t: 'num', text: '' });
-    else if (type === 'fn') onChange(newFunction(context.byKey.get(value)!));
-  }}>
-    <option value="">Scegli…</option>
-    <optgroup label="Colonne">{context.columns.map(column => <option key={column.id} value={`col:${column.id}`}>{column.name}</option>)}</optgroup>
-    <optgroup label="Valore"><option value="num:">Numero</option></optgroup>
-    <optgroup label="Funzioni">{context.functions.map(fn => <option key={fn.key} value={`fn:${fn.key}`} title={fn.description}>{fn.label}</option>)}</optgroup>
+/** Scelta del contenuto di una casella vuota: colonna, valore o funzione, soltanto del tipo richiesto. */
+function Chooser({ context, wanted, onChange }: { context: Context; wanted: Wanted; onChange: (node: FormulaTree) => void }) {
+  const columns = context.columns.filter(column => fits(COLUMN_TYPES[column.kind]!, wanted));
+  const functions = context.functions.filter(fn => fits(fn.resultType, wanted));
+  const can = (type: ValueType) => wanted === 'ANY' || wanted === type;
+  return <select className="formula-choose" value="" aria-label={wanted === 'ANY' ? 'Scegli colonna, valore o funzione' : `Scegli: serve un ${TYPE_NAMES[wanted]}`}
+    title={wanted === 'ANY' ? undefined : `Serve un ${TYPE_NAMES[wanted]}`} onChange={event => {
+      const [type, value] = event.target.value.split(':');
+      if (type === 'col') onChange({ t: 'col', id: value });
+      else if (type === 'num') onChange({ t: 'num', text: '' });
+      else if (type === 'bool') onChange({ t: 'bool', value: value === 'yes' });
+      else if (type === 'text') onChange({ t: 'text', text: '' });
+      else if (type === 'fn') onChange(newFunction(context.byKey.get(value)!));
+    }}>
+    <option value="">{wanted === 'ANY' ? 'Scegli…' : `Scegli (${TYPE_NAMES[wanted]})…`}</option>
+    {columns.length > 0 && <optgroup label="Colonne">{columns.map(column => <option key={column.id} value={`col:${column.id}`}>{column.name}</option>)}</optgroup>}
+    <optgroup label="Valore">
+      {can('NUMBER') && <option value="num:">Numero</option>}
+      {can('BOOLEAN') && <><option value="bool:yes">Sì</option><option value="bool:no">No</option></>}
+      {can('TEXT') && <option value="text:">Testo</option>}
+    </optgroup>
+    {functions.length > 0 && <optgroup label="Funzioni">{functions.map(fn => <option key={fn.key} value={`fn:${fn.key}`} title={fn.description}>{fn.label}</option>)}</optgroup>}
   </select>;
 }
 
 /** Azioni su un elemento già scelto: avvolgerlo in una funzione, cambiarne la funzione, toglierla, svuotarlo. */
-function Actions({ node, context, onChange }: { node: FormulaTree; context: Context; onChange: (node: FormulaTree) => void }) {
+function Actions({ node, context, wanted, onChange }: { node: FormulaTree; context: Context; wanted: Wanted; onChange: (node: FormulaTree) => void }) {
+  const own = typeOf(node, context, wanted);
+  // Funzioni che danno il tipo richiesto e accettano l'elemento come primo argomento.
+  const wrappers = context.functions.filter(fn => fits(fn.resultType, wanted) && fn.argTypes[0] !== undefined
+    && (fn.argTypes[0] === 'ANY' || fn.argTypes[0] === own || own === 'ANY' || (fn.argTypes[0] === 'SAME' && fits(own as FormulaValueType, wanted))));
+  const current = node.t === 'fn' ? context.byKey.get(node.key) : undefined;
+  const changes = context.functions.filter(fn => fn.key !== current?.key && fits(fn.resultType, wanted)
+    && (!current || JSON.stringify(fn.argTypes) === JSON.stringify(current.argTypes)));
   return <select className="formula-actions" value="" aria-label="Azioni sull'elemento" title="Azioni" onChange={event => {
     const [action, key] = event.target.value.split(':');
     if (action === 'wrap') onChange(newFunction(context.byKey.get(key)!, node));
@@ -129,9 +201,9 @@ function Actions({ node, context, onChange }: { node: FormulaTree; context: Cont
     else if (action === 'clear') onChange(EMPTY);
   }}>
     <option value="">⋮</option>
-    <optgroup label="Applica una funzione">{context.functions.map(fn => <option key={fn.key} value={`wrap:${fn.key}`}>Applica {fn.label}</option>)}</optgroup>
-    {node.t === 'fn' && <optgroup label="Cambia funzione">
-      {context.functions.filter(fn => fn.key !== node.key).map(fn => <option key={fn.key} value={`change:${fn.key}`}>Cambia in {fn.label}</option>)}
+    {wrappers.length > 0 && <optgroup label="Applica una funzione">{wrappers.map(fn => <option key={fn.key} value={`wrap:${fn.key}`}>Applica {fn.label}</option>)}</optgroup>}
+    {node.t === 'fn' && changes.length > 0 && <optgroup label="Cambia funzione">
+      {changes.map(fn => <option key={fn.key} value={`change:${fn.key}`}>Cambia in {fn.label}</option>)}
     </optgroup>}
     <optgroup label="Altro">
       {node.t === 'fn' && <option value="unwrap">Togli la funzione (resta il primo argomento)</option>}
@@ -140,18 +212,22 @@ function Actions({ node, context, onChange }: { node: FormulaTree; context: Cont
   </select>;
 }
 
-function NodeView({ node, label, context, onChange, onRemove }: {
-  node: FormulaTree; label?: string; context: Context; onChange: (node: FormulaTree) => void; onRemove?: () => void;
+function NodeView({ node, label, context, wanted, onChange, onRemove }: {
+  node: FormulaTree; label?: string; context: Context; wanted: Wanted; onChange: (node: FormulaTree) => void; onRemove?: () => void;
 }) {
   const fn = node.t === 'fn' ? context.byKey.get(node.key) : undefined;
   const head = <div className="formula-node">
     {label && <span className="formula-arg-label">{label}:</span>}
-    {node.t === 'empty' && <Chooser context={context} onChange={onChange} />}
+    {node.t === 'empty' && <Chooser context={context} wanted={wanted} onChange={onChange} />}
     {node.t === 'col' && <span className="formula-column">{context.names.get(node.id) ?? 'colonna eliminata'}</span>}
     {node.t === 'num' && <input className={`formula-number${NUMBER.test(node.text.trim()) ? '' : ' invalid'}`} value={node.text} inputMode="decimal"
       aria-label="Numero" autoFocus={!node.text} onChange={event => onChange({ t: 'num', text: event.target.value })} />}
+    {node.t === 'text' && <input className={`formula-text-value${node.text.trim() ? '' : ' invalid'}`} value={node.text} maxLength={200}
+      aria-label="Testo" autoFocus={!node.text} onChange={event => onChange({ t: 'text', text: event.target.value })} />}
+    {node.t === 'bool' && <select className="formula-bool" value={node.value ? 'yes' : 'no'} aria-label="Sì o no"
+      onChange={event => onChange({ t: 'bool', value: event.target.value === 'yes' })}><option value="yes">sì</option><option value="no">no</option></select>}
     {node.t === 'fn' && <span className="formula-function" title={fn?.description}>{fn?.label ?? node.key}</span>}
-    {node.t !== 'empty' && <Actions node={node} context={context} onChange={onChange} />}
+    {node.t !== 'empty' && <Actions node={node} context={context} wanted={wanted} onChange={onChange} />}
     {onRemove && <button type="button" className="icon-button" aria-label="Togli l'argomento" title="Togli l'argomento" onClick={onRemove}>✕</button>}
   </div>;
   if (node.t !== 'fn' || !fn) return head;
@@ -161,6 +237,7 @@ function NodeView({ node, label, context, onChange, onRemove }: {
     {head}
     <div className="formula-args">
       {node.args.map((arg, index) => <NodeView key={index} node={arg} label={variadic ? undefined : fn.argLabels[index]} context={context}
+        wanted={argType(fn, index, node, context, wanted)}
         onChange={value => setArg(index, value)}
         onRemove={variadic && node.args.length > fn.minArgs ? () => onChange({ ...node, args: node.args.filter((_, at) => at !== index) }) : undefined} />)}
       {variadic && <button type="button" className="secondary small formula-add" onClick={() => onChange({ ...node, args: [...node.args, EMPTY] })}>+ aggiungi</button>}
@@ -168,17 +245,31 @@ function NodeView({ node, label, context, onChange, onRemove }: {
   </div>;
 }
 
-/** Editor della formula di una colonna calcolata, con testo leggibile e anteprima sulle prime righe. */
-export default function FormulaEditor({ tableId, columnId, columns, rows, tree, onChange }: {
-  tableId: string; columnId?: string; columns: TableColumn[]; rows: StudentRow[]; tree: FormulaTree; onChange: (tree: FormulaTree) => void;
-}) {
+let functionCache: Promise<FormulaFunction[]> | null = null;
+
+/** Catalogo delle funzioni, caricato una volta sola. */
+export function useFormulaFunctions(): { functions: FormulaFunction[]; error: string } {
   const [functions, setFunctions] = useState<FormulaFunction[]>([]);
-  const [preview, setPreview] = useState<FormulaPreview | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
-    graphql<{ formulaFunctions: FormulaFunction[] }>(operations.formulaFunctions)
-      .then(data => setFunctions(data.formulaFunctions)).catch(failure => setError(message(failure, 'Funzioni non disponibili.')));
+    functionCache ??= graphql<{ formulaFunctions: FormulaFunction[] }>(operations.formulaFunctions).then(data => data.formulaFunctions);
+    let active = true;
+    functionCache.then(result => { if (active) setFunctions(result); }, failure => {
+      functionCache = null;
+      if (active) setError(message(failure, 'Funzioni non disponibili.'));
+    });
+    return () => { active = false; };
   }, []);
+  return { functions, error };
+}
+
+/** Editor della formula di una colonna calcolata o del filtro di una vista, con testo leggibile e anteprima
+ * sulle prime righe; per le formule sì/no anche il numero di righe in cui dà sì. */
+export default function FormulaEditor({ tableId, columnId, columns, rows, tree, type, onChange }: {
+  tableId: string; columnId?: string; columns: TableColumn[]; rows: StudentRow[]; tree: FormulaTree; type: ValueType; onChange: (tree: FormulaTree) => void;
+}) {
+  const { functions, error } = useFormulaFunctions();
+  const [preview, setPreview] = useState<FormulaPreview | null>(null);
   const complete = isComplete(tree);
   const sample = rows.slice(0, 5);
   const input = complete ? JSON.stringify(formulaInput(tree)) : '';
@@ -186,22 +277,27 @@ export default function FormulaEditor({ tableId, columnId, columns, rows, tree, 
     if (!input || !sample.length) { setPreview(null); return; }
     let cancelled = false;
     const timer = window.setTimeout(() => {
-      graphql<{ formulaPreview: FormulaPreview }>(operations.formulaPreview, { tableId, columnId: columnId ?? null, formula: JSON.parse(input), rowIds: sample.map(row => row.id) })
+      graphql<{ formulaPreview: FormulaPreview }>(operations.formulaPreview, { tableId, columnId: columnId ?? null, formula: JSON.parse(input), rowIds: sample.map(row => row.id), type })
         .then(data => { if (!cancelled) setPreview(data.formulaPreview); })
-        .catch(failure => { if (!cancelled) setPreview({ values: [], error: message(failure, 'Anteprima non disponibile.') }); });
+        .catch(failure => { if (!cancelled) setPreview({ values: [], error: message(failure, 'Anteprima non disponibile.'), matchCount: null }); });
     }, 300);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [input, tableId, columnId, sample.map(row => row.id).join()]);
+  }, [input, tableId, columnId, type, sample.map(row => row.id).join()]);
 
   if (error) return <p role="alert" className="error">{error}</p>;
   if (!functions.length) return <p role="status">Caricamento delle funzioni…</p>;
   const usable = usableColumns(columns, columnId);
-  const context: Context = { functions, byKey: new Map(functions.map(fn => [fn.key, fn])), columns: usable, names: new Map(columns.map(column => [column.id, column.name])) };
+  const context: Context = {
+    functions, byKey: new Map(functions.map(fn => [fn.key, fn])), columns: usable,
+    names: new Map(columns.map(column => [column.id, column.name])), kinds: new Map(columns.map(column => [column.id, column.kind])),
+  };
   const values = new Map(preview?.values.map(item => [item.rowId, item.display]) ?? []);
   return <div className="formula-editor">
-    <NodeView node={tree} context={context} onChange={onChange} />
+    <NodeView node={tree} context={context} wanted={type} onChange={onChange} />
     <p className="formula-text"><span className="muted">Formula:</span> {formulaText(tree, functions, columns)}</p>
-    <p className="hint">Un valore vuoto rende vuoto il risultato, come la divisione per zero: per contare zero, inserire 0 nella cella.</p>
+    <p className="hint">Un valore vuoto rende vuoto il risultato, anche nei confronti e in E/O, come la divisione per zero; fanno eccezione «È vuoto» e
+      «Se», che valuta soltanto il ramo scelto.{type === 'BOOLEAN' && ' Un filtro mostra soltanto le righe in cui il risultato è sì.'}</p>
+    {complete && preview?.matchCount != null && <p className="formula-count">Risultato sì in {preview.matchCount} di {rows.length} {rows.length === 1 ? 'riga' : 'righe'}.</p>}
     {!complete && <p className="hint">Completa le caselle vuote per salvare.</p>}
     {preview?.error && <p role="alert" className="error">{preview.error}</p>}
     {complete && sample.length > 0 && !preview?.error && <table className="formula-preview">

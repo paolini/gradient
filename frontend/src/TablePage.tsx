@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { graphql, operations, requireSuccess } from './api';
-import type { Course, CourseTable, MutationResult, RowSort, StudentRow, TableColumn, TableView } from './api';
+import type { Course, CourseTable, Formula, MutationResult, RowSort, StudentRow, TableColumn, TableView } from './api';
 import ColumnDialog from './ColumnDialog';
+import FormulaEditor, { formulaInput, formulaText, isComplete, treeFromFormula, useFormulaFunctions } from './FormulaEditor';
+import type { FormulaTree } from './FormulaEditor';
 import CsvImport from './CsvImport';
 import { KIND_LABELS, isBuiltin, isNumberKind, isTextKind, sortRows } from './columns';
 import { LoadError, NotFound, courseHref, message, tableDetails, useList, Required, RequiredLegend } from './common';
@@ -10,7 +12,42 @@ import Dialog from './Dialog';
 import Grid from './Grid';
 
 type TableData = { tableColumns: TableColumn[]; studentRows: StudentRow[]; tableViews: TableView[] };
-type ViewSettings = Pick<TableView, 'columnOrder' | 'hiddenColumns' | 'uncoloredColumns' | 'rowSort'>;
+type ViewSettings = Pick<TableView, 'columnOrder' | 'hiddenColumns' | 'uncoloredColumns' | 'rowSort' | 'filter' | 'matchingRows'>;
+
+/** Campi della vista per saveTableView. */
+function viewInput(view: TableView) {
+  return { columnOrder: view.columnOrder, hiddenColumns: view.hiddenColumns, uncoloredColumns: view.uncoloredColumns, rowSort: view.rowSort, filter: view.filter };
+}
+
+/** Filtro delle righe della vista: una formula sì/no, scelta con lo stesso editor delle colonne calcolate. */
+function FilterDialog({ tableId, columns, rows, filter, onApply, onClose }: {
+  tableId: string; columns: TableColumn[]; rows: StudentRow[]; filter: Formula | null; onApply: (filter: Formula | null) => void; onClose: () => void;
+}) {
+  const [tree, setTree] = useState<FormulaTree>(() => treeFromFormula(filter));
+  const [error, setError] = useState('');
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!isComplete(tree)) { setError('Completa la condizione prima di applicarla.'); return; }
+    onApply(formulaInput(tree) as Formula);
+  }
+  return <Dialog title="Filtro delle righe" wide onClose={onClose}>
+    <form onSubmit={submit}>{error && <p role="alert" className="error">{error}</p>}
+      <p className="hint">La vista mostra soltanto le righe in cui la condizione è sì; il filtro si salva nella vista e i dati non cambiano.</p>
+      <FormulaEditor tableId={tableId} columns={columns} rows={rows} tree={tree} type="BOOLEAN" onChange={setTree} />
+      <div className="dialog-actions">
+        {filter && <button type="button" className="secondary danger" onClick={() => onApply(null)}>Togli il filtro</button>}
+        <span className="spacer" />
+        <button type="button" className="secondary" onClick={onClose}>Annulla</button><button>Applica filtro</button>
+      </div>
+    </form>
+  </Dialog>;
+}
+
+/** Testo del filtro per la barra sopra la griglia. */
+function FilterText({ filter, columns }: { filter: Formula; columns: TableColumn[] }) {
+  const { functions } = useFormulaFunctions();
+  return <span className="filter-text">{functions.length ? formulaText(treeFromFormula(filter), functions, columns) : '…'}</span>;
+}
 
 function Menu({ label, title, children }: { label: ReactNode; title: string; children: (close: () => void) => ReactNode }) {
   const [open, setOpen] = useState(false);
@@ -128,7 +165,7 @@ export default function TablePage({ courseId, tableId }: { courseId: string; tab
   const [loadError, setLoadError] = useState('');
   const [rowOrder, setRowOrder] = useState<string[]>([]);
   const [error, setError] = useState('');
-  const [dialog, setDialog] = useState<null | { type: 'add-column' } | { type: 'edit-column'; column: TableColumn } | { type: 'columns' } | { type: 'new-view' } | { type: 'rename-view' } | { type: 'csv' } | { type: 'fill' }>(null);
+  const [dialog, setDialog] = useState<null | { type: 'add-column' } | { type: 'edit-column'; column: TableColumn } | { type: 'columns' } | { type: 'new-view' } | { type: 'rename-view' } | { type: 'csv' } | { type: 'fill' } | { type: 'filter' }>(null);
   const [importing, setImporting] = useState(false);
   const [notice, setNotice] = useState('');
   const saveQueue = useRef<Promise<unknown>>(Promise.resolve());
@@ -171,6 +208,21 @@ export default function TablePage({ courseId, tableId }: { courseId: string; tab
     const missing = data.studentRows.filter(row => !rowOrder.includes(row.id));
     return [...ordered, ...missing];
   }, [data, rowOrder]);
+  // Il filtro si valuta sul server: le righe che lo soddisfano arrivano con la vista. Una riga modificata
+  // resta visibile finché il filtro non si riapplica, e le righe aggiunte qui restano visibili.
+  const [addedRows, setAddedRows] = useState<Set<string>>(new Set());
+  const matching = useMemo(() => view?.matchingRows ? new Set(view.matchingRows) : null, [view?.matchingRows]);
+  useEffect(() => setAddedRows(new Set()), [matching]);
+  const shownRows = useMemo(() => matching ? orderedRows.filter(row => matching.has(row.id) || addedRows.has(row.id)) : orderedRows,
+    [orderedRows, matching, addedRows]);
+  // La selezione comprende soltanto righe visibili.
+  useEffect(() => {
+    if (!matching) return;
+    setSelected(current => {
+      const visible = new Set(shownRows.map(row => row.id));
+      return [...current].every(id => visible.has(id)) ? current : new Set([...current].filter(id => visible.has(id)));
+    });
+  }, [shownRows, matching]);
 
   function replaceViews(views: TableView[]) {
     setData(current => current && { ...current, tableViews: views });
@@ -192,8 +244,7 @@ export default function TablePage({ courseId, tableId }: { courseId: string; tab
     saveQueue.current = saveQueue.current.then(async () => {
       try {
         const result = await graphql<{ saveTableView: MutationResult<{ view: TableView | null }> }>(operations.saveTableView, { input: {
-          tableId, viewId: viewIdRef.current, name: next.name,
-          columnOrder: next.columnOrder, hiddenColumns: next.hiddenColumns, uncoloredColumns: next.uncoloredColumns, rowSort: next.rowSort,
+          tableId, viewId: viewIdRef.current, name: next.name, ...viewInput(next),
         } });
         const saved = requireSuccess(result.saveTableView).view;
         if (saved) { viewIdRef.current = saved.id; setActiveView(saved); }
@@ -204,7 +255,7 @@ export default function TablePage({ courseId, tableId }: { courseId: string; tab
   async function createView(name: string) {
     if (!view) return;
     const result = await graphql<{ saveTableView: MutationResult<{ view: TableView | null }> }>(operations.saveTableView, { input: {
-      tableId, viewId: null, name, columnOrder: view.columnOrder, hiddenColumns: view.hiddenColumns, uncoloredColumns: view.uncoloredColumns, rowSort: view.rowSort,
+      tableId, viewId: null, name, ...viewInput(view),
     } });
     const saved = requireSuccess(result.saveTableView).view;
     if (saved) setActiveView(saved);
@@ -213,7 +264,7 @@ export default function TablePage({ courseId, tableId }: { courseId: string; tab
   async function renameView(name: string) {
     if (!view) return;
     const result = await graphql<{ saveTableView: MutationResult<{ view: TableView | null }> }>(operations.saveTableView, { input: {
-      tableId, viewId: view.id, name, columnOrder: view.columnOrder, hiddenColumns: view.hiddenColumns, uncoloredColumns: view.uncoloredColumns, rowSort: view.rowSort,
+      tableId, viewId: view.id, name, ...viewInput(view),
     } });
     const saved = requireSuccess(result.saveTableView).view;
     if (saved) {
@@ -373,9 +424,18 @@ export default function TablePage({ courseId, tableId }: { courseId: string; tab
           <button type="button" role="menuitem" disabled={!view.id} onClick={() => { close(); void deleteView(); }}>Elimina vista</button>
         </>}</Menu>
         <button type="button" className="secondary" onClick={() => setDialog({ type: 'columns' })}>Colonne{view.hiddenColumns.length ? ` (${view.hiddenColumns.length} nascoste)` : ''}</button>
+        <button type="button" className="secondary" onClick={() => setDialog({ type: 'filter' })}>{view.filter ? 'Modifica filtro' : 'Filtro'}</button>
         <span className="spacer" />
         <button type="button" onClick={() => setDialog({ type: 'add-column' })}>+ Colonna</button>
       </div>
+      {view.filter && <div className="filter-bar" role="region" aria-label="Filtro delle righe">
+        <span><span className="muted">Filtro:</span> <FilterText filter={view.filter} columns={data.tableColumns} /></span>
+        <strong>{shownRows.length} di {data.studentRows.length} studenti</strong>
+        <span className="spacer" />
+        <button type="button" className="secondary small" disabled={!view.id} title="Ricalcola le righe che soddisfano il filtro dopo le modifiche"
+          onClick={() => { if (view.id) void selectView(view.id); }}>Riapplica</button>
+        <button type="button" className="icon-button" aria-label="Togli il filtro" title="Togli il filtro" onClick={() => updateView({ filter: null, matchingRows: null })}>✕</button>
+      </div>}
       {selected.size > 0 && <div className="selection-bar" role="region" aria-label="Righe selezionate">
         <strong>{selected.size === 1 ? '1 studente selezionato' : `${selected.size} studenti selezionati`}</strong>
         <button type="button" className="secondary small" onClick={() => setSelected(new Set())}>Deseleziona</button>
@@ -384,13 +444,13 @@ export default function TablePage({ courseId, tableId }: { courseId: string; tab
         <button type="button" className="secondary small danger" disabled={deleting} onClick={() => void deleteSelected()}>{deleting ? 'Rimozione…' : 'Rimuovi dalla tabella…'}</button>
       </div>}
       {visibleColumns.length
-        ? <Grid columns={visibleColumns} rows={orderedRows} onCommit={commitCell} selected={selected} onSelect={setSelected} uncolored={view.uncoloredColumns}
+        ? <Grid columns={visibleColumns} rows={shownRows} onCommit={commitCell} selected={selected} onSelect={setSelected} uncolored={view.uncoloredColumns}
             header={(column, label) => <div className="column-header">
               <button type="button" className="sort-button" onClick={() => sortBy(column)} title={`Ordina per «${column.name}»`}>
                 {label}{sort?.columnId === column.id ? (sort.descending ? ' ▼' : ' ▲') : ''}
               </button>
               <Menu label="⋮" title={`Opzioni della colonna ${column.name}`}>{close => <>
-                <button type="button" role="menuitem" onClick={() => { close(); setDialog({ type: 'edit-column', column }); }}>{isNumberKind(column.kind) || isTextKind(column.kind) ? 'Rinomina e configura…' : 'Rinomina…'}</button>
+                <button type="button" role="menuitem" onClick={() => { close(); setDialog({ type: 'edit-column', column }); }}>{isNumberKind(column.kind) || isTextKind(column.kind) || column.formula ? 'Rinomina e configura…' : 'Rinomina…'}</button>
                 <button type="button" role="menuitem" onClick={() => { close(); moveColumn(column, -1); }}>Sposta a sinistra</button>
                 <button type="button" role="menuitem" onClick={() => { close(); moveColumn(column, 1); }}>Sposta a destra</button>
                 <button type="button" role="menuitem" onClick={() => { close(); updateView({ hiddenColumns: [...view.hiddenColumns, column.id] }); }}>Nascondi</button>
@@ -405,6 +465,7 @@ export default function TablePage({ courseId, tableId }: { courseId: string; tab
       <NewStudent tableId={tableId} draft={draft} onDraft={setDraft} onAdded={row => {
         setData(current => current && { ...current, studentRows: [...current.studentRows, row] });
         setRowOrder(order => [...order, row.id]);
+        setAddedRows(current => new Set([...current, row.id]));
       }} hasNameColumns={visibleColumns.some(column => ['MATRICOLA', 'LAST_NAME', 'FIRST_NAME'].includes(column.kind))} />
       <p className="hint">Frecce per spostarsi · Invio o digitazione per modificare · Invio/Tab per confermare · Esc per annullare · Canc per svuotare · Maiusc+Spazio o casella per selezionare la riga, Maiusc+frecce o Maiusc+clic per un intervallo, Ctrl+A per tutte</p>
     </>}
@@ -419,6 +480,8 @@ export default function TablePage({ courseId, tableId }: { courseId: string; tab
         setRevision(value => value + 1);
       }} />
     </Dialog>}
+    {dialog?.type === 'filter' && data && view && <FilterDialog tableId={tableId} columns={data.tableColumns} rows={orderedRows} filter={view.filter}
+      onApply={filter => { setDialog(null); updateView({ filter, matchingRows: null }); }} onClose={() => setDialog(null)} />}
     {dialog?.type === 'fill' && data && view && <FillDialog count={selected.size}
       columns={view.columnOrder.map(id => data.tableColumns.find(column => column.id === id)).filter(Boolean) as TableColumn[]}
       onSubmit={fillSelected} onClose={() => setDialog(null)} />}

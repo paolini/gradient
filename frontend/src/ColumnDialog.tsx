@@ -5,8 +5,11 @@ import type { ColumnKind, GradeScale, MutationResult, StudentRow, TableColumn } 
 import { message, Required, RequiredLegend } from './common';
 import { isBuiltin, isNumberKind, isTextKind } from './columns';
 import Dialog from './Dialog';
-import FormulaEditor, { formulaInput, isComplete, treeFromFormula } from './FormulaEditor';
-import type { FormulaTree } from './FormulaEditor';
+import FormulaEditor, { EMPTY, formulaInput, isComplete, treeFromFormula } from './FormulaEditor';
+import type { FormulaTree, ValueType } from './FormulaEditor';
+
+/** Tipi di colonna che possono essere calcolati, con il tipo del risultato della formula. */
+const FORMULA_TYPES: Partial<Record<ColumnKind, ValueType>> = { GRADE: 'NUMBER', NUMBER: 'NUMBER', FLAG: 'BOOLEAN' };
 
 const CODE_LABEL = 'Codice: risposte, codici, sigle (spaziatura fissa)';
 const GRADE_LABEL = 'Voto (anche punteggio di un esercizio)';
@@ -16,7 +19,7 @@ const MODIFIERS: [string, string][] = [['+', '+ (più)'], ['-', '− (meno)'], [
 
 /**
  * Crea una colonna (column assente) oppure ne modifica nome e scala, o il tipo fra testo e codice o fra voto e numero.
- * Le colonne voto e numero possono essere calcolate, con una formula scelta alla creazione: columns e rows servono
+ * Le colonne voto, numero e flag possono essere calcolate, con una formula scelta alla creazione: columns e rows servono
  * all'editor della formula e alla sua anteprima.
  */
 export default function ColumnDialog({ tableId, column, columns, rows, onSaved, onClose }: {
@@ -37,7 +40,7 @@ export default function ColumnDialog({ tableId, column, columns, rows, onSaved, 
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    const calculated = computed && isNumberKind(kind);
+    const calculated = computed && Boolean(FORMULA_TYPES[kind]);
     if (calculated && !isComplete(tree)) { setError('Completa la formula prima di salvare.'); return; }
     setPending(true); setError('');
     // Le colonne calcolate usano della scala soltanto massimo e sufficienza, per i colori.
@@ -66,14 +69,19 @@ export default function ColumnDialog({ tableId, column, columns, rows, onSaved, 
   }
 
   const toggle = (modifier: string) => setModifiers(current => current.includes(modifier) ? current.filter(item => item !== modifier) : [...current, modifier]);
-  const calculated = computed && isNumberKind(kind);
+  const formulaType = FORMULA_TYPES[kind];
+  const calculated = computed && Boolean(formulaType);
   return <Dialog title={column ? `Colonna «${column.name}»` : 'Nuova colonna'} wide={calculated} onClose={onClose}>
     <form onSubmit={submit}>{error && <p role="alert" className="error">{error}</p>}
       <fieldset disabled={pending}>
         <RequiredLegend />
         <label><span>Nome<Required /></span><input value={name} onChange={event => setName(event.target.value)} required maxLength={100} autoFocus /></label>
         <p className="hint">Con «|» il nome si divide su più righe dell'intestazione e le colonne vicine con la stessa parte iniziale si raggruppano: «Voto|1», «Voto|2».</p>
-        {!column && <label>Tipo<select value={kind} onChange={event => setKind(event.target.value as ColumnKind)}>
+        {!column && <label>Tipo<select value={kind} onChange={event => {
+          const next = event.target.value as ColumnKind;
+          if (FORMULA_TYPES[next] !== FORMULA_TYPES[kind]) setTree(EMPTY);  // la formula dipende dal tipo del risultato
+          setKind(next);
+        }}>
           <option value="GRADE">{GRADE_LABEL}</option>
           <option value="NUMBER">{NUMBER_LABEL}</option>
           <option value="FLAG">Flag: sì, no o vuoto (presente, consegna…)</option>
@@ -88,7 +96,7 @@ export default function ColumnDialog({ tableId, column, columns, rows, onSaved, 
           <option value="TEXT">Testo</option>
           <option value="CODE">{CODE_LABEL}</option>
         </select></label>}
-        {!column && isNumberKind(kind) && <label className="check"><input type="checkbox" checked={computed} onChange={event => setComputed(event.target.checked)} />
+        {!column && formulaType && <label className="check"><input type="checkbox" checked={computed} onChange={event => setComputed(event.target.checked)} />
           {' '}Calcolata con una formula dalle altre colonne (si sceglie soltanto alla creazione)</label>}
         {kind === 'GRADE' && (!column || !isBuiltin(column)) && <>
           <div className="field-row">
@@ -106,7 +114,7 @@ export default function ColumnDialog({ tableId, column, columns, rows, onSaved, 
           </>}
         </>}
         {calculated && <fieldset><legend>Formula</legend>
-          <FormulaEditor tableId={tableId} columnId={column?.id} columns={columns} rows={rows} tree={tree} onChange={setTree} />
+          <FormulaEditor tableId={tableId} columnId={column?.id} columns={columns} rows={rows} tree={tree} type={formulaType!} onChange={setTree} />
         </fieldset>}
         <div className="dialog-actions"><button type="button" className="secondary" onClick={onClose}>Annulla</button><button>{column ? 'Salva' : 'Aggiungi colonna'}</button></div>
       </fieldset>
