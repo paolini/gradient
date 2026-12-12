@@ -36,11 +36,36 @@ Osservazioni:
 - circa 4 s per foglio sulla CPU: 100 fogli richiedono 6–7 minuti in background. La beam search si può ridurre per guadagnare velocità;
 - ingombro: circa 1,2 GB di librerie (PyTorch CPU, transformers) più circa 1,3 GB di modello base, e quasi 2 GB di RAM durante il riconoscimento.
 
+## Prova su scansioni reali (12 dicembre 2026)
+
+Due scansioni di fogli reali del modello A4 con codici anonimi (Xerox, 40 e 37 fogli), compilati a mano dagli studenti con cognome, nome e matricola, confrontate con la tabella della prova (204 studenti). Né le scansioni né i dati degli studenti sono nel repository; il riferimento è stato ricavato leggendo i fogli a occhio, con i casi dubbi confermati dal docente.
+
+`sheet_fields.py` registra la pagina con i segni agli angoli (come la lettura ottica), riconosce le pagine capovolte, ricampiona a 12 px/mm i tre campi del modello e toglie linea ed etichetta. `read_sheets.py` legge ogni campo con `trocr-base-handwritten` in due modi: lettura libera (beam search a 4; per la matricola soltanto cifre) e confronto con l'elenco chiuso dei valori della tabella, calcolando la log-verosimiglianza di ciascun valore data l'immagine. Per velocità si valutano soltanto i 20 valori più vicini alla lettura libera per distanza di edit, normalizzando le probabilità su di essi; un valore assente dalla tabella o fuori dalla shortlist costa una penalità fissa (8). Il punteggio di uno studente è la somma sui tre campi; il foglio si abbina se il migliore supera il secondo di almeno 5 e nessun altro foglio ha lo stesso migliore.
+
+| Scansione | Fogli | Abbinati giusti | Abbinati sbagliati | In revisione |
+|---|---|---|---|---|
+| prima (parametri scelti su questa) | 40 | 40 | 0 | 0 |
+| seconda (parametri fissati prima) | 37 | 36 | 0 | 1 (studente assente dalla tabella) |
+
+Lungo il percorso del backend (ritagli a 300 dpi, servizio `ocr/`, `gradient/handwriting.py`) i risultati coincidono, in circa 16 s per foglio. Lì lo studente assente indicava come migliore lo studente di un altro foglio: la regola dei conflitti, che mandava in revisione entrambi, ora lascia abbinato il foglio che supera nettamente l'altro.
+
+Letture libere esatte, sui fogli di studenti presenti nella tabella: matricola 60 su 76, nome 48, cognome 35. L'abbinamento funziona anche dove la lettura libera è lontana, perché il confronto con l'elenco chiuso e la combinazione dei tre campi assorbono gran parte degli errori. Casi presenti nella prova: due matricole scritte con una cifra diversa da quella della tabella, due studenti senza matricola nella tabella, un foglio scansionato capovolto, uno studente assente dalla tabella, un cognome con la vocale accentata scritta con l'apostrofo. Gli scarti più bassi tra gli abbinati (6–8) corrispondono a un campo che non corrisponde; la mediana è 16.
+
+Errori di impostazione trovati durante la prova e corretti:
+
+- normalizzare la probabilità includendo un candidato «altro» (la lettura libera) premiava gli studenti senza alcun campo corrispondente quando la lettura libera era sicura ma sbagliata: 9 fogli abbinati su 40;
+- la tabella scrive le vocali accentate (Ò), gli studenti spesso l'apostrofo (O'): si valutano entrambe le forme;
+- con le pagine a 200 dpi della lettura ottica un foglio scendeva sotto la soglia: i campi si ritagliano da una pagina a 300 dpi.
+
+Tempi su CPU (4 thread): circa 28 s per foglio nella prima versione, dominati dal confronto con l'elenco, che ricalcolava per ogni valore le proiezioni dell'immagine nell'attenzione incrociata. Calcolandole una volta per campo (servizio `ocr/`) il confronto passa da circa 5 a 1,3 s per campo; resta la lettura libera con beam search, circa 3 s per campo.
+
 ## Limiti e prossimi passi
 
-- Le cifre MNIST sono pulite e centrate: una scansione reale, con penna, grafie diverse e rumore, può dare risultati peggiori. Il prossimo passo è misurare l'accuratezza su fogli reali scansionati, compilati con dati inventati per non usare dati di studenti.
-- Non sono ancora stati provati cognome e nome, né le lettere delle risposte del quiz. Le risposte oggi si leggono dalle caselle annerite, verificate su fogli reali; il riconoscimento della scrittura sarebbe al più un aiuto per i fogli in revisione.
-- Restano da decidere l'eventuale integrazione, le nuove dipendenze e la distribuzione del modello (download al build o inclusione nell'immagine; oggi Typst blocca i download a runtime).
+- Le cifre MNIST sono pulite e centrate: sulle scansioni reali la matricola libera è esatta in circa quattro fogli su cinque; l'abbinamento con la tabella compensa (vedi sopra).
+- 77 fogli sono pochi: la soglia di 5 va verificata su altre scansioni, in particolare con più studenti assenti dalla tabella.
+- La scrittura corsiva appoggiata sulla linea perde in parte il tratto inferiore quando la linea viene tolta.
+- Non sono state provate le lettere delle risposte del quiz scritte a mano. Le risposte oggi si leggono dalle caselle annerite, verificate su fogli reali; il riconoscimento della scrittura sarebbe al più un aiuto per i fogli in revisione.
+- Integrazione decisa il 12 dicembre 2026: servizio separato facoltativo in `ocr/`, con il modello scaricato nella build della sua immagine.
 
 ## Esecuzione
 
@@ -50,6 +75,10 @@ L'esperimento ha un progetto uv separato, con il proprio lockfile e PyTorch per 
 uv sync
 uv run python mnist_strips.py microsoft/trocr-small-handwritten 100 --digits
 uv run python mnist_strips.py microsoft/trocr-base-handwritten 60 --digits --samples /tmp/ocr-samples
+uv run python sheet_fields.py scansione.pdf ritagli/
+uv run python read_sheets.py scansione.pdf studenti.json risultati/ --truth riferimento.json
 ```
+
+`studenti.json` è la risposta GraphQL di `studentRows` (matricola, cognome, nome); `riferimento.json`, facoltativo, associa all'indice di ogni pagina l'indice dello studente giusto, o `null` per uno studente assente dalla tabella. Tenere scansioni, elenchi e risultati fuori dal repository.
 
 Servono circa 1,2 GB per l'ambiente e una connessione a Internet al primo avvio: MNIST e i modelli si scaricano da Hugging Face nella cache locale. `--samples` salva la prima immagine di ogni configurazione; senza `--digits` il modello è libero di produrre qualunque testo.

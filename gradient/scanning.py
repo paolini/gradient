@@ -3,24 +3,31 @@
 Il PDF caricato viene scritto in un file temporaneo; un task asincrono nello stesso processo
 del backend lo legge una pagina alla volta in un processo figlio dedicato (come per Typst),
 salvando fogli e avanzamento nel database. Si elabora una scansione alla volta. Al riavvio del
-backend le elaborazioni rimaste a metà risultano interrotte e il file va ricaricato."""
+backend le elaborazioni rimaste a metà risultano interrotte e il file va ricaricato.
+
+Se il servizio di riconoscimento della scrittura è configurato (OCR_URL) e il compito ha una
+tabella, i campi scritti a mano dei fogli con codice anonimo si inviano al servizio e, alla fine,
+i fogli si abbinano agli studenti della tabella (gradient/handwriting.py)."""
 import asyncio
+import base64
 import logging
 import os
 import tempfile
 from collections import Counter
 from urllib.parse import unquote
 
+import httpx
 from anyio import to_thread
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import select, update
 
 from gradient.auth import check_origin, require_user
+from gradient.config import Settings
 from gradient.database import Database
 from gradient.models import ExamScan, ExamScanSheet
 from gradient.omr import count_pages, read_page
-from gradient.services import InputError, Store
+from gradient.services import InputError, ScanJob, Store
 from gradient.typst_render import TypstRenderError, TypstWorker
 
 logger = logging.getLogger(__name__)
@@ -58,8 +65,28 @@ async def _set_scan(database: Database, scan_id: str, **values):
         await session.execute(update(ExamScan).where(ExamScan.id == scan_id).values(**values))
 
 
-async def process_scan(database: Database, scan_id: str, path: str, layout: dict, complement: bool):
+async def recognize(settings: Settings, fields: dict[str, bytes], job: ScanJob) -> dict:
+    """Chiede al servizio di riconoscimento lettura libera e punteggi dei tre campi."""
+    values = {
+        "last_name": [candidate.last_name for candidate in job.candidates],
+        "first_name": [candidate.first_name for candidate in job.candidates],
+        "matricola": [candidate.matricola for candidate in job.candidates if candidate.matricola],
+    }
+    body = {"fields": [{"name": name, "image": base64.b64encode(image).decode(), "digits": name == "matricola",
+                        "candidates": sorted(set(values[name]))} for name, image in fields.items()]}
+    token = settings.ocr_token.get_secret_value()
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    async with httpx.AsyncClient(timeout=settings.ocr_timeout_seconds) as client:
+        response = await client.post(settings.ocr_url.rstrip("/") + "/read", json=body, headers=headers)
+        response.raise_for_status()
+    return {field["name"]: {"text": field["text"], "scores": field["scores"]} for field in response.json()["fields"]}
+
+
+async def process_scan(database: Database, job: ScanJob, path: str, settings: Settings | None = None):
     global _queue_lock
+    scan_id, layout, complement = job.scan.id, job.layout, job.complement
+    store = Store(database)
+    use_ocr = bool(settings and settings.ocr_url and job.candidates)
     _queue_lock = _queue_lock or asyncio.Lock()
     try:
         async with _queue_lock:
@@ -74,13 +101,26 @@ async def process_scan(database: Database, scan_id: str, path: str, layout: dict
                     result = await to_thread.run_sync(lambda: worker.run(read_page, path, index, layout, complement))
                 except TypstRenderError:
                     result = {"status": "error", "error": "Lettura della pagina interrotta (tempo scaduto o errore).", "image": None}
+                sheet = ExamScanSheet(
+                    scan_id=scan_id, page=index + 1, code=result.get("code"), status=result["status"],
+                    read_answers=result.get("answers"), details=result.get("details"),
+                    warnings=result.get("warnings", []), error=result.get("error"), image=result.get("image"),
+                    header_image=result.get("header"),
+                )
                 async with database.sessions.begin() as session:
-                    session.add(ExamScanSheet(
-                        scan_id=scan_id, page=index + 1, code=result.get("code"), status=result["status"],
-                        read_answers=result.get("answers"), details=result.get("details"),
-                        warnings=result.get("warnings", []), error=result.get("error"), image=result.get("image"),
-                    ))
-                    await session.execute(update(ExamScan).where(ExamScan.id == scan_id).values(pages_done=index + 1))
+                    session.add(sheet)
+                if use_ocr and result.get("fields") and result.get("code") in job.anonymous_codes:
+                    try:
+                        await store.save_sheet_handwriting(sheet.id, await recognize(settings, result["fields"], job))
+                    except (httpx.HTTPError, KeyError, ValueError) as error:
+                        logger.warning("Riconoscimento della scrittura non riuscito (scansione %s, pagina %d): %s",
+                                       scan_id, index + 1, type(error).__name__)
+                        async with database.sessions.begin() as session:
+                            record = await session.get(ExamScanSheet, sheet.id)
+                            record.warnings = [*record.warnings, "Riconoscimento della scrittura non riuscito: scegliere lo studente a mano."]
+                await _set_scan(database, scan_id, pages_done=index + 1)
+            if use_ocr:
+                await store.finish_scan_matching(scan_id)
             await mark_duplicates(database, scan_id)
             await _set_scan(database, scan_id, status="done")
     except asyncio.CancelledError:
@@ -128,10 +168,11 @@ async def upload_scan(exam_id: str, request: Request, user=Depends(require_user)
                 return problem("Il file non è un PDF.", "NOT_PDF")
         store = Store(request.app.state.store.database, user.id)
         try:
-            scan, layout, complement = await store.create_exam_scan(exam_id, unquote(request.headers.get("x-filename", "")))
+            job = await store.create_exam_scan(exam_id, unquote(request.headers.get("x-filename", "")))
         except InputError as error:
             return problem(str(error), error.code, 404 if error.code == "NOT_FOUND" else 422)
-        task = asyncio.create_task(process_scan(store.database, scan.id, path, layout, complement))
+        scan = job.scan
+        task = asyncio.create_task(process_scan(store.database, job, path, getattr(request.app.state, "settings", None)))
         _tasks.add(task)
         task.add_done_callback(_tasks.discard)
         started = True

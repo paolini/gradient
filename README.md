@@ -63,3 +63,5 @@ L'immagine Docker contiene frontend e backend sulla porta 8000. Si può usare qu
 4. Pubblicare tutto dietro un reverse proxy HTTPS verso la porta 8000. Il proxy deve preservare l'header `Origin`, non mettere in cache le risposte autenticate e non registrare le query di `/auth/callback/`.
 
 Il controllo di salute è `GET /healthz`. L'immagine non crea database né utenti MariaDB e non richiede volumi.
+
+Facoltativo: il riconoscimento della scrittura a mano, che abbina i fogli dei codici anonimi agli studenti, è un servizio separato (circa 2 GB di RAM). Costruirlo con `docker build -t gradient-ocr ocr`, avviarlo nella stessa rete senza esporre porte (`docker run -d --name gradient-ocr --restart unless-stopped --network app-network gradient-ocr`) e impostare `OCR_URL=http://gradient-ocr:8001` nel `.env.production`.

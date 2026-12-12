@@ -17,6 +17,7 @@ from gradient.cells import (
     grade_violation, parse_decimal, parse_flag, parse_grade, parse_text,
 )
 from gradient.database import Database
+from gradient.handwriting import Candidate, match_sheets
 from gradient.models import (
     ApiToken, Cell, Container, ContainerRef, Course, CourseInvitation, CourseTable, CourseTeacher, Exam, ExamCode, ExamExercise, ExamPrint, ExamScan, ExamScanSheet, Revision,
     StudentRow, TableColumn, TableView, User, new_id,
@@ -163,6 +164,19 @@ class ScanData:
     exam: Exam
     codes: dict[int, ExamCode]
     copies: dict[str, ExerciseCopy]
+    # Studenti abbinati ai fogli, per identificativo della riga.
+    rows: dict[str, StudentRow]
+
+
+@dataclass
+class ScanJob:
+    """Scansione appena registrata con quanto serve a elaborarla in background."""
+    scan: ExamScan
+    layout: dict[int, list[dict]]
+    complement: bool
+    # Codici anonimi: soltanto i loro fogli passano dal riconoscimento della scrittura.
+    anonymous_codes: set[int]
+    candidates: list[Candidate]
 
 
 @dataclass
@@ -1166,7 +1180,8 @@ class Store:
     async def update_exam(self, exam_id: str, title: str, points_correct: str, points_wrong: str, points_blank: str,
                           header: str | None = None, date: DateValue | None = None, clear_date: bool = False,
                           duration: int | None = None, clear_duration: bool = False,
-                          complement_correction: bool | None = None, template: str | None = None) -> ExamData:
+                          complement_correction: bool | None = None, template: str | None = None,
+                          table_id: str | None = None, clear_table: bool = False) -> ExamData:
         title = text(title, "title")
         if template is not None and template not in EXAM_TEMPLATES:
             raise InputError("template", "Modello di stampa non valido.")
@@ -1189,6 +1204,13 @@ class Store:
                 exam.complement_correction = complement_correction
             if template is not None:
                 exam.template = template
+            if table_id is not None:
+                table = await session.get(CourseTable, identifier(table_id, "tableId"))
+                if table is None or table.course_id != exam.course_id:
+                    raise InputError("tableId", "Tabella non trovata nel corso del compito.", "NOT_FOUND")
+                exam.table_id = table.id
+            elif clear_table:
+                exam.table_id = None
             exam.updated_at = now()
             return await self.load_exam(session, exam)
 
@@ -1488,18 +1510,91 @@ class Store:
             raise InputError("id", "Scansione non trovata.", "NOT_FOUND")
         return await self.require_exam(session, scan.exam_id, "id"), scan
 
-    async def create_exam_scan(self, exam_id: str, filename: str) -> tuple[ExamScan, dict[int, list[dict]], bool]:
-        """Registra una scansione da elaborare con le coordinate dell'ultima stampa del compito."""
+    async def create_exam_scan(self, exam_id: str, filename: str) -> "ScanJob":
+        """Registra una scansione da elaborare con le coordinate dell'ultima stampa del compito e,
+        se il compito ha una tabella, gli studenti candidati per i codici anonimi."""
         filename = (filename.strip() or "scansione.pdf")[:255]
         async with self.sessions.begin() as session:
             exam = await self.require_exam(session, exam_id, "id")
             record = await session.scalar(select(ExamPrint).where(ExamPrint.exam_id == exam.id).order_by(ExamPrint.created_at.desc()).limit(1))
             if record is None:
                 raise InputError("id", "Il compito non è mai stato stampato: scaricare il PDF prima di leggere le scansioni.", "NOT_PRINTED")
-            scan = ExamScan(id=new_id(), exam_id=exam.id, print_id=record.id, filename=filename, status="queued", pages_done=0, created_at=now())
+            scan = ExamScan(id=new_id(), exam_id=exam.id, print_id=record.id, table_id=exam.table_id, filename=filename,
+                            status="queued", pages_done=0, created_at=now())
             session.add(scan)
+            anonymous = set(await session.scalars(select(ExamCode.code).where(ExamCode.exam_id == exam.id, ExamCode.first_name.is_(None))))
+            candidates = await self.scan_candidates(session, exam.table_id)
         layout = {int(code): [{"code": int(code), **bubble} for bubble in items] for code, items in record.layout.items()}
-        return scan, layout, exam.complement_correction
+        return ScanJob(scan, layout, exam.complement_correction, anonymous, candidates)
+
+    @staticmethod
+    async def scan_candidates(session, table_id: str | None) -> list[Candidate]:
+        if table_id is None:
+            return []
+        rows = await session.scalars(select(StudentRow).where(StudentRow.table_id == table_id))
+        return [Candidate(row.id, row.matricola, row.last_name, row.first_name) for row in rows]
+
+    @staticmethod
+    async def match_scan(session, scan: ExamScan):
+        """Abbina agli studenti della tabella della scansione i fogli riconosciuti e non scelti a
+        mano; gli studenti scelti a mano non si propongono ad altri fogli."""
+        sheets = list(await session.scalars(select(ExamScanSheet).where(ExamScanSheet.scan_id == scan.id).options(
+            defer(ExamScanSheet.image), defer(ExamScanSheet.header_image))))
+        taken = {sheet.student_row_id for sheet in sheets if sheet.student_match == "manual" and sheet.student_row_id}
+        pending = {sheet.id: sheet.handwriting for sheet in sheets if sheet.handwriting and sheet.student_match != "manual"}
+        matches = match_sheets(pending, await Store.scan_candidates(session, scan.table_id), taken)
+        for sheet in sheets:
+            if sheet.id in matches:
+                match = matches[sheet.id]
+                sheet.student_row_id, sheet.match_margin = match.row_id, match.margin
+                sheet.student_match = "auto" if match.automatic else "review" if match.row_id else None
+
+    async def save_sheet_handwriting(self, sheet_id: str, handwriting: dict):
+        async with self.sessions.begin() as session:
+            sheet = await session.get(ExamScanSheet, sheet_id)
+            if sheet is not None:
+                sheet.handwriting = handwriting
+
+    async def finish_scan_matching(self, scan_id: str):
+        async with self.sessions.begin() as session:
+            scan = await session.get(ExamScan, scan_id)
+            if scan is not None:
+                await self.match_scan(session, scan)
+
+    async def assign_scan_sheet_student(self, sheet_id: str, row_id: str | None, automatic: bool = False) -> ScanData:
+        """Sceglie a mano lo studente del foglio (None: nessuno), oppure con automatic torna alla
+        proposta del riconoscimento. Gli altri fogli non scelti a mano si riabbinano."""
+        async with self.sessions.begin() as session:
+            sheet = await session.get(ExamScanSheet, identifier(sheet_id, "id"))
+            if sheet is None:
+                raise InputError("id", "Foglio non trovato.", "NOT_FOUND")
+            exam, scan = await self.require_scan(session, sheet.scan_id)
+            if automatic:
+                sheet.student_row_id, sheet.student_match, sheet.match_margin = None, None, None
+            else:
+                if row_id is not None:
+                    row = await session.get(StudentRow, identifier(row_id, "rowId"))
+                    if row is None or row.table_id != scan.table_id:
+                        raise InputError("rowId", "Studente non trovato nella tabella della scansione.", "NOT_FOUND")
+                    others = await session.scalars(select(ExamScanSheet.page).where(
+                        ExamScanSheet.scan_id == scan.id, ExamScanSheet.id != sheet.id,
+                        ExamScanSheet.student_row_id == row.id, ExamScanSheet.student_match == "manual"))
+                    if pages := list(others):
+                        raise InputError("rowId", f"Studente già scelto per la pagina {pages[0]}.", "CONFLICT")
+                    row_id = row.id
+                sheet.student_row_id, sheet.student_match, sheet.match_margin = row_id, "manual", None
+            await session.flush()
+            await self.match_scan(session, scan)
+            await session.flush()
+            return await self.load_scan(session, exam, scan)
+
+    async def scan_sheet_header_image(self, sheet_id: str) -> bytes | None:
+        async with self.sessions() as session:
+            sheet = await session.get(ExamScanSheet, identifier(sheet_id, "id"))
+            if sheet is None:
+                raise InputError("id", "Foglio non trovato.", "NOT_FOUND")
+            await self.require_scan(session, sheet.scan_id)
+            return sheet.header_image
 
     async def exam_scans(self, exam_id: str) -> list[tuple[ExamScan, int, int, int]]:
         """Scansioni del compito, dalla più recente, con il numero di fogli, da rivedere e illeggibili."""
@@ -1516,10 +1611,12 @@ class Store:
 
     async def load_scan(self, session, exam: Exam, scan: ExamScan) -> ScanData:
         sheets = list(await session.scalars(select(ExamScanSheet).where(ExamScanSheet.scan_id == scan.id)
-                                            .order_by(ExamScanSheet.page).options(defer(ExamScanSheet.image))))
+                                            .order_by(ExamScanSheet.page).options(defer(ExamScanSheet.image), defer(ExamScanSheet.header_image))))
         codes = {code.code: code for code in await session.scalars(select(ExamCode).where(ExamCode.exam_id == exam.id))}
         copies = {item.id: copy_of(item) for item in await self.exam_items(session, exam.id)}
-        return ScanData(scan, sheets, exam, codes, copies)
+        row_ids = {sheet.student_row_id for sheet in sheets if sheet.student_row_id}
+        rows = {row.id: row for row in await session.scalars(select(StudentRow).where(StudentRow.id.in_(row_ids)))} if row_ids else {}
+        return ScanData(scan, sheets, exam, codes, copies, rows)
 
     async def exam_scan(self, scan_id: str) -> ScanData:
         async with self.sessions() as session:

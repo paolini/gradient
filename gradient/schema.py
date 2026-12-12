@@ -737,6 +737,7 @@ class Exam:
     template: ExamTemplate
     answers_token: str | None = strawberry.field(description="Codice del link pubblico /r/{codice} con le risposte giuste di ogni codice compito; null se il link non è stato creato. Non cambia mai.")
     answers_enabled: bool = strawberry.field(description="Il link pubblico mostra le risposte soltanto se attivo.")
+    table_id: strawberry.ID | None = strawberry.field(description="Tabella della prova: i suoi studenti sono i candidati per i fogli dei codici anonimi.")
     created_at: datetime
     updated_at: datetime
     exercises: list[ExamExercise]
@@ -784,6 +785,7 @@ class UpdateExamInput:
     duration_minutes: int | None = strawberry.field(default=strawberry.UNSET, description="Assente per lasciarlo invariato, null per toglierlo.")
     complement_correction: bool | None = strawberry.field(default=None, description="Assente per lasciarla invariata.")
     template: ExamTemplate | None = strawberry.field(default=None, description="Assente per lasciarlo invariato.")
+    table_id: strawberry.ID | None = strawberry.field(default=strawberry.UNSET, description="Tabella della prova; assente per lasciarla invariata, null per toglierla.")
 
 
 @strawberry.input
@@ -833,7 +835,8 @@ def exam_type(data):
     return Exam(
         id=strawberry.ID(exam.id), course_id=strawberry.ID(exam.course_id), title=exam.title,
         points_correct=format_decimal(exam.points_correct), points_wrong=format_decimal(exam.points_wrong),
-        points_blank=format_decimal(exam.points_blank), header=exam.header or "", date=exam.date, duration_minutes=exam.duration_minutes, complement_correction=exam.complement_correction, template=ExamTemplate(exam.template), answers_token=exam.answers_token, answers_enabled=exam.answers_enabled, created_at=exam.created_at, updated_at=exam.updated_at,
+        points_blank=format_decimal(exam.points_blank), header=exam.header or "", date=exam.date, duration_minutes=exam.duration_minutes, complement_correction=exam.complement_correction, template=ExamTemplate(exam.template), answers_token=exam.answers_token, answers_enabled=exam.answers_enabled,
+        table_id=strawberry.ID(exam.table_id) if exam.table_id else None, created_at=exam.created_at, updated_at=exam.updated_at,
         exercises=[ExamExercise(
             id=strawberry.ID(item.id), source_id=strawberry.ID(item.source_id) if item.source_id else None,
             course_source_id=strawberry.ID(item.course_source_id) if item.course_source_id else None, title=item.title,
@@ -860,6 +863,21 @@ class ScanQuestion:
 
 
 @strawberry.type
+class ScanStudent:
+    row_id: strawberry.ID
+    matricola: str | None
+    last_name: str
+    first_name: str
+
+
+@strawberry.type
+class ScanHandwriting:
+    last_name: str
+    first_name: str
+    matricola: str
+
+
+@strawberry.type
 class ScanSheet:
     id: strawberry.ID
     page: int
@@ -877,6 +895,10 @@ class ScanSheet:
     warnings: list[str]
     error: str | None
     questions: list[ScanQuestion]
+    student: ScanStudent | None = strawberry.field(description="Studente della tabella abbinato al foglio di un codice anonimo.")
+    student_match: str | None = strawberry.field(description="auto (abbinato dal riconoscimento), review (proposta da confermare), manual (scelto a mano).")
+    match_margin: float | None = strawberry.field(description="Scarto del riconoscimento tra il primo e il secondo candidato; più è grande, più l'abbinamento è sicuro.")
+    handwriting: ScanHandwriting | None = strawberry.field(description="Lettura libera della scrittura a mano, se riconosciuta.")
 
 
 @strawberry.type
@@ -885,6 +907,7 @@ class ExamScan:
     exam_id: strawberry.ID
     filename: str
     status: str = strawberry.field(description="queued, running, done, failed, interrupted.")
+    table_id: strawberry.ID | None = strawberry.field(description="Tabella i cui studenti sono candidati per i fogli dei codici anonimi.")
     pages_total: int | None
     pages_done: int
     error: str | None
@@ -902,6 +925,13 @@ class ExamScanResult:
 
 
 @strawberry.input
+class AssignScanSheetStudentInput:
+    id: strawberry.ID
+    row_id: strawberry.ID | None = strawberry.field(default=None, description="Studente della tabella della scansione; null per nessuno.")
+    automatic: bool = strawberry.field(default=False, description="Torna alla proposta del riconoscimento, ignorando rowId.")
+
+
+@strawberry.input
 class ReviewScanSheetInput:
     id: strawberry.ID
     answers: str | None = strawberry.field(description="Una lettera per domanda, '-' per la vuota; null torna alla lettura ottica.")
@@ -910,9 +940,13 @@ class ReviewScanSheetInput:
 def scan_summary_type(scan, total, review, errors, sheets=None):
     return ExamScan(
         id=strawberry.ID(scan.id), exam_id=strawberry.ID(scan.exam_id), filename=scan.filename, status=scan.status,
-        pages_total=scan.pages_total, pages_done=scan.pages_done, error=scan.error, created_at=scan.created_at,
+        table_id=strawberry.ID(scan.table_id) if scan.table_id else None, pages_total=scan.pages_total, pages_done=scan.pages_done, error=scan.error, created_at=scan.created_at,
         sheet_count=total, review_count=review, error_count=errors, sheets=sheets,
     )
+
+
+def scan_student(row):
+    return ScanStudent(row_id=strawberry.ID(row.id), matricola=row.matricola, last_name=row.last_name, first_name=row.first_name) if row else None
 
 
 def scan_type(data):
@@ -929,6 +963,11 @@ def scan_type(data):
             matricola=code.matricola if code else None, personal=bool(code and code.first_name is not None),
             warnings=list(sheet.warnings or []), error=sheet.error,
             questions=[ScanQuestion(status=item["status"], levels=list(item["levels"])) for item in sheet.details or []],
+            student=scan_student(data.rows.get(sheet.student_row_id)) if sheet.student_row_id else None,
+            student_match=sheet.student_match, match_margin=sheet.match_margin,
+            handwriting=ScanHandwriting(**{key: (sheet.handwriting.get(field) or {}).get("text", "") for key, field in
+                                           (("last_name", "last_name"), ("first_name", "first_name"), ("matricola", "matricola"))})
+            if sheet.handwriting else None,
         ))
     review = sum(1 for sheet in sheets if sheet.status == "review")
     errors = sum(1 for sheet in sheets if sheet.status == "error")
@@ -1125,6 +1164,11 @@ class Query:
         image = await execute(info.context["store"].scan_sheet_image(str(id)))
         return base64.b64encode(image).decode() if image else None
 
+    @strawberry.field(description="Ritaglio JPEG dell'intestazione del foglio con cognome, nome e matricola scritti a mano, in base64.")
+    async def scan_sheet_header_image(self, info: Info, id: strawberry.ID) -> str | None:
+        image = await execute(info.context["store"].scan_sheet_header_image(str(id)))
+        return base64.b64encode(image).decode() if image else None
+
     @strawberry.field(description="Token API personali; disponibile soltanto con il login dal browser.")
     async def api_tokens(self, info: Info) -> list[ApiToken]:
         require_browser_session(info)
@@ -1284,7 +1328,8 @@ class Mutation:
         operation = info.context["store"].update_exam(str(input.id), input.title, input.points_correct, input.points_wrong, input.points_blank, input.header,
             date=given(input.date), clear_date=input.date is None,
             duration=given(input.duration_minutes), clear_duration=input.duration_minutes is None,
-            complement_correction=input.complement_correction, template=input.template.value if input.template else None)
+            complement_correction=input.complement_correction, template=input.template.value if input.template else None,
+            table_id=str(input.table_id) if given(input.table_id) else None, clear_table=input.table_id is None)
         return await mutate(operation, ExamResult, "exam", exam_type)
 
     @strawberry.mutation(description="Crea, disattivato, il link pubblico con le risposte giuste, per stamparne il QR prima della prova; "
@@ -1346,6 +1391,12 @@ class Mutation:
     @strawberry.mutation(description="Conferma a mano le risposte di un foglio scansionato, o torna alla lettura ottica.")
     async def review_scan_sheet(self, info: Info, input: ReviewScanSheetInput) -> ExamScanResult:
         return await mutate(info.context["store"].review_scan_sheet(str(input.id), input.answers), ExamScanResult, "scan", scan_type)
+
+    @strawberry.mutation(description="Sceglie a mano lo studente di un foglio scansionato, o torna alla proposta del riconoscimento; "
+                                     "gli altri fogli non scelti a mano si riabbinano.")
+    async def assign_scan_sheet_student(self, info: Info, input: AssignScanSheetStudentInput) -> ExamScanResult:
+        operation = info.context["store"].assign_scan_sheet_student(str(input.id), str(input.row_id) if input.row_id else None, input.automatic)
+        return await mutate(operation, ExamScanResult, "scan", scan_type)
 
     @strawberry.mutation(description="Elimina una scansione con i fogli letti; non durante l'elaborazione.")
     async def delete_exam_scan(self, info: Info, id: strawberry.ID) -> ExamScanResult:

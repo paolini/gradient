@@ -31,7 +31,8 @@ Le altre librerie e le modalità di distribuzione sono ancora da confermare. È 
 - `schema.graphql`: contratto GraphQL esportato.
 - `tests/`: test con e senza database.
 - `examples/`: CSV di esempio con dati fittizi.
-- `experiments/`: esperimenti non integrati nel codice in esecuzione, ciascuno con il proprio progetto uv e un README; esclusi dall'immagine Docker. `experiments/ocr/` prova TrOCR per la matricola scritta a mano.
+- `ocr/`: servizio facoltativo di riconoscimento della scrittura a mano (FastAPI, PyTorch CPU, TrOCR), con il proprio progetto uv, lockfile e Dockerfile; non è nell'immagine principale.
+- `experiments/`: esperimenti non integrati nel codice in esecuzione, ciascuno con il proprio progetto uv e un README; esclusi dall'immagine Docker. `experiments/ocr/` contiene la prova di TrOCR su matricole sintetiche e su scansioni reali, da cui deriva il servizio `ocr/`.
 
 Le dipendenze Python sono in `pyproject.toml` e `uv.lock`. Gli ambienti locali, `node_modules`, i risultati delle compilazioni e i file `.env` sono esclusi dal versionamento; i lockfile vanno invece conservati in Git.
 
@@ -115,6 +116,7 @@ Gli errori operativi riconosciuti sono intercettati e producono un solo messaggi
 - `0017`: note del corso (`courses.notes`, testo facoltativo), lette e scritte con `courseNotes` e `updateCourseNotes` e non esposte dal tipo `Course`, per non mostrarle nell'anteprima degli inviti.
 - `0018`: codice del link pubblico con le risposte giuste (`exams.answers_token`, facoltativo e univoco, in chiaro), gestito con `setExamAnswersLink`.
 - `0019`: stato del link delle risposte (`exams.answers_enabled`), separato dal codice, che non cambia più attivando o disattivando il link; i link già attivi restano attivi.
+- `0020`: tabella della prova collegata al compito (`exams.table_id`, facoltativa, `SET NULL` se la tabella viene eliminata) e usata dalla scansione (`exam_scans.table_id`); per ogni foglio ritaglio dell'intestazione, riconoscimento della scrittura, studente abbinato (`student_row_id`, `SET NULL`), tipo di abbinamento e scarto.
 
 ### Storico
 
@@ -129,6 +131,18 @@ Gli errori operativi riconosciuti sono intercettati e producono un solo messaggi
 `gradient/omr.py` legge le scansioni senza accesso al database: `render_pages` converte il PDF una pagina alla volta (pypdfium2, 200 dpi, scala di grigi); `Page` trova i quattro segni (confronto con un quadrato pieno circondato da bianco, su somme cumulative; ne bastano tre) e calcola la trasformazione da millimetri a pixel; `refine` la ricalcola sui baricentri di tutte le caselle del foglio, scartando quelle anomale; `read_sheet` legge il codice, prova anche il foglio capovolto, e normalizza l'annerimento di ogni casella tra le caselle vuote e quelle annerite in stampa del codice. Le coordinate delle caselle vengono dai `metadata` `<bubble>` del modello di stampa, interrogati nella stessa compilazione del PDF e salvati in `exam_prints` a ogni stampa (`Store.save_exam_print`); `Store.latest_exam_print` le restituisce nel formato di `read_sheet`. L'allineamento fine non può spostare le caselle più di 1,5 mm rispetto ai segni: oltre, si aggancerebbero alla riga accanto della griglia, che ha passo 4,4 mm. I test (`tests/test_omr.py`) usano scansioni sintetiche: fogli generati, segni disegnati, rotazione e sfocatura.
 
 `POST /exams/{id}/scans` (`gradient/scanning.py`) riceve il PDF come corpo `application/pdf`, con il nome del file facoltativo nell'intestazione `X-Filename` (codificato come URL), e risponde 202 con l'identificatore della scansione. Autenticazione e controlli sono quelli di GraphQL; un token in sola lettura non può caricare. Il file va in un file temporaneo, eliminato al termine. Un task asincrono nello stesso processo del backend legge le pagine una alla volta in un processo figlio dedicato (`TypstWorker` riusato, distinto da quello di Typst, limite di 60 secondi per pagina, chiuso dopo due minuti di inattività), salvando fogli e avanzamento; un lock serializza le scansioni. All'avvio le scansioni `queued` o `running` diventano `interrupted`; il controllo non impedisce l'avvio se MariaDB non risponde. Ogni foglio conserva risposte lette, eventuale revisione, dettagli per domanda, avvisi e un ritaglio JPEG a 150 dpi della zona con griglia e codice (miniatura della pagina se illeggibile), restituito in base64 da `scanSheetImage`. Chiave e punteggio si calcolano a ogni lettura dai codici e dallo schema attuali del compito. In sviluppo Vite inoltra `/exams` al backend; se dopo un riavvio di Vite le richieste a `/exams` ricevono la pagina HTML, riavviare `make dev`.
+
+### Riconoscimento della scrittura
+
+`gradient/handwriting.py` ritaglia cognome, nome e matricola dall'intestazione del foglio registrato, a posizioni fisse del modello A4 (`FIELDS_MM`, da tenere allineate a `field` in `exam_template.typ`), in una pagina ridisegnata a 300 dpi con la trasformazione della lettura ottica scalata; toglie la linea stampata conservando i tratti che la attraversano, e restituisce i PNG dei campi e un JPEG dell'intestazione (`header_image`, letto con `scanSheetHeaderImage`). Se `OCR_URL` è configurato e il compito ha una tabella, `process_scan` invia i campi dei fogli con codice anonimo al servizio (`POST /read`, token facoltativo `OCR_TOKEN` come Bearer, timeout `OCR_TIMEOUT_SECONDS`) e salva lettura e punteggi in `exam_scan_sheets.handwriting`; un errore del servizio lascia sul foglio un avviso e un log senza dettagli. Alla fine `Store.match_scan` applica `match_sheets`: somma sui tre campi della log-probabilità del valore dello studente, non meno di `-MISMATCH` (8), abbinamento automatico con scarto dal secondo di almeno `MARGIN` (5); se più fogli indicano lo stesso studente resta automatico soltanto quello che supera gli altri di almeno `MARGIN`. `assignScanSheetStudent` sceglie a mano lo studente (`manual`) o torna alla proposta (`automatic`) e riabbina gli altri fogli, escludendo gli studenti scelti a mano. I test del matching sono in `tests/test_handwriting.py`; il flusso su MariaDB (`tests/test_scans.py`) sostituisce il servizio con una funzione simulata.
+
+Il servizio `ocr/app.py` non accede al database: riceve immagini e valori candidati e, per ogni campo, restituisce la lettura libera (beam search a 4; per la matricola soltanto cifre) e la log-probabilità dei 20 valori più vicini alla lettura per distanza di edit, normalizzata su di essi; nomi in maiuscolo e con iniziali maiuscole, vocali accentate anche senza accento e con apostrofo. Le proiezioni dell'immagine nell'attenzione incrociata si calcolano una volta per campo e la cache si estende al lotto come vista (`expand`), non come copia. Elabora una richiesta alla volta; servono circa 2 GB di RAM. Per lo sviluppo:
+
+```bash
+cd ocr && uv sync && uv run uvicorn app:app --port 8001
+```
+
+e `OCR_URL=http://127.0.0.1:8001` nel `.env` del backend. Il modello si scarica alla prima esecuzione nella cache di Hugging Face; nell'immagine (`docker build -t gradient-ocr ocr`) si scarica durante la build e a runtime il servizio non accede a Internet.
 
 ### Revisioni degli esercizi
 

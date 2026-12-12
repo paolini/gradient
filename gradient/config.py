@@ -27,6 +27,10 @@ class Settings(BaseSettings):
     wso2_authorize_url: str = "https://iam.unipi.it/oauth2/authorize"
     wso2_token_url: str = "https://iam.unipi.it/oauth2/token"
     wso2_userinfo_url: str = "https://iam.unipi.it/oauth2/userinfo"
+    # Servizio facoltativo di riconoscimento della scrittura a mano (ocr/); vuoto per non usarlo.
+    ocr_url: str = ""
+    ocr_token: SecretStr = SecretStr("")
+    ocr_timeout_seconds: float = Field(default=180.0, gt=0)
 
     @model_validator(mode="after")
     def validate_auth(self):

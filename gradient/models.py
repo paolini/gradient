@@ -2,7 +2,7 @@ from datetime import date as DateValue, datetime
 from decimal import Decimal
 from uuid import uuid4
 
-from sqlalchemy import JSON, BigInteger, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Integer, LargeBinary, MetaData, Numeric, String, Text, UniqueConstraint
+from sqlalchemy import JSON, BigInteger, Boolean, CheckConstraint, Date, DateTime, Float, ForeignKey, Integer, LargeBinary, MetaData, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.dialects.mysql import DATETIME, MEDIUMBLOB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -206,7 +206,7 @@ class ContainerRef(Base):
 
 
 class Exam(Base):
-    """Compito del corso, indipendente dalle tabelle delle prove."""
+    """Compito del corso, collegato facoltativamente alla tabella della prova."""
     __tablename__ = "exams"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
@@ -231,6 +231,8 @@ class Exam(Base):
     answers_token: Mapped[str | None] = mapped_column(String(16), unique=True)
     # Il link mostra le risposte soltanto se attivo; disattivandolo il codice resta lo stesso.
     answers_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    # Tabella della prova: i suoi studenti sono i candidati per i fogli dei codici anonimi.
+    table_id: Mapped[str | None] = mapped_column(ForeignKey("course_tables.id", ondelete="SET NULL"), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime)
     updated_at: Mapped[datetime] = mapped_column(DateTime)
 
@@ -291,6 +293,8 @@ class ExamScan(Base):
     exam_id: Mapped[str] = mapped_column(ForeignKey("exams.id", ondelete="CASCADE"), index=True)
     # Stampa le cui coordinate sono state usate per leggere i fogli.
     print_id: Mapped[str | None] = mapped_column(ForeignKey("exam_prints.id", ondelete="SET NULL"))
+    # Tabella i cui studenti sono stati candidati nel riconoscimento della scrittura.
+    table_id: Mapped[str | None] = mapped_column(ForeignKey("course_tables.id", ondelete="SET NULL"))
     filename: Mapped[str] = mapped_column(String(255))
     # queued, running, done, failed, interrupted
     status: Mapped[str] = mapped_column(String(16))
@@ -320,6 +324,17 @@ class ExamScanSheet(Base):
     error: Mapped[str | None] = mapped_column(String(500))
     # Ritaglio JPEG della zona con griglia e codice (o della pagina, se illeggibile).
     image: Mapped[bytes | None] = mapped_column(LargeBinary().with_variant(MEDIUMBLOB(), "mysql", "mariadb"))
+    # Ritaglio JPEG dell'intestazione con cognome, nome e matricola scritti a mano.
+    header_image: Mapped[bytes | None] = mapped_column(LargeBinary().with_variant(MEDIUMBLOB(), "mysql", "mariadb"))
+    # Riconoscimento della scrittura (codici anonimi): per campo, lettura libera e log-probabilità
+    # dei valori della tabella valutati. Assente se il servizio non è configurato o non ha risposto.
+    handwriting: Mapped[dict | None] = mapped_column(JSON)
+    # Studente della tabella del compito: proposto dal riconoscimento o scelto a mano.
+    student_row_id: Mapped[str | None] = mapped_column(ForeignKey("student_rows.id", ondelete="SET NULL"), index=True)
+    # auto (abbinato dal riconoscimento), review (proposta da confermare), manual (scelto a mano).
+    student_match: Mapped[str | None] = mapped_column(String(16))
+    # Scarto in log-probabilità tra il migliore e il secondo candidato.
+    match_margin: Mapped[float | None] = mapped_column(Float)
 
 
 class HistoryEntry(Base):

@@ -23,7 +23,7 @@ async function mutateExam(operation: string, variables: Record<string, unknown>,
   return result.exam;
 }
 
-function SettingsForm({ exam, onSaved }: { exam: Exam; onSaved: (exam: Exam) => void }) {
+function SettingsForm({ exam, tables, onSaved }: { exam: Exam; tables: CourseTable[]; onSaved: (exam: Exam) => void }) {
   const [title, setTitle] = useState(exam.title);
   const [correct, setCorrect] = useState(exam.pointsCorrect);
   const [wrong, setWrong] = useState(exam.pointsWrong);
@@ -33,18 +33,19 @@ function SettingsForm({ exam, onSaved }: { exam: Exam; onSaved: (exam: Exam) => 
   const [duration, setDuration] = useState(exam.durationMinutes?.toString() ?? '');
   const [complement, setComplement] = useState(exam.complementCorrection);
   const [template, setTemplate] = useState<ExamTemplate>(exam.template);
+  const [tableId, setTableId] = useState(exam.tableId ?? '');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const dirty = title !== exam.title || correct !== exam.pointsCorrect || wrong !== exam.pointsWrong || blank !== exam.pointsBlank || header !== exam.header || date !== (exam.date ?? '') || duration !== (exam.durationMinutes?.toString() ?? '') || complement !== exam.complementCorrection || template !== exam.template;
+  const dirty = title !== exam.title || correct !== exam.pointsCorrect || wrong !== exam.pointsWrong || blank !== exam.pointsBlank || header !== exam.header || date !== (exam.date ?? '') || duration !== (exam.durationMinutes?.toString() ?? '') || complement !== exam.complementCorrection || template !== exam.template || tableId !== (exam.tableId ?? '');
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     setPending(true); setError(''); setNotice('');
     try {
-      const saved = await mutateExam(operations.updateExam, { input: { id: exam.id, title, pointsCorrect: correct, pointsWrong: wrong, pointsBlank: blank, header, date: date || null, durationMinutes: duration ? Number(duration) : null, complementCorrection: complement, template } }, 'updateExam');
+      const saved = await mutateExam(operations.updateExam, { input: { id: exam.id, title, pointsCorrect: correct, pointsWrong: wrong, pointsBlank: blank, header, date: date || null, durationMinutes: duration ? Number(duration) : null, complementCorrection: complement, template, tableId: tableId || null } }, 'updateExam');
       // Il server normalizza i numeri (per esempio 0.50 diventa 0,5).
-      setTitle(saved.title); setCorrect(saved.pointsCorrect); setWrong(saved.pointsWrong); setBlank(saved.pointsBlank); setHeader(saved.header); setDate(saved.date ?? ''); setDuration(saved.durationMinutes?.toString() ?? ''); setComplement(saved.complementCorrection); setTemplate(saved.template);
+      setTitle(saved.title); setCorrect(saved.pointsCorrect); setWrong(saved.pointsWrong); setBlank(saved.pointsBlank); setHeader(saved.header); setDate(saved.date ?? ''); setDuration(saved.durationMinutes?.toString() ?? ''); setComplement(saved.complementCorrection); setTemplate(saved.template); setTableId(saved.tableId ?? '');
       onSaved(saved);
       setNotice('Impostazioni salvate.');
     } catch (failure) { setError(message(failure, 'Salvataggio non riuscito.')); }
@@ -62,6 +63,11 @@ function SettingsForm({ exam, onSaved }: { exam: Exam; onSaved: (exam: Exam) => 
           <label>Data<input type="date" value={date} onChange={event => setDate(event.target.value)} min="1000-01-01" max="9999-12-31" /></label>
           <label>Tempo a disposizione, in minuti<input type="number" value={duration} onChange={event => setDuration(event.target.value)} min={1} max={1440} step={1} /></label>
         </div>
+        <label className="template-field">Tabella della prova<select value={tableId} onChange={event => setTableId(event.target.value)}>
+          <option value="">Nessuna</option>
+          {tables.map(table => <option key={table.id} value={table.id}>{table.name}{table.date ? ` (${formatDate(table.date)})` : ''}</option>)}
+        </select></label>
+        <p className="hint">Gli studenti della tabella sono i candidati per i fogli dei codici anonimi: se il riconoscimento della scrittura è attivo, le scansioni abbinano ogni foglio allo studente che vi ha scritto cognome, nome e matricola.</p>
         <label className="template-field">Modello di stampa<select value={template} onChange={event => setTemplate(event.target.value as ExamTemplate)}>
           <option value="A4">{TEMPLATE_NAMES.A4}: un foglio solo fronte per codice, con lettura ottica</option>
           <option value="A3">{TEMPLATE_NAMES.A3}: un A3 fronte-retro piegato a libretto</option>
@@ -631,7 +637,7 @@ export default function ExamPage({ courseId, examId }: { courseId: string; examI
       <button type="button" className="secondary danger" onClick={() => void remove()}>Elimina compito</button></div>
     {error && <p role="alert" className="error">{error}</p>}
     <div className="exam-layout">
-      <SettingsForm key={exam.id} exam={exam} onSaved={setExam} />
+      <SettingsForm key={exam.id} exam={exam} tables={tables.items} onSaved={setExam} />
       <ExercisesSection exam={exam} onChange={setExam} />
       <CodesSection exam={exam} tables={tables.items} onChange={setExam} />
       {(exam.answersToken || (exam.codes.length > 0 && exam.exercises.some(item => item.kind === 'CHOICE'))) && <AnswersLinkSection exam={exam} onChange={setExam} />}

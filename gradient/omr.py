@@ -358,9 +358,25 @@ def read_page(path: str, index: int, bubbles: dict[int, list[dict]], complement:
     xs, ys = [u for u, _ in corners], [v for _, v in corners]
     top, bottom = max(0, int(min(ys) - margin)), min(page.ink.shape[0], int(max(ys) + margin))
     left, right = max(0, int(min(xs) - margin)), min(page.ink.shape[1], int(max(xs) + margin))
+    from gradient.handwriting import FIELDS_DPI, header_fields
+
+    # I campi scritti a mano si leggono meglio a risoluzione più alta: si ridisegna la pagina e si
+    # riusa la trasformazione già calcolata, scalata.
+    try:
+        detailed = _render_page(path, index, FIELDS_DPI)
+        if reading.rotated:
+            detailed = detailed[::-1, ::-1]
+        high = page.copy()
+        high.ink = detailed
+        high.transform = np.diag([FIELDS_DPI / DPI, FIELDS_DPI / DPI, 1.0]) @ page.transform
+        fields, header = header_fields(high)
+    except Exception:  # pagina non ridisegnabile: si usano i campi alla risoluzione della lettura
+        fields, header = header_fields(page)
     return {
         "status": "review" if reading.needs_review else "ok",
         "code": reading.code,
+        "fields": fields,
+        "header": header,
         "answers": reading.answers,
         "details": [{"status": question.status, "levels": question.levels} for question in reading.questions],
         "warnings": reading.warnings,
