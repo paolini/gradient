@@ -321,3 +321,5 @@ td.token-actions { text-align: right; }
 .record-differences { font-size: 14px; margin: 0 0 8px; padding-left: 20px; }
 .record-differences s { color: #71817d; }
 .hint.warning { color: #8a4b00; }
+.scan-table tr.student-pending td:first-child { box-shadow: inset 3px 0 0 #d99a1e; }
+.scan-table tr.student-pending td:last-child { color: #8a5a00; font-weight: 600; }
