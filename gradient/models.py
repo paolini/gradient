@@ -337,6 +337,9 @@ class ExamScanSheet(Base):
     # auto (abbinato dal riconoscimento), review (proposta da confermare), manual (scelto a mano),
     # new (studente assente dalla tabella, da aggiungere alla registrazione dei risultati).
     student_match: Mapped[str | None] = mapped_column(String(16))
+    # Studente nuovo (student_match = new): matricola, last_name, first_name corretti a mano;
+    # assente per usare la lettura della scrittura.
+    new_student: Mapped[dict | None] = mapped_column(JSON)
     # Scarto in log-probabilità tra il migliore e il secondo candidato.
     match_margin: Mapped[float | None] = mapped_column(Float)
 

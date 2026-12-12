@@ -116,6 +116,7 @@ Gli errori operativi riconosciuti sono intercettati e producono un solo messaggi
 - `0017`: note del corso (`courses.notes`, testo facoltativo), lette e scritte con `courseNotes` e `updateCourseNotes` e non esposte dal tipo `Course`, per non mostrarle nell'anteprima degli inviti.
 - `0018`: codice del link pubblico con le risposte giuste (`exams.answers_token`, facoltativo e univoco, in chiaro), gestito con `setExamAnswersLink`.
 - `0019`: stato del link delle risposte (`exams.answers_enabled`), separato dal codice, che non cambia più attivando o disattivando il link; i link già attivi restano attivi.
+- `0022`: dati corretti a mano dello studente nuovo di un foglio anonimo (`exam_scan_sheets.new_student`), usati dalla registrazione al posto della lettura.
 - `0021`: colonne usate nell'ultima registrazione dei risultati (`exams.result_columns`, per dato), riproposte alla successiva.
 - `0020`: tabella della prova collegata al compito (`exams.table_id`, facoltativa, `SET NULL` se la tabella viene eliminata) e usata dalla scansione (`exam_scans.table_id`); per ogni foglio ritaglio dell'intestazione, riconoscimento della scrittura, studente abbinato (`student_row_id`, `SET NULL`), tipo di abbinamento e scarto.
 

@@ -52,6 +52,11 @@ input AssignScanSheetStudentInput {
   Studente assente dalla tabella, da aggiungere quando si registrano i risultati; ignora rowId.
   """
   new: Boolean! = false
+
+  """
+  Con new: matricola, cognome e nome corretti; assente per lasciare quelli salvati.
+  """
+  newStudent: ScanNewStudentDataInput = null
 }
 
 type Cell {
@@ -935,6 +940,19 @@ type ScanHandwriting {
   matricola: String!
 }
 
+"""Studente nuovo di un foglio anonimo, con i dati corretti a mano."""
+type ScanNewStudent {
+  matricola: String
+  lastName: String!
+  firstName: String!
+}
+
+input ScanNewStudentDataInput {
+  matricola: String = null
+  lastName: String! = ""
+  firstName: String! = ""
+}
+
 input ScanNewStudentInput {
   sheetId: ID!
   matricola: String = null
@@ -1093,6 +1111,9 @@ type ScanSheet {
 
   """Lettura libera della scrittura a mano, se riconosciuta."""
   handwriting: ScanHandwriting
+
+  """Dati corretti a mano dello studente nuovo (studentMatch new)."""
+  newStudent: ScanNewStudent
 }
 
 type ScanStudent {

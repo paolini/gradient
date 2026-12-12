@@ -26,9 +26,19 @@ function sheetStatus(sheet: ScanSheet, scan: ExamScan) {
   return sheet.status === 'review' ? 'da rivedere, da confermare' : 'da confermare';
 }
 
+/** Dati dello studente nuovo: quelli corretti a mano, altrimenti la lettura della scrittura. */
+function newStudentData(sheet: ScanSheet) {
+  if (sheet.newStudent) return { matricola: sheet.newStudent.matricola ?? '', lastName: sheet.newStudent.lastName, firstName: sheet.newStudent.firstName };
+  const read = sheet.handwriting;
+  return { matricola: (read?.matricola ?? '').replace(/\D/g, ''), lastName: read?.lastName.trim() ?? '', firstName: read?.firstName.trim() ?? '' };
+}
+
 function studentName(sheet: ScanSheet) {
   if (sheet.personal) return [sheet.lastName, sheet.firstName].filter(Boolean).join(' ') || '—';
-  if (sheet.studentMatch === 'new') return sheet.handwriting ? `${sheet.handwriting.lastName} ${sheet.handwriting.firstName}`.trim() || 'nuovo' : 'nuovo';
+  if (sheet.studentMatch === 'new') {
+    const data = newStudentData(sheet);
+    return `${data.lastName} ${data.firstName}`.trim() || 'nuovo';
+  }
   if (!sheet.student) return sheet.studentMatch === 'manual' ? 'nessuno' : 'anonimo';
   return `${sheet.student.lastName} ${sheet.student.firstName}`.trim();
 }
@@ -171,6 +181,11 @@ function StudentChoice({ sheet, tableId, onSaved }: { sheet: ScanSheet; tableId:
   const [image, setImage] = useState<string | null | undefined>(undefined);
   const [students, setStudents] = useState<Student[] | null>(null);
   const [rowId, setRowId] = useState(sheet.studentMatch === 'new' ? NEW : sheet.student?.rowId ?? '');
+  const [newStudent, setNewStudent] = useState(() => newStudentData(sheet));
+  const savedRowId = sheet.studentMatch === 'new' ? NEW : sheet.student?.rowId ?? '';
+  const saved = newStudentData(sheet);
+  const unsaved = rowId !== savedRowId || (rowId === NEW && (sheet.studentMatch !== 'new'
+    || newStudent.lastName !== saved.lastName || newStudent.firstName !== saved.firstName || newStudent.matricola !== saved.matricola));
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
 
@@ -184,7 +199,7 @@ function StudentChoice({ sheet, tableId, onSaved }: { sheet: ScanSheet; tableId:
     return () => { active = false; };
   }, [sheet.id, tableId]);
 
-  async function assign(input: { rowId?: string | null; automatic?: boolean; new?: boolean }) {
+  async function assign(input: { rowId?: string | null; automatic?: boolean; new?: boolean; newStudent?: { matricola: string | null; lastName: string; firstName: string } }) {
     setPending(true); setError('');
     try {
       const data = await graphql<{ assignScanSheetStudent: MutationResult<{ scan: ExamScan | null }> }>(operations.assignScanSheetStudent, { input: { id: sheet.id, ...input } });
@@ -202,15 +217,28 @@ function StudentChoice({ sheet, tableId, onSaved }: { sheet: ScanSheet; tableId:
     {sheet.handwriting && <p className="hint">Letto: {sheet.handwriting.lastName || '—'} · {sheet.handwriting.firstName || '—'} · {sheet.handwriting.matricola || '—'}
       {sheet.matchMargin !== null && ` · scarto dal secondo candidato ${sheet.matchMargin.toLocaleString('it')}`}</p>}
     {error && <p role="alert" className="error">{error}</p>}
-    <form onSubmit={(event: FormEvent) => { event.preventDefault(); void assign(rowId === NEW ? { new: true } : { rowId: rowId || null }); }}>
+    <form onSubmit={(event: FormEvent) => { event.preventDefault(); void assign(rowId === NEW ? { new: true, newStudent: { ...newStudent, matricola: newStudent.matricola.trim() || null } } : { rowId: rowId || null }); }}>
       <label>Studente<select value={rowId} disabled={!students || pending} onChange={event => setRowId(event.target.value)}>
         <option value="">Nessuno</option>
         <option value={NEW}>Nuovo studente, da aggiungere alla tabella</option>
         {(students ?? []).map(student => <option key={student.id} value={student.id}>{student.lastName} {student.firstName}{student.matricola ? ` · ${student.matricola}` : ''}</option>)}
       </select></label>
+      {rowId === NEW && <>
+        <div className="new-student">
+          <label>Cognome<input value={newStudent.lastName} maxLength={200} onChange={event => setNewStudent({ ...newStudent, lastName: event.target.value })} /></label>
+          <label>Nome<input value={newStudent.firstName} maxLength={200} onChange={event => setNewStudent({ ...newStudent, firstName: event.target.value })} /></label>
+          <label>Matricola<input value={newStudent.matricola} maxLength={64} inputMode="numeric" onChange={event => setNewStudent({ ...newStudent, matricola: event.target.value })} /></label>
+        </div>
+        {(() => {
+          const same = (students ?? []).find(student => student.matricola && student.matricola === newStudent.matricola.trim());
+          return same ? <p className="hint warning">La matricola è già nella tabella, di {same.lastName} {same.firstName}: se è lo stesso studente sceglierlo dall'elenco.</p>
+            : <p className="hint">Dati letti dalla scrittura, da correggere guardando l'intestazione: si usano quando si registrano i risultati nella tabella.</p>;
+        })()}
+      </>}
       <div className="form-actions">
+        {unsaved && <small className="unsaved" role="status">Scelta non salvata</small>}
         {sheet.studentMatch === 'manual' && sheet.handwriting && <button type="button" className="secondary" disabled={pending} onClick={() => void assign({ automatic: true })}>Torna al riconoscimento</button>}
-        <button disabled={pending || !students}>{sheet.studentMatch === 'review' && rowId === (sheet.student?.rowId ?? '') ? 'Conferma studente' : 'Scegli studente'}</button>
+        <button disabled={pending || !students}>{rowId === NEW ? (sheet.studentMatch === 'new' ? 'Salva i dati' : 'Scegli nuovo studente') : sheet.studentMatch === 'review' && rowId === (sheet.student?.rowId ?? '') ? 'Conferma studente' : 'Scegli studente'}</button>
       </div>
     </form>
   </div>;
@@ -227,7 +255,8 @@ function Answers({ answers, answerKey }: { answers: string | null; answerKey: st
 
 function SheetReview({ sheet, tableId, onSaved }: { sheet: ScanSheet; tableId: string | null; onSaved: (scan: ExamScan) => void }) {
   const [image, setImage] = useState<string | null | undefined>(undefined);
-  const [answers, setAnswers] = useState(sheet.reviewedAnswers ?? (sheet.readAnswers ?? '').replace(/[*?]/g, ''));
+  const savedAnswers = sheet.reviewedAnswers ?? (sheet.readAnswers ?? '').replace(/[*?]/g, '');
+  const [answers, setAnswers] = useState(savedAnswers);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
 
@@ -260,7 +289,7 @@ function SheetReview({ sheet, tableId, onSaved }: { sheet: ScanSheet; tableId: s
         : <p className="muted-text">Immagine non disponibile.</p>}
     </div>
     <div className="sheet-details">
-      {tableId && !sheet.personal && sheet.code !== null && <StudentChoice key={sheet.id + (sheet.student?.rowId ?? '') + (sheet.studentMatch ?? '')} sheet={sheet} tableId={tableId} onSaved={onSaved} />}
+      {tableId && !sheet.personal && sheet.code !== null && <StudentChoice key={sheet.id + (sheet.student?.rowId ?? '') + (sheet.studentMatch ?? '') + JSON.stringify(sheet.newStudent)} sheet={sheet} tableId={tableId} onSaved={onSaved} />}
       {sheet.error && <p className="error">{sheet.error}</p>}
       {sheet.warnings.length > 0 && <ul className="sheet-warnings">{sheet.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>}
       {sheet.questions.length > 0 && <table className="question-table">
@@ -278,6 +307,7 @@ function SheetReview({ sheet, tableId, onSaved }: { sheet: ScanSheet; tableId: s
         </label>
         <div className="form-actions">
           {sheet.reviewedAnswers && <button type="button" className="secondary" disabled={pending} onClick={() => void save(null)}>Torna alla lettura ottica</button>}
+          {answers !== savedAnswers && <small className="unsaved" role="status">Modifica non salvata</small>}
           <button disabled={pending || answers.length !== sheet.key.length}>Conferma risposte</button>
         </div>
       </form>}
@@ -348,7 +378,7 @@ export default function ScanPage({ courseId, examId, scanId }: { courseId: strin
             <tr className={`status-${sheet.status}${studentPending(sheet, scan) ? ' student-pending' : ''}${open === sheet.id ? ' open' : ''}`} onClick={() => setOpen(current => current === sheet.id ? null : sheet.id)}>
               <td>{sheet.page}</td><td className="code">{sheet.code ?? '—'}</td><td>{sheet.code === null ? '—' : studentName(sheet)}
                 {sheet.studentMatch && <small className={`match match-${sheet.studentMatch}`}> {MATCH_LABELS[sheet.studentMatch]}</small>}</td>
-              <td>{sheet.personal ? sheet.matricola ?? '' : sheet.student?.matricola ?? ''}</td><td><Answers answers={sheet.answers} answerKey={sheet.key} /></td>
+              <td>{sheet.personal ? sheet.matricola ?? '' : sheet.studentMatch === 'new' ? newStudentData(sheet).matricola : sheet.student?.matricola ?? ''}</td><td><Answers answers={sheet.answers} answerKey={sheet.key} /></td>
               <td className="key">{sheet.key ?? ''}</td><td className="score">{sheet.score ?? '—'}</td>
               <td><button type="button" className="link-button" aria-expanded={open === sheet.id}>{sheetStatus(sheet, scan)}</button></td>
             </tr>
