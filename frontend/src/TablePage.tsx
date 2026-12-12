@@ -379,9 +379,9 @@ export default function TablePage({ courseId, tableId }: { courseId: string; tab
       </div>}
       {visibleColumns.length
         ? <Grid columns={visibleColumns} rows={orderedRows} onCommit={commitCell} selected={selected} onSelect={setSelected}
-            header={column => <div className="column-header">
-              <button type="button" className="sort-button" onClick={() => sortBy(column)} title="Ordina per questa colonna">
-                {column.name}{sort?.columnId === column.id ? (sort.descending ? ' ▼' : ' ▲') : ''}
+            header={(column, label) => <div className="column-header">
+              <button type="button" className="sort-button" onClick={() => sortBy(column)} title={`Ordina per «${column.name}»`}>
+                {label}{sort?.columnId === column.id ? (sort.descending ? ' ▼' : ' ▲') : ''}
               </button>
               <Menu label="⋮" title={`Opzioni della colonna ${column.name}`}>{close => <>
                 <button type="button" role="menuitem" onClick={() => { close(); setDialog({ type: 'edit-column', column }); }}>{column.kind === 'GRADE' ? 'Rinomina e configura…' : 'Rinomina…'}</button>

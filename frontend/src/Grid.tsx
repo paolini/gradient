@@ -1,7 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import type { StudentRow, TableColumn } from './api';
-import { belowThreshold, editText, findCell } from './columns';
+import { belowThreshold, editText, findCell, headerRows } from './columns';
 
 type Position = { row: number; column: number };
 type CellState = { status: 'saving' | 'error'; draft: string; message?: string };
@@ -37,7 +37,8 @@ function SelectAll({ checked, partial, onChange }: { checked: boolean; partial: 
 export default function Grid({ columns, rows, header, footer, onCommit, selected, onSelect }: {
   columns: TableColumn[];
   rows: StudentRow[];
-  header: (column: TableColumn) => ReactNode;
+  /** Contenuto della cella in fondo all'intestazione; label è l'ultimo pezzo del nome. */
+  header: (column: TableColumn, label: string) => ReactNode;
   footer?: (column: TableColumn) => ReactNode;
   onCommit: (row: StudentRow, column: TableColumn, value: string) => Promise<string | null>;
   selected: ReadonlySet<string>;
@@ -188,12 +189,16 @@ export default function Grid({ columns, rows, header, footer, onCommit, selected
     if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) { event.preventDefault(); startEdit(event.key); }
   }
 
+  const headers = useMemo(() => headerRows(columns), [columns]);
+
   return <div className="table-scroll sheet grid-scroll" onKeyDown={onGridKey}>
     <table ref={tableRef} className="grid">
-      <thead><tr>
-        <th scope="col" className="row-head"><SelectAll checked={rowCount > 0 && selected.size === rowCount} partial={selected.size > 0 && selected.size < rowCount} onChange={selectAll} /></th>
-        {columns.map(column => <th key={column.id} scope="col" className={`kind-${column.kind.toLowerCase()}`}>{header(column)}</th>)}
-      </tr></thead>
+      <thead>{headers.map((cells, level) => <tr key={level}>
+        {level === 0 && <th scope="col" rowSpan={headers.length} className="row-head"><SelectAll checked={rowCount > 0 && selected.size === rowCount} partial={selected.size > 0 && selected.size < rowCount} onChange={selectAll} /></th>}
+        {cells.map(cell => cell.kind === 'group'
+          ? <th key={cell.key} scope="colgroup" colSpan={cell.colSpan} className="group-head" title={cell.title}>{cell.label}</th>
+          : <th key={cell.column.id} scope="col" rowSpan={cell.rowSpan} className={`kind-${cell.column.kind.toLowerCase()}`}>{header(cell.column, cell.label)}</th>)}
+      </tr>)}</thead>
       <tbody>
         {rows.map((row, rowIndex) => <tr key={row.id} className={selected.has(row.id) ? 'selected' : undefined}>
           <td className="row-head">

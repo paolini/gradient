@@ -74,3 +74,43 @@ export function belowThreshold(cell: Cell | undefined, column: TableColumn): boo
   if (!cell || cell.gradeBase === null || !threshold) return false;
   return Number(cell.gradeBase) < Number(threshold.replace(',', '.'));
 }
+
+/** Separatore dei livelli dell'intestazione nel nome di una colonna, per esempio «Voto|1». */
+export const NAME_SEPARATOR = '|';
+
+/** Pezzi del nome separati da «|», senza spazi ai bordi e senza pezzi vuoti. */
+export function nameParts(name: string): string[] {
+  const parts = name.split(NAME_SEPARATOR).map(part => part.trim()).filter(Boolean);
+  return parts.length ? parts : [name];
+}
+
+export type HeaderCell =
+  | { kind: 'group'; label: string; title: string; colSpan: number; key: string }
+  | { kind: 'leaf'; label: string; rowSpan: number; column: TableColumn; index: number };
+
+/**
+ * Righe dell'intestazione: tante quanti i livelli della colonna più profonda. Si uniscono
+ * soltanto colonne consecutive con lo stesso prefisso completo; l'ultimo pezzo di ogni nome
+ * scende fino all'ultima riga.
+ */
+export function headerRows(columns: TableColumn[]): HeaderCell[][] {
+  const parts = columns.map(column => nameParts(column.name));
+  const depth = Math.max(1, ...parts.map(item => item.length));
+  const rows: HeaderCell[][] = Array.from({ length: depth }, () => []);
+  columns.forEach((column, index) => {
+    const own = parts[index];
+    const previous = index > 0 ? parts[index - 1] : [];
+    own.forEach((label, level) => {
+      if (level === own.length - 1) {
+        rows[level].push({ kind: 'leaf', label, rowSpan: depth - level, column, index });
+        return;
+      }
+      const prefix = own.slice(0, level + 1);
+      const continues = previous.length - 1 > level && prefix.every((part, at) => previous[at] === part);
+      const last = rows[level][rows[level].length - 1];
+      if (continues && last?.kind === 'group') last.colSpan += 1;
+      else rows[level].push({ kind: 'group', label, title: prefix.join(` ${NAME_SEPARATOR} `), colSpan: 1, key: `${index}:${level}` });
+    });
+  });
+  return rows;
+}
