@@ -188,7 +188,7 @@ export default function Grid({ columns, rows, header, footer, onCommit, selected
     if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) { event.preventDefault(); startEdit(event.key); }
   }
 
-  return <div className="table-scroll sheet" onKeyDown={onGridKey}>
+  return <div className="table-scroll sheet grid-scroll" onKeyDown={onGridKey}>
     <table ref={tableRef} className="grid">
       <thead><tr>
         <th scope="col" className="row-head"><SelectAll checked={rowCount > 0 && selected.size === rowCount} partial={selected.size > 0 && selected.size < rowCount} onChange={selectAll} /></th>

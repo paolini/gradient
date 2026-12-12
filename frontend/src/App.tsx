@@ -209,6 +209,10 @@ function CoursePage({ courseId }: { courseId: string }) {
 
 export default function App() {
   const route = useRoute();
+  const wide = route.page === 'table';
+  useEffect(() => {
+    document.body.classList.toggle('wide', wide);
+  }, [wide]);
   return <main className="app">
     {route.page === 'home' && <HomePage />}
     {route.page === 'course' && <CoursePage key={route.courseId} courseId={route.courseId} />}
