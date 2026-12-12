@@ -106,9 +106,22 @@ def update_item(client, item_id, **values):
     return gql(client, f"mutation($input: UpdateExamExerciseInput!) {{ updateExamExercise(input: $input) {{ {RESULT} }} }}", input={"id": item_id, **values})["updateExamExercise"]
 
 
-def generate(client, exam_id, table_id=None, count=None):
+def link_table(client, exam_id, table_id):
+    exam = read_exam(client, exam_id)
+    return gql(client, f"mutation($input: UpdateExamInput!) {{ updateExam(input: $input) {{ {RESULT} }} }}",
+               input={"id": exam_id, "title": exam["title"], "pointsCorrect": exam["pointsCorrect"], "pointsWrong": exam["pointsWrong"],
+                      "pointsBlank": exam["pointsBlank"], "tableId": table_id})["updateExam"]
+
+
+def generate(client, exam_id, table_id=None, count=None, personal=None):
+    """Con table_id collega prima la tabella al compito e genera i codici personali."""
+    if table_id is not None:
+        linked = link_table(client, exam_id, table_id)
+        if linked["errors"]:
+            return linked
+        personal = True if personal is None else personal
     return gql(client, f"mutation($input: GenerateExamCodesInput!) {{ generateExamCodes(input: $input) {{ createdCount warnings {RESULT} }} }}",
-               input={"examId": exam_id, "tableId": table_id, "count": count})["generateExamCodes"]
+               input={"examId": exam_id, "personal": bool(personal), "count": count})["generateExamCodes"]
 
 
 def read_exam(client, exam_id):
@@ -219,14 +232,15 @@ def test_validation(users):
     exam_id = create_exam(client, course_id)["exam"]["id"]
     assert create_exam(client, course_id, " ")["errors"][0]["field"] == "title"
     assert generate(client, exam_id, count=2)["errors"][0]["field"] == "examId"
-    assert generate(client, exam_id)["errors"][0]["field"] == "tableId"
-    assert generate(client, exam_id, table_id=create_table(client, course_id), count=2)["errors"][0]["field"] == "tableId"
+    assert generate(client, exam_id)["errors"][0]["field"] == "count"
+    assert generate(client, exam_id, personal=True, count=2)["errors"][0]["field"] == "count"
     assert generate(client, exam_id, count=0)["errors"][0]["field"] == "count"
     wrong = gql(client, f"mutation($input: UpdateExamInput!) {{ updateExam(input: $input) {{ {RESULT} }} }}",
                 input={"id": exam_id, "title": "x", "pointsCorrect": "uno", "pointsWrong": "0", "pointsBlank": "0"})["updateExam"]
     assert wrong["errors"][0]["field"] == "pointsCorrect"
     add_exercises(client, exam_id, [save_exercise(client, "E", [variant("x", ["a", "b"], 0)])])
     other_course_table = create_table(client, create_course(client, "Altro"), [("1", "Neri")])
+    assert generate(client, exam_id, personal=True)["errors"][0]["code"] == "NO_TABLE"
     assert generate(client, exam_id, table_id=other_course_table)["errors"][0]["code"] == "NOT_FOUND"
     assert generate(client, exam_id, table_id=create_table(client, course_id))["errors"][0]["field"] == "tableId"
 
