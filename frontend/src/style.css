@@ -117,8 +117,10 @@ label.inline select { width: auto; padding: 8px 10px; }
 
 .grid-scroll { max-height: max(320px, calc(100dvh - 96px)); overflow: auto; }
 .grid { font-size: 14px; }
-.grid tfoot td { position: sticky; bottom: 0; z-index: 1; }
-.grid th { padding: 0; white-space: nowrap; position: sticky; top: 0; z-index: 2; }
+.grid thead { position: sticky; top: 0; z-index: 2; }
+.grid tfoot { position: sticky; bottom: 0; z-index: 1; }
+.grid th { padding: 0; white-space: nowrap; vertical-align: bottom; }
+.grid th.group-head { padding: 7px 12px; text-align: center; font-weight: 700; color: #172c35; border-left: 1px solid #dbe3e0; border-right: 1px solid #dbe3e0; }
 .grid td { padding: 8px 12px; white-space: nowrap; cursor: cell; outline: none; }
 .grid .row-head { width: 1%; padding: 0 8px 0 10px; color: #71817d; font-size: 12px; text-align: right; cursor: default; }
 .grid .row-head label { flex-direction: row; align-items: center; gap: 6px; margin: 0; font-weight: 400; cursor: pointer; }

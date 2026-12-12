@@ -55,6 +55,7 @@ export default function ColumnDialog({ tableId, column, onSaved, onClose }: {
       <fieldset disabled={pending}>
         <RequiredLegend />
         <label><span>Nome<Required /></span><input value={name} onChange={event => setName(event.target.value)} required maxLength={100} autoFocus /></label>
+        <p className="hint">Con «|» il nome si divide su più righe dell'intestazione e le colonne vicine con la stessa parte iniziale si raggruppano: «Voto|1», «Voto|2».</p>
         {!column && <label>Tipo<select value={kind} onChange={event => setKind(event.target.value as ColumnKind)}>
           <option value="GRADE">Voto (anche punteggio di un esercizio)</option>
           <option value="FLAG">Flag: sì, no o vuoto (presente, consegna…)</option>
