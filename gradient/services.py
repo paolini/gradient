@@ -5,7 +5,7 @@ from decimal import Decimal
 from datetime import date as DateValue
 from uuid import UUID
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import delete, exists, func, or_, select
@@ -195,6 +195,7 @@ class View:
     hidden_columns: list[str]
     row_sort: list[dict]
     active: bool
+    uncolored_columns: list[str] = field(default_factory=list)
 
 
 def builtin_columns(table_id: str) -> list[TableColumn]:
@@ -797,14 +798,16 @@ class Store:
         order = [column_id for column_id in (saved.column_order if saved else []) if column_id in known]
         order += [column_id for column_id in ids if column_id not in order]
         hidden = [column_id for column_id in (saved.hidden_columns if saved else []) if column_id in known]
+        uncolored = [column_id for column_id in ((saved.uncolored_columns or []) if saved else []) if column_id in known]
         if saved:
             sort = [item for item in saved.row_sort if item.get("column") in known]
         else:
             kinds = {column.kind: column.id for column in columns if column.kind in BUILTIN_KINDS}
             sort = [{"column": kinds[item["column"]], "descending": item["descending"]} for item in DEFAULT_SORT if item["column"] in kinds]
-        return View(saved.id if saved else None, saved.name if saved else DEFAULT_VIEW_NAME, order, hidden, sort, active)
+        return View(saved.id if saved else None, saved.name if saved else DEFAULT_VIEW_NAME, order, hidden, sort, active, uncolored)
 
-    async def save_view(self, table_id: str, view_id: str | None, name: str, column_order: list[str], hidden_columns: list[str], row_sort: list[dict]) -> View:
+    async def save_view(self, table_id: str, view_id: str | None, name: str, column_order: list[str], hidden_columns: list[str], row_sort: list[dict],
+                        uncolored_columns: list[str] | None = None) -> View:
         """Crea (view_id assente) o aggiorna una vista e la rende quella in uso."""
         table_id = identifier(table_id, "tableId")
         if not self.user_id:
@@ -812,13 +815,14 @@ class Store:
         name = text(name, "name", 100)
         column_order = [identifier(item, "columnOrder") for item in column_order]
         hidden_columns = [identifier(item, "hiddenColumns") for item in hidden_columns]
+        uncolored_columns = [identifier(item, "uncoloredColumns") for item in uncolored_columns or []]
         row_sort = [{"column": identifier(item["column"], "rowSort"), "descending": bool(item["descending"])} for item in row_sort]
         try:
             async with self.sessions.begin() as session:
                 await self.require(session, CourseTable, table_id, "tableId")
                 columns = await self.load_columns(session, table_id)
                 known = {column.id for column in columns}
-                if set(column_order) - known or set(hidden_columns) - known or {item["column"] for item in row_sort} - known:
+                if set(column_order) - known or set(hidden_columns) - known or set(uncolored_columns) - known or {item["column"] for item in row_sort} - known:
                     raise InputError("columnOrder", "La vista contiene colonne che non appartengono alla tabella.", "NOT_FOUND")
                 if len(set(column_order)) != len(column_order):
                     raise InputError("columnOrder", "Colonne ripetute nell'ordine.")
@@ -828,6 +832,7 @@ class Store:
                 else:
                     view = await self.require_view(session, view_id, table_id)
                 view.name, view.column_order, view.hidden_columns, view.row_sort = name, column_order, sorted(set(hidden_columns)), row_sort
+                view.uncolored_columns = sorted(set(uncolored_columns))
                 view.last_used = now()
                 await session.flush()
                 return self.effective_view(columns, view, True)

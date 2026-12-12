@@ -120,3 +120,24 @@ export function headerRows(columns: TableColumn[]): HeaderCell[][] {
   });
   return rows;
 }
+
+const clamp = (value: number) => Math.min(1, Math.max(0, value));
+
+/**
+ * Sfondo di un voto secondo la configurazione della colonna: verde dalla sufficienza (tenue) al
+ * massimo (pieno), giallo appena sotto la sufficienza fino al rosso a zero. Senza sufficienza
+ * nessun colore; senza massimo i voti sufficienti hanno un verde intermedio.
+ */
+export function gradeColor(cell: Cell | undefined, column: TableColumn): string | undefined {
+  const scale = column.grade;
+  if (!cell || cell.gradeBase === null || !scale?.passThreshold) return undefined;
+  const value = Number(cell.gradeBase);
+  const threshold = Number(scale.passThreshold.replace(',', '.'));
+  const maximum = scale.maximum === null ? null : Number(scale.maximum.replace(',', '.'));
+  if (value >= threshold) {
+    const ratio = maximum !== null && maximum > threshold ? clamp((value - threshold) / (maximum - threshold)) : 0.5;
+    return `hsl(135 55% ${91 - 21 * ratio}%)`;
+  }
+  const ratio = threshold > 0 ? clamp(value / threshold) : 0;
+  return `hsl(${52 * ratio} 90% ${83 + 3 * ratio}%)`;
+}

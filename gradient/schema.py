@@ -144,6 +144,7 @@ class TableView:
     column_order: list[strawberry.ID]
     hidden_columns: list[strawberry.ID]
     row_sort: list[RowSort]
+    uncolored_columns: list[strawberry.ID] = strawberry.field(description="Colonne voto in cui la vista non colora i voti secondo sufficienza e massimo.")
 
 
 def course_type(row):
@@ -196,6 +197,7 @@ def view_type(view):
         column_order=[strawberry.ID(item) for item in view.column_order],
         hidden_columns=[strawberry.ID(item) for item in view.hidden_columns],
         row_sort=[RowSort(column_id=strawberry.ID(item["column"]), descending=item["descending"]) for item in view.row_sort],
+        uncolored_columns=[strawberry.ID(item) for item in view.uncolored_columns],
     )
 
 
@@ -329,6 +331,7 @@ class SaveViewInput:
     column_order: list[strawberry.ID]
     hidden_columns: list[strawberry.ID]
     row_sort: list[RowSortInput]
+    uncolored_columns: list[strawberry.ID] = strawberry.field(default_factory=list, description="Colonne voto senza colori.")
 
 
 @strawberry.input
@@ -1476,7 +1479,8 @@ class Mutation:
     @strawberry.mutation
     async def save_table_view(self, info: Info, input: SaveViewInput) -> ViewResult:
         sort = [{"column": str(item.column_id), "descending": item.descending} for item in input.row_sort]
-        operation = info.context["store"].save_view(str(input.table_id), str(input.view_id) if input.view_id else None, input.name, [str(item) for item in input.column_order], [str(item) for item in input.hidden_columns], sort)
+        operation = info.context["store"].save_view(str(input.table_id), str(input.view_id) if input.view_id else None, input.name, [str(item) for item in input.column_order], [str(item) for item in input.hidden_columns], sort,
+                                                     [str(item) for item in input.uncolored_columns])
         return await mutate(operation, ViewResult, "view", view_type)
 
     @strawberry.mutation

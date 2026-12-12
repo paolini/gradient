@@ -169,8 +169,9 @@ Decisioni concordate:
 
 Sono implementati i tipi **flag**, **voto**, **testo** e **codice**:
 
-- la colonna voto configura un massimo facoltativo, se ammettere valori sopra il massimo o negativi, una sufficienza facoltativa (i valori inferiori sono evidenziati) e i modificatori ammessi tra `+`, `-` e `L`, inizialmente nessuno. I voti ammettono fino a quattro cifre decimali;
+- la colonna voto configura un massimo facoltativo, se ammettere valori sopra il massimo o negativi, una sufficienza facoltativa e i modificatori ammessi tra `+`, `-` e `L`, inizialmente nessuno. I voti ammettono fino a quattro cifre decimali;
 - modificare la scala di una colonna è rifiutato se qualche voto già inserito non la rispetterebbe;
+- colori dei voti (deciso il 12 dicembre 2026, migrazione `0024`): nelle colonne voto con la sufficienza lo sfondo della cella va dal verde tenue alla sufficienza al verde pieno al massimo, e sotto la sufficienza dal giallo, appena sotto, al rosso a zero; senza massimo i voti sufficienti hanno un verde intermedio, senza sufficienza nessun colore. Il testo resta nero. I colori si disattivano per colonna nella vista personale (menu della colonna, «Nascondi i colori»), e allora i voti insufficienti sono scritti in rosso come prima;
 - i nomi delle colonne sono unici nella tabella, senza distinzione tra maiuscole e minuscole, in vista delle formule che vi faranno riferimento;
 - le colonne anagrafiche e DSA/DIS non si possono eliminare, ma si possono nascondere e rinominare;
 - il tipo **codice** (deciso il 12 dicembre 2026) è per stringhe di simboli che contano carattere per carattere, come risposte, codici compito e sigle: le celle sono testo come nel tipo testo, ma si mostrano a spaziatura fissa e si ordinano carattere per carattere, senza le regole della lingua. È l'unico cambio di tipo ammesso: una colonna passa da testo a codice e viceversa, nella finestra della colonna, senza toccare le celle. Le colonne di testo create prima non sono state convertite automaticamente.
