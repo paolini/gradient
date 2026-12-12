@@ -221,7 +221,7 @@ Proposta approvata nelle linee generali, con dettagli da definire durante l'impl
 
 Deciso e implementato l'11 dicembre 2026 (migrazione `0018`): il docente può attivare dalla pagina del compito, sezione «Risposte per gli studenti», un **link pubblico con le risposte giuste**:
 
-- il link ha la forma `/r/{codice}`, con un codice di sei caratteri corto e facile da trascrivere (cifre e lettere maiuscole senza 0, O, 1, I, L; le minuscole sono accettate);
+- il link ha la forma `/r/{codice}`, con un codice facile da digitare sul cellulare e da dettare (deciso il 12 dicembre 2026): cinque sillabe consonante-vocale in minuscolo, per esempio `dalimorefu`, con le sole consonanti b, d, f, l, m, n, p, r, s, t, v, z, così non serve cambiare tastiera né usare le maiuscole; le maiuscole sono comunque accettate;
 - chi apre il link, anche senza login, inserisce un codice compito e vede le lettere giuste nell'ordine del foglio, numerate come le domande stampate; gli esercizi aperti non compaiono. La pagina mostra corso, anno accademico, titolo e data del compito, ma non testi, punteggi o dati degli studenti, neanche per i codici personali;
 - il link resta attivo finché il docente non lo disattiva; riattivandolo il codice cambia. Il codice del link è conservato in chiaro, perché il docente deve poterlo rivedere e dettare; è responsabilità del docente attivarlo soltanto a prova conclusa;
 - la sezione compare se il compito ha codici e almeno un esercizio a risposta multipla, oppure se il link è attivo.

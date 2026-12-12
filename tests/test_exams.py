@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import re
 import tempfile
 import zipfile
 from datetime import datetime
@@ -269,20 +270,21 @@ def test_public_answers_link(users):
     assert answers_link(client, exam_id, False)["exam"]["answersToken"] is None
 
     token = answers_link(client, exam_id, True)["exam"]["answersToken"]
-    assert len(token) == 6 and answers_link(client, exam_id, True)["exam"]["answersToken"] == token
+    assert re.fullmatch("([bdflmnprstvz][aeiou]){5}", token) and answers_link(client, exam_id, True)["exam"]["answersToken"] == token
     client.cookies.set(COOKIE, other)
     assert answers_link(client, exam_id, True)["errors"][0]["code"] == "NOT_FOUND"
 
     # Pagina pubblica: senza cookie, senza nomi degli studenti, codice del link senza distinzione di maiuscole.
     client.cookies.clear()
-    page = client.get(f"/r/{token.lower()}", params={"codice": "101"})
+    page = client.get(f"/r/{token.upper()}", params={"codice": "101"})
     assert page.status_code == 200 and page.headers["cache-control"] == "no-store"
     assert "Primo scritto" in page.text and "Rossi" not in page.text
     assert "".join(f"<td>{letter}</td>" for letter in key) in page.text
     assert "non esiste" in client.get(f"/r/{token}", params={"codice": "999"}).text
     assert "è un numero" in client.get(f"/r/{token}", params={"codice": "abc"}).text
     assert client.get(f"/r/{token}").status_code == 200
-    assert client.get("/r/ZZZZZZ").status_code == 404
+    assert client.get("/r/zuzuzuzuzu").status_code == 404
+    assert client.get("/r/babababa").status_code == 404
 
     client.cookies.set(COOKIE, owner)
     assert answers_link(client, exam_id, False)["exam"]["answersToken"] is None
