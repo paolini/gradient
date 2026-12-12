@@ -32,7 +32,8 @@
   set align(left)
   grid(
     columns: (data.column_width * 1mm,) * data.columns,
-    column-gutter: 3mm,
+    // Colonne giustificate: lo spazio fra le colonne, almeno 3 mm come GUTTER, si allarga fino al margine destro.
+    column-gutter: 1fr,
     rows: data.list_size * 1.15pt,
     // Niente a capo nelle voci: la larghezza delle colonne è calcolata per la voce più lunga.
     ..data.cells.map(((code, groups)) => if code == "" [] else { box[*#code* #groups.join(h(0.35em))] }),
