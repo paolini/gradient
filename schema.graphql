@@ -304,9 +304,12 @@ type Exam {
   template: ExamTemplate!
 
   """
-  Codice del link pubblico /r/{codice} con le risposte giuste di ogni codice compito; null se disattivato.
+  Codice del link pubblico /r/{codice} con le risposte giuste di ogni codice compito; null se il link non è stato creato. Non cambia mai.
   """
   answersToken: String
+
+  """Il link pubblico mostra le risposte soltanto se attivo."""
+  answersEnabled: Boolean!
   createdAt: DateTime!
   updatedAt: DateTime!
   exercises: [ExamExercise!]!
@@ -677,7 +680,17 @@ type Mutation {
   updateExam(input: UpdateExamInput!): ExamResult!
 
   """
-  Attiva il link pubblico, senza login, che mostra le risposte giuste di un codice compito, oppure lo disattiva. Se è già attivo il codice resta lo stesso; riattivandolo dopo averlo disattivato cambia.
+  Crea, disattivato, il link pubblico con le risposte giuste, per stamparne il QR prima della prova; se esiste già non cambia.
+  """
+  createExamAnswersLink(examId: ID!): ExamResult!
+
+  """
+  Elimina il link pubblico: il vecchio codice e il QR stampato non funzionano più; se ne può creare uno nuovo.
+  """
+  deleteExamAnswersLink(examId: ID!): ExamResult!
+
+  """
+  Attiva o disattiva il link pubblico, senza login, che mostra le risposte giuste di un codice compito. Il codice del link resta sempre lo stesso; attivandolo viene creato, se manca.
   """
   setExamAnswersLink(examId: ID!, enabled: Boolean!): ExamResult!
   deleteExam(id: ID!): ExamResult!

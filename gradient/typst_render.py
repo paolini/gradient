@@ -22,6 +22,7 @@ TIMEOUT_SECONDS = 20
 PRINT_TIMEOUT_SECONDS = 180
 EXAM_TEMPLATE = Path(__file__).parent / "exam_template.typ"
 OPEN_TEMPLATE = Path(__file__).parent / "exam_open_a3.typ"
+ANSWERS_QR_TEMPLATE = Path(__file__).parent / "answers_qr.typ"
 FILE_PATTERN = re.compile(r"(\w+)\.typ:(\d+):(\d+)")
 # Il processo occupa 50-90 MB: si chiude dopo un periodo di inattività e si ricrea quando serve.
 IDLE_SECONDS = 300
@@ -250,3 +251,31 @@ def exam_bubbles(data: str, files: dict[str, str]) -> list[dict]:
 
     Ogni voce ha code, kind ("code" con digit e value, "answer" con question e option), x e y."""
     return render_exam_pdf(data, files)[2]
+
+
+def _compile_document(data: str, template: str) -> tuple[str, object]:
+    """Compila in PDF un modello che legge soltanto data.json, senza testi del docente."""
+    import typst
+
+    with tempfile.TemporaryDirectory(prefix="gradient-document-") as directory:
+        root = Path(directory)
+        (root / "data.json").write_text(data, encoding="utf-8")
+        main = root / "main.typ"
+        main.write_text(Path(template).read_text(encoding="utf-8"), encoding="utf-8")
+        local = root / "local-packages"
+        local.mkdir()
+        try:
+            pdf = typst.compile(str(main), root=str(root), format="pdf", ignore_system_fonts=True,
+                                package_path=str(local), package_cache_path=str(PACKAGES))
+        except typst.TypstError as error:
+            message = str(getattr(error, "message", "") or error).strip() or "Errore di compilazione Typst."
+            return "error", [asdict(TypstIssue("", message))]
+    return "ok", pdf
+
+
+def render_document_pdf(data: str, template: Path) -> bytes:
+    """PDF di un modello di Gradient che non include testi del docente (per esempio il QR delle risposte)."""
+    status, result = worker.run(_compile_document, data, str(template))
+    if status == "error":
+        raise TypstRenderError([TypstIssue(**issue) for issue in result])
+    return result

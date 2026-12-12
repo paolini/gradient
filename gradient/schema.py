@@ -735,7 +735,8 @@ class Exam:
     duration_minutes: int | None = strawberry.field(description="Tempo a disposizione in minuti.")
     complement_correction: bool = strawberry.field(description="Annerire le altre caselle corregge la risposta, annerirle tutte la annulla.")
     template: ExamTemplate
-    answers_token: str | None = strawberry.field(description="Codice del link pubblico /r/{codice} con le risposte giuste di ogni codice compito; null se disattivato.")
+    answers_token: str | None = strawberry.field(description="Codice del link pubblico /r/{codice} con le risposte giuste di ogni codice compito; null se il link non è stato creato. Non cambia mai.")
+    answers_enabled: bool = strawberry.field(description="Il link pubblico mostra le risposte soltanto se attivo.")
     created_at: datetime
     updated_at: datetime
     exercises: list[ExamExercise]
@@ -832,7 +833,7 @@ def exam_type(data):
     return Exam(
         id=strawberry.ID(exam.id), course_id=strawberry.ID(exam.course_id), title=exam.title,
         points_correct=format_decimal(exam.points_correct), points_wrong=format_decimal(exam.points_wrong),
-        points_blank=format_decimal(exam.points_blank), header=exam.header or "", date=exam.date, duration_minutes=exam.duration_minutes, complement_correction=exam.complement_correction, template=ExamTemplate(exam.template), answers_token=exam.answers_token, created_at=exam.created_at, updated_at=exam.updated_at,
+        points_blank=format_decimal(exam.points_blank), header=exam.header or "", date=exam.date, duration_minutes=exam.duration_minutes, complement_correction=exam.complement_correction, template=ExamTemplate(exam.template), answers_token=exam.answers_token, answers_enabled=exam.answers_enabled, created_at=exam.created_at, updated_at=exam.updated_at,
         exercises=[ExamExercise(
             id=strawberry.ID(item.id), source_id=strawberry.ID(item.source_id) if item.source_id else None,
             course_source_id=strawberry.ID(item.course_source_id) if item.course_source_id else None, title=item.title,
@@ -1286,8 +1287,17 @@ class Mutation:
             complement_correction=input.complement_correction, template=input.template.value if input.template else None)
         return await mutate(operation, ExamResult, "exam", exam_type)
 
-    @strawberry.mutation(description="Attiva il link pubblico, senza login, che mostra le risposte giuste di un codice compito, oppure lo disattiva. "
-                                     "Se è già attivo il codice resta lo stesso; riattivandolo dopo averlo disattivato cambia.")
+    @strawberry.mutation(description="Crea, disattivato, il link pubblico con le risposte giuste, per stamparne il QR prima della prova; "
+                                     "se esiste già non cambia.")
+    async def create_exam_answers_link(self, info: Info, exam_id: strawberry.ID) -> ExamResult:
+        return await mutate(info.context["store"].create_exam_answers_link(str(exam_id)), ExamResult, "exam", exam_type)
+
+    @strawberry.mutation(description="Elimina il link pubblico: il vecchio codice e il QR stampato non funzionano più; se ne può creare uno nuovo.")
+    async def delete_exam_answers_link(self, info: Info, exam_id: strawberry.ID) -> ExamResult:
+        return await mutate(info.context["store"].delete_exam_answers_link(str(exam_id)), ExamResult, "exam", exam_type)
+
+    @strawberry.mutation(description="Attiva o disattiva il link pubblico, senza login, che mostra le risposte giuste di un codice compito. "
+                                     "Il codice del link resta sempre lo stesso; attivandolo viene creato, se manca.")
     async def set_exam_answers_link(self, info: Info, exam_id: strawberry.ID, enabled: bool) -> ExamResult:
         return await mutate(info.context["store"].set_exam_answers_link(str(exam_id), enabled), ExamResult, "exam", exam_type)
 

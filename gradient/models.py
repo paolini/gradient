@@ -226,9 +226,11 @@ class Exam(Base):
     complement_correction: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
     # Modello di stampa: a4 (risposta multipla, un foglio A4) oppure a3 (due esercizi aperti, A3 a libretto).
     template: Mapped[str] = mapped_column(String(16), default="a4", server_default="a4")
-    # Codice del link pubblico con le risposte giuste (/r/{codice}); assente se disattivato.
-    # In chiaro: il docente deve poterlo rivedere e dettare agli studenti.
+    # Codice del link pubblico con le risposte giuste (/r/{codice}); assente finché il docente non crea il link.
+    # In chiaro: il docente deve poterlo rivedere, dettare e stampare come codice QR. Non cambia mai.
     answers_token: Mapped[str | None] = mapped_column(String(16), unique=True)
+    # Il link mostra le risposte soltanto se attivo; disattivandolo il codice resta lo stesso.
+    answers_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime)
     updated_at: Mapped[datetime] = mapped_column(DateTime)
 
