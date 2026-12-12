@@ -1842,6 +1842,11 @@ class Store:
                         await session.flush()
                         entry.row_id = row.id
                         summary.added_students += 1
+                        # Il foglio anonimo dello studente nuovo resta collegato alla riga aggiunta:
+                        # alle registrazioni successive non si ripropone.
+                        sheet = await session.get(ExamScanSheet, entry.sheet_id)
+                        if sheet is not None and sheet.student_match == "new":
+                            sheet.student_row_id, sheet.student_match, sheet.new_student = row.id, "manual", None
                     elif entry.changes and entry.sheet_id in update_students:
                         row = await session.get(StudentRow, entry.row_id)
                         for change in entry.changes:

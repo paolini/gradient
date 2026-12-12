@@ -52,7 +52,7 @@ const NONE = '';
 const CREATE = '__create__';
 
 /** Registrazione dei risultati nella tabella del compito: colonne, anteprima e conferma. */
-function RecordPanel({ scan, onClose }: { scan: ExamScan; onClose: () => void }) {
+function RecordPanel({ scan }: { scan: ExamScan }) {
   const [preview, setPreview] = useState<ScanRecordPreview | null>(null);
   const [columns, setColumns] = useState<{ id: string; name: string; kind: string }[]>([]);
   const [choices, setChoices] = useState<Choice[] | null>(null);
@@ -112,7 +112,7 @@ function RecordPanel({ scan, onClose }: { scan: ExamScan; onClose: () => void })
     finally { setPending(false); }
   }
 
-  if (!preview || !choices) return <section className="record-panel">{error ? <p role="alert" className="error">{error}</p> : <p role="status">Preparazione dell'anteprima…</p>}</section>;
+  if (!preview || !choices) return <div className="record-panel">{error ? <p role="alert" className="error">{error}</p> : <p role="status">Preparazione dell'anteprima…</p>}</div>;
   const labels = Object.fromEntries(preview.columns.map(column => [column.field, column.label])) as Record<string, string>;
   const differences = preview.entries.flatMap(entry => entry.values.filter(item => item.status === 'different').map(item => ({ entry, item })));
   const writes = preview.entries.reduce((total, entry) => total + entry.values.filter(item => item.status === 'new').length, 0);
@@ -124,8 +124,8 @@ function RecordPanel({ scan, onClose }: { scan: ExamScan; onClose: () => void })
     { field: 'CODE', label: 'Codice', kind: 'TEXT' }, { field: 'ANSWERS', label: 'Risposte', kind: 'TEXT' }, { field: 'KEY', label: 'Risposte attese', kind: 'TEXT' },
     { field: 'SCORE', label: 'Punteggio', kind: 'GRADE' }, { field: 'CORRECT', label: 'Esatte', kind: 'GRADE' }, { field: 'WRONG', label: 'Sbagliate', kind: 'GRADE' }, { field: 'BLANK', label: 'Vuote', kind: 'GRADE' }];
 
-  return <section className="record-panel">
-    <div className="section-heading"><h2>Registra nella tabella</h2><button type="button" className="secondary small" onClick={onClose}>Chiudi</button></div>
+  return <div className="record-panel">
+    <p className="hint">Scegli in quali colonne della tabella registrare ogni dato e controlla l'anteprima: la tabella cambia soltanto con il pulsante «Registra nella tabella» in fondo.</p>
     {error && <p role="alert" className="error">{error}</p>}
     {summary && <p role="status" className="notice">Registrato: {summary.written} celle scritte{summary.overwritten ? ` (${summary.overwritten} sovrascritte)` : ''}
       {summary.addedStudents ? `, ${summary.addedStudents} studenti aggiunti` : ''}{summary.createdColumns ? `, ${summary.createdColumns} colonne create` : ''}
@@ -189,7 +189,7 @@ function RecordPanel({ scan, onClose }: { scan: ExamScan; onClose: () => void })
         <button type="button" disabled={pending || (!preview.entries.length) || !choices.some(choice => choice.target !== NONE)} onClick={() => void record()}>Registra nella tabella</button>
       </div>
     </fieldset>
-  </section>;
+  </div>;
 }
 
 type NewStudent = { matricola: string; lastName: string; firstName: string };
@@ -425,9 +425,11 @@ export default function ScanPage({ courseId, examId, scanId }: { courseId: strin
     {back}
     <div className="page-heading"><div><h1>{scan.filename}</h1><p>Caricata il {formatDateTime(scan.createdAt)} · {scanStatusText(scan)}</p></div>
       <div className="heading-actions">
-        <button type="button" disabled={running || scan.status !== 'done'} onClick={() => setRecording(true)}>Registra nella tabella</button>
+        <button type="button" disabled={running || scan.status !== 'done'} onClick={() => setRecording(true)}>Registra nella tabella…</button>
         <button type="button" className="secondary danger" disabled={running} onClick={() => void remove()}>Elimina scansione</button></div></div>
-    {recording && <RecordPanel key={scan.id} scan={scan} onClose={() => { setRecording(false); setRevision(value => value + 1); }} />}
+    {recording && <Dialog large title="Registra nella tabella" onClose={() => { setRecording(false); setRevision(value => value + 1); }}>
+      <RecordPanel key={scan.id} scan={scan} />
+    </Dialog>}
     {error && <p role="alert" className="error">{error}</p>}
     {running && <div className="progress" role="progressbar" aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${progress}%` }} /></div>}
     <section>
