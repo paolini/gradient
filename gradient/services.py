@@ -18,6 +18,10 @@ from gradient.cells import (
 )
 from gradient.database import Database
 from gradient.handwriting import Candidate, match_sheets
+from gradient.recording import (
+    FIELD_KINDS, FIELD_NAMES as FIELD_LABELS, FIELDS as RECORD_FIELDS, ColumnChoice, Entry, EntryValue, RecordPlan,
+    RecordSummary, Skipped, current_text, new_column_scale, proposed_name, same_value, sheet_values,
+)
 from gradient.models import (
     ApiToken, Cell, Container, ContainerRef, Course, CourseInvitation, CourseTable, CourseTeacher, Exam, ExamCode, ExamExercise, ExamPrint, ExamScan, ExamScanSheet, Revision,
     StudentRow, TableColumn, TableView, User, new_id,
@@ -1541,7 +1545,7 @@ class Store:
         sheets = list(await session.scalars(select(ExamScanSheet).where(ExamScanSheet.scan_id == scan.id).options(
             defer(ExamScanSheet.image), defer(ExamScanSheet.header_image))))
         taken = {sheet.student_row_id for sheet in sheets if sheet.student_match == "manual" and sheet.student_row_id}
-        pending = {sheet.id: sheet.handwriting for sheet in sheets if sheet.handwriting and sheet.student_match != "manual"}
+        pending = {sheet.id: sheet.handwriting for sheet in sheets if sheet.handwriting and sheet.student_match not in ("manual", "new")}
         matches = match_sheets(pending, await Store.scan_candidates(session, scan.table_id), taken)
         for sheet in sheets:
             if sheet.id in matches:
@@ -1561,9 +1565,10 @@ class Store:
             if scan is not None:
                 await self.match_scan(session, scan)
 
-    async def assign_scan_sheet_student(self, sheet_id: str, row_id: str | None, automatic: bool = False) -> ScanData:
+    async def assign_scan_sheet_student(self, sheet_id: str, row_id: str | None, automatic: bool = False, new: bool = False) -> ScanData:
         """Sceglie a mano lo studente del foglio (None: nessuno), oppure con automatic torna alla
-        proposta del riconoscimento. Gli altri fogli non scelti a mano si riabbinano."""
+        proposta del riconoscimento, oppure con new lo segna come studente assente dalla tabella, da
+        aggiungere alla registrazione dei risultati. Gli altri fogli non scelti a mano si riabbinano."""
         async with self.sessions.begin() as session:
             sheet = await session.get(ExamScanSheet, identifier(sheet_id, "id"))
             if sheet is None:
@@ -1571,6 +1576,8 @@ class Store:
             exam, scan = await self.require_scan(session, sheet.scan_id)
             if automatic:
                 sheet.student_row_id, sheet.student_match, sheet.match_margin = None, None, None
+            elif new:
+                sheet.student_row_id, sheet.student_match, sheet.match_margin = None, "new", None
             else:
                 if row_id is not None:
                     row = await session.get(StudentRow, identifier(row_id, "rowId"))
@@ -1587,6 +1594,194 @@ class Store:
             await self.match_scan(session, scan)
             await session.flush()
             return await self.load_scan(session, exam, scan)
+
+    # Registrazione dei risultati nella tabella
+
+    async def scan_record_plan(self, session, exam: Exam, scan: ExamScan, choices: list[ColumnChoice] | None) -> RecordPlan:
+        """Valori da registrare per ogni foglio, confrontati con le celle esistenti, e fogli esclusi.
+        Senza choices propone le colonne dell'ultima registrazione o nuove colonne."""
+        if exam.table_id is None:
+            raise InputError("scanId", "Collegare una tabella al compito, nelle impostazioni, prima di registrare i risultati.", "NO_TABLE")
+        table_id = exam.table_id
+        columns = {column.id: column for column in await session.scalars(select(TableColumn).where(TableColumn.table_id == table_id))}
+        taken_names = {column.name.casefold() for column in columns.values()}
+        if choices is None:
+            remembered = exam.result_columns or {}
+            choices = []
+            for name, kind, label in RECORD_FIELDS:
+                column = columns.get(remembered.get(name) or "")
+                if column is not None and column.kind == kind:
+                    choices.append(ColumnChoice(name, column_id=column.id))
+                else:
+                    new_name = proposed_name(label, exam.title, taken_names)
+                    taken_names.add(new_name.casefold())
+                    choices.append(ColumnChoice(name, new_name=new_name))
+        else:
+            seen, names = set(), set()
+            for choice in choices:
+                if choice.field not in FIELD_KINDS or choice.field in seen:
+                    raise InputError("columns", "Dato da registrare non valido o ripetuto.")
+                seen.add(choice.field)
+                if choice.column_id:
+                    column = columns.get(choice.column_id)
+                    if column is None or column.kind != FIELD_KINDS[choice.field]:
+                        kind = "testo" if FIELD_KINDS[choice.field] == "text" else "voto"
+                        raise InputError("columns", f"{FIELD_LABELS[choice.field]}: scegliere una colonna {kind} della tabella del compito.", "NOT_FOUND")
+                    if choice.column_id in names:
+                        raise InputError("columns", "La stessa colonna è scelta per due dati.")
+                    names.add(choice.column_id)
+                    choice.new_name = None
+                elif choice.new_name is not None:
+                    choice.new_name = text(choice.new_name, "columns", 100)
+                    if choice.new_name.casefold() in taken_names or choice.new_name.casefold() in names:
+                        raise InputError("columns", f"Esiste già una colonna «{choice.new_name}».", "DUPLICATE_NAME")
+                    names.add(choice.new_name.casefold())
+        choices = [choice for choice in choices if choice.column_id or choice.new_name]
+
+        data = await self.load_scan(session, exam, scan)
+        rows = list(await session.scalars(select(StudentRow).where(StudentRow.table_id == table_id)))
+        by_id = {row.id: row for row in rows}
+        by_matricola = {row.matricola: row for row in rows if row.matricola}
+        entries: list[Entry] = []
+        skipped: list[Skipped] = []
+        for sheet in data.sheets:
+            def skip(reason: str):
+                skipped.append(Skipped(sheet.id, sheet.page, sheet.code, reason))
+            code = data.codes.get(sheet.code) if sheet.code is not None else None
+            if sheet.status == "error" or sheet.code is None:
+                skip("Foglio illeggibile.")
+                continue
+            if code is None:
+                skip("Il codice non appartiene più al compito.")
+                continue
+            answers, key, score = sheet_score(data, sheet)
+            if score is None or answers is None or key is None:
+                skip("Risposte da rivedere.")
+                continue
+            if code.first_name is not None:
+                row = by_id.get(code.row_id) or (by_matricola.get(code.matricola) if code.matricola else None)
+                student = (row.id, row.matricola, row.last_name, row.first_name) if row else (None, code.matricola, code.last_name or "", code.first_name or "")
+            elif sheet.student_match == "new":
+                reading = sheet.handwriting or {}
+                read = {name: (reading.get(name) or {}).get("text", "") for name in ("last_name", "first_name", "matricola")}
+                matricola = "".join(char for char in read["matricola"] if char.isdigit()) or None
+                student = (None, matricola, read["last_name"].strip(), read["first_name"].strip())
+            elif sheet.student_match in ("auto", "manual") and sheet.student_row_id in by_id:
+                row = by_id[sheet.student_row_id]
+                student = (row.id, row.matricola, row.last_name, row.first_name)
+            elif sheet.student_match == "review":
+                skip("Studente da confermare.")
+                continue
+            elif sheet.student_row_id:
+                skip("Lo studente scelto non è nella tabella del compito.")
+                continue
+            else:
+                skip("Nessuno studente scelto.")
+                continue
+            entry = Entry(sheet.id, sheet.page, sheet.code, *student)
+            values = sheet_values(sheet.code, answers, key, score)
+            entry.values = [EntryValue(choice.field, values[choice.field], None, "new") for choice in choices]
+            entries.append(entry)
+
+        # Più fogli per lo stesso studente: nessuno si registra.
+        pages: dict[str, list[int]] = {}
+        for entry in entries:
+            if entry.row_id:
+                pages.setdefault(entry.row_id, []).append(entry.page)
+        kept = []
+        for entry in entries:
+            if entry.row_id and len(pages[entry.row_id]) > 1:
+                others = ", ".join(str(page) for page in pages[entry.row_id])
+                skipped.append(Skipped(entry.sheet_id, entry.page, entry.code, f"Lo stesso studente è in più fogli (pagine {others})."))
+            else:
+                kept.append(entry)
+        entries = kept
+
+        existing = [choice.column_id for choice in choices if choice.column_id]
+        row_ids = [entry.row_id for entry in entries if entry.row_id]
+        cells = {(cell.row_id, cell.column_id): cell for cell in await session.scalars(
+            select(Cell).where(Cell.column_id.in_(existing), Cell.row_id.in_(row_ids)))} if existing and row_ids else {}
+        for entry in entries:
+            for item, choice in zip(entry.values, choices):
+                if choice.column_id and entry.row_id:
+                    cell = cells.get((entry.row_id, choice.column_id))
+                    kind = FIELD_KINDS[choice.field]
+                    item.current = current_text(kind, cell)
+                    item.status = "new" if cell is None else "same" if same_value(kind, cell, item.value) else "different"
+        skipped.sort(key=lambda item: item.page)
+        return RecordPlan(table_id, choices, entries, skipped)
+
+    async def scan_record_preview(self, scan_id: str, choices: list[ColumnChoice] | None) -> RecordPlan:
+        async with self.sessions() as session:
+            exam, scan = await self.require_scan(session, scan_id)
+            return await self.scan_record_plan(session, exam, scan, choices)
+
+    async def record_scan_results(self, scan_id: str, choices: list[ColumnChoice], overwrite: bool,
+                                  new_students: dict[str, tuple[str | None, str, str]]) -> RecordSummary:
+        """Registra nella tabella del compito, in modo atomico e tramite l'ORM (storico), i valori
+        della scansione: crea le nuove colonne, aggiunge gli studenti nuovi confermati
+        (new_students: foglio → matricola, cognome, nome) e scrive le celle. Le celle con un valore
+        diverso si sovrascrivono soltanto con overwrite."""
+        summary = RecordSummary()
+        try:
+            async with self.sessions.begin() as session:
+                exam, scan = await self.require_scan(session, scan_id)
+                if scan.status in ("queued", "running"):
+                    raise InputError("scanId", "La scansione è in elaborazione: attendere la fine.", "BUSY")
+                plan = await self.scan_record_plan(session, exam, scan, choices)
+                summary.skipped = len(plan.skipped)
+                last = await session.scalar(select(func.max(TableColumn.position)).where(TableColumn.table_id == plan.table_id))
+                position = (last if last is not None else -1) + 1
+                # Domande a risposta multipla: la lunghezza della chiave, uguale per tutti i codici.
+                data = await self.load_scan(session, exam, scan)
+                questions = max((len(answer_key(code.layout, data.copies)) for code in data.codes.values()), default=0)
+                targets: dict[str, TableColumn] = {}
+                for choice in plan.columns:
+                    if choice.column_id:
+                        targets[choice.field] = await session.get(TableColumn, choice.column_id)
+                    else:
+                        kind = FIELD_KINDS[choice.field]
+                        config = None
+                        if kind == "grade":
+                            config = new_column_scale(choice.field, questions, (exam.points_correct, exam.points_wrong, exam.points_blank)).to_json()
+                        column = TableColumn(id=new_id(), table_id=plan.table_id, position=position, kind=kind, name=choice.new_name, config=config)
+                        position += 1
+                        session.add(column)
+                        targets[choice.field] = column
+                        summary.created_columns += 1
+                await session.flush()
+                for entry in plan.entries:
+                    if entry.row_id is None:
+                        if entry.sheet_id not in new_students:
+                            summary.skipped += 1
+                            continue
+                        matricola, last_name, first_name = new_students[entry.sheet_id]
+                        row = StudentRow(id=new_id(), table_id=plan.table_id,
+                                         matricola=text(matricola or "", "newStudents", 64, required=False) or None,
+                                         last_name=text(last_name, "newStudents", 200, required=False),
+                                         first_name=text(first_name, "newStudents", 200, required=False))
+                        session.add(row)
+                        await session.flush()
+                        entry.row_id = row.id
+                        summary.added_students += 1
+                    for item in entry.values:
+                        if item.status == "same":
+                            continue
+                        if item.status == "different" and not overwrite:
+                            summary.kept += 1
+                            continue
+                        try:
+                            await self.set_custom(session, entry.row_id, targets[item.field], item.value)
+                        except CellError as error:
+                            raise InputError("columns", f"Pagina {entry.page}, colonna «{targets[item.field].name}»: {error}") from None
+                        summary.written += 1
+                        summary.overwritten += item.status == "different"
+                exam.result_columns = {choice.field: targets[choice.field].id for choice in plan.columns}
+        except IntegrityError as error:
+            if duplicate_key(error):
+                raise InputError("newStudents", "Uno studente nuovo ha una matricola già presente nella tabella: sceglierlo come studente del foglio.", "DUPLICATE_MATRICOLA") from None
+            raise
+        return summary
 
     async def scan_sheet_header_image(self, sheet_id: str) -> bytes | None:
         async with self.sessions() as session:

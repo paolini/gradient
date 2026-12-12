@@ -183,3 +183,86 @@ def test_handwriting_matching(users, monkeypatch):
     # Un altro utente non vede l'intestazione e non sceglie studenti.
     client.cookies.set(COOKIE, other)
     assert gql(client, assign, input={"id": anonymous["id"], "rowId": verdi})["assignScanSheetStudent"]["errors"][0]["code"] == "NOT_FOUND"
+
+
+RECORD_PREVIEW = ("query($id: ID!, $columns: [ScanRecordColumnInput!]) { scanRecordPreview(scanId: $id, columns: $columns) {"
+                  " tableId columns { field label kind columnId newName }"
+                  " entries { sheetId page code rowId matricola lastName firstName values { field value current status } }"
+                  " skipped { page code reason } } }")
+RECORD = ("mutation($input: RecordScanResultsInput!) { recordScanResults(input: $input) {"
+          " summary { written overwritten kept addedStudents createdColumns skipped } errors { field code message } } }")
+
+
+def test_record_scan_results(users):
+    client, owner, other = users
+    client.cookies.set(COOKIE, owner)
+    course_id, exam_id = prepare(client)
+    table_id = gql(client, "query($id: ID!) { courseTables(courseId: $id) { id } }", id=course_id)["courseTables"][0]["id"]
+    pdf = client.get(f"/exams/{exam_id}/pdf")
+    store = Store(client.app.state.store.database, client.portal.call(session_user, client, owner))
+    layout = client.portal.call(store.latest_exam_print, exam_id)
+    key = {code["code"]: code["key"] for code in gql(client, "query($id: ID!) { exam(id: $id) { codes { code key } } }", id=exam_id)["exam"]["codes"]}
+    letter = "ABCD".index
+    # 101 tutte giuste; 102 domanda 1 doppia (da rivedere); 103 (anonimo) tutte giuste tranne la 4 vuota.
+    marks = {101: {q: [letter(key[101][q])] for q in range(4)}, 102: {0: [0, 1]}, 103: {q: [letter(key[103][q])] for q in range(3)}}
+    scan_id = client.post(f"/exams/{exam_id}/scans", content=scan(pdf.content, layout, marks, angle=0.3), headers=HEADERS).json()["id"]
+    assert wait_scan(client, scan_id)["status"] == "done"
+
+    # Senza tabella collegata al compito non si registra.
+    assert "Collegare una tabella" in client.post("/graphql", json={"query": RECORD_PREVIEW, "variables": {"id": scan_id}}).json()["errors"][0]["message"]
+    gql(client, "mutation($input: UpdateExamInput!) { updateExam(input: $input) { errors { code } } }",
+        input={"id": exam_id, "title": "Scritto", "pointsCorrect": "2", "pointsWrong": "-0,5", "pointsBlank": "0", "tableId": table_id})
+
+    preview = gql(client, RECORD_PREVIEW, id=scan_id)["scanRecordPreview"]
+    assert [(c["field"], c["newName"]) for c in preview["columns"]] == [
+        ("CODE", "Codice"), ("ANSWERS", "Risposte"), ("KEY", "Risposte attese"), ("SCORE", "Punteggio"),
+        ("CORRECT", "Esatte"), ("WRONG", "Sbagliate"), ("BLANK", "Vuote")]
+    assert [entry["code"] for entry in preview["entries"]] == [101]
+    values = {item["field"]: item for item in preview["entries"][0]["values"]}
+    assert values["SCORE"]["value"] == "8" and values["CORRECT"]["value"] == "4" and values["KEY"]["value"] == key[101]
+    assert {item["code"]: item["reason"] for item in preview["skipped"]} == {102: "Risposte da rivedere.", 103: "Nessuno studente scelto."}
+
+    # Il foglio anonimo è di uno studente assente dalla tabella: si aggiunge.
+    sheets = {sheet["code"]: sheet for sheet in wait_scan(client, scan_id)["sheets"]}
+    assign = "mutation($input: AssignScanSheetStudentInput!) { assignScanSheetStudent(input: $input) { errors { code } } }"
+    assert not gql(client, assign, input={"id": sheets[103]["id"], "new": True})["assignScanSheetStudent"]["errors"]
+    entries = {entry["code"]: entry for entry in gql(client, RECORD_PREVIEW, id=scan_id)["scanRecordPreview"]["entries"]}
+    assert entries[103]["rowId"] is None
+    new_values = {item["field"]: item["value"] for item in entries[103]["values"]}
+    assert (new_values["SCORE"], new_values["CORRECT"], new_values["BLANK"], new_values["ANSWERS"][3]) == ("6", "3", "1", "-")
+
+    columns = [{"field": c["field"], "newName": c["newName"]} for c in preview["columns"] if c["field"] != "WRONG"]
+    student = {"sheetId": sheets[103]["id"], "matricola": "999", "lastName": "Neri", "firstName": "Ugo"}
+    summary = gql(client, RECORD, input={"scanId": scan_id, "columns": columns, "newStudents": [student]})["recordScanResults"]
+    assert not summary["errors"], summary
+    assert summary["summary"] == {"written": 12, "overwritten": 0, "kept": 0, "addedStudents": 1, "createdColumns": 6, "skipped": 1}
+
+    data = gql(client, "query($id: ID!) { tableColumns(tableId: $id) { id name kind grade { maximum allowNegative } }"
+               " studentRows(tableId: $id) { id matricola lastName cells { columnId text grade: display } } }", id=table_id)
+    named = {column["name"]: column for column in data["tableColumns"]}
+    assert "Sbagliate" not in named and named["Punteggio"]["grade"] == {"maximum": "8", "allowNegative": True}
+    rows = {row["lastName"]: row for row in data["studentRows"]}
+    assert rows["Neri"]["matricola"] == "999"
+    score_cell = next(cell for cell in rows["Neri"]["cells"] if cell["columnId"] == named["Punteggio"]["id"])
+    assert score_cell["grade"] == "6"
+
+    # Seconda registrazione: si ripropongono le stesse colonne; il punteggio cambiato a mano è diverso.
+    scored = next(row for row in data["studentRows"] if any(cell["columnId"] == named["Punteggio"]["id"] and cell["grade"] == "8" for cell in row["cells"]))
+    gql(client, "mutation($r: ID!, $c: ID!) { setCell(input: {rowId: $r, columnId: $c, value: \"7,5\"}) { errors { code } } }",
+        r=scored["id"], c=named["Punteggio"]["id"])
+    again = gql(client, RECORD_PREVIEW, id=scan_id)["scanRecordPreview"]
+    assert {c["field"]: c["columnId"] for c in again["columns"] if c["columnId"]} == {
+        field: named[name]["id"] for field, name in (("CODE", "Codice"), ("ANSWERS", "Risposte"), ("KEY", "Risposte attese"),
+                                                     ("SCORE", "Punteggio"), ("CORRECT", "Esatte"), ("BLANK", "Vuote"))}
+    statuses = {(entry["code"], item["field"]): (item["status"], item["current"]) for entry in again["entries"] for item in entry["values"]}
+    assert statuses[(101, "SCORE")] == ("different", "7,5") and statuses[(101, "CODE")] == ("same", "101")
+    columns = [{"field": c["field"], "columnId": c["columnId"]} for c in again["columns"] if c["columnId"]]
+    kept = gql(client, RECORD, input={"scanId": scan_id, "columns": columns})["recordScanResults"]["summary"]
+    assert (kept["written"], kept["kept"]) == (0, 1)
+    over = gql(client, RECORD, input={"scanId": scan_id, "columns": columns, "overwrite": True})["recordScanResults"]["summary"]
+    assert (over["written"], over["overwritten"]) == (1, 1)
+
+    # La tabella non dipende dal compito: eliminandolo i valori restano.
+    gql(client, "mutation($id: ID!) { deleteExam(id: $id) { errors { code } } }", id=exam_id)
+    rows = gql(client, "query($id: ID!) { studentRows(tableId: $id) { lastName cells { text grade: display } } }", id=table_id)["studentRows"]
+    assert any(cell["grade"] == "6" for row in rows if row["lastName"] == "Neri" for cell in row["cells"])

@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { graphql, operations, requireSuccess } from './api';
-import type { ExamScan, MutationResult, ScanSheet } from './api';
+import type { ExamScan, MutationResult, ScanRecordColumn, ScanRecordPreview, ScanRecordSummary, ScanSheet } from './api';
 import { scanStatusText } from './ExamPage';
 import { LoadError, NotFound, examHref, formatDateTime, message } from './common';
 
@@ -14,7 +14,7 @@ const QUESTION_LABELS: Record<string, string> = {
 
 type Student = { id: string; matricola: string | null; lastName: string; firstName: string };
 
-const MATCH_LABELS: Record<NonNullable<ScanSheet['studentMatch']>, string> = { auto: 'riconosciuto', review: 'da confermare', manual: 'scelto a mano' };
+const MATCH_LABELS: Record<NonNullable<ScanSheet['studentMatch']>, string> = { auto: 'riconosciuto', review: 'da confermare', manual: 'scelto a mano', new: 'nuovo studente' };
 
 /** Foglio anonimo il cui studente va ancora confermato: proposta incerta o nessuno studente. */
 const studentPending = (sheet: ScanSheet, scan: ExamScan) => !sheet.personal && sheet.code !== null && scan.tableId !== null
@@ -22,15 +22,149 @@ const studentPending = (sheet: ScanSheet, scan: ExamScan) => !sheet.personal && 
 
 function studentName(sheet: ScanSheet) {
   if (sheet.personal) return [sheet.lastName, sheet.firstName].filter(Boolean).join(' ') || '—';
+  if (sheet.studentMatch === 'new') return sheet.handwriting ? `${sheet.handwriting.lastName} ${sheet.handwriting.firstName}`.trim() || 'nuovo' : 'nuovo';
   if (!sheet.student) return sheet.studentMatch === 'manual' ? 'nessuno' : 'anonimo';
   return `${sheet.student.lastName} ${sheet.student.firstName}`.trim();
+}
+
+const NEW = '__new__';
+
+type Choice = { field: ScanRecordColumn['field']; target: string; name: string };
+const NONE = '';
+const CREATE = '__create__';
+
+/** Registrazione dei risultati nella tabella del compito: colonne, anteprima e conferma. */
+function RecordPanel({ scan, onClose }: { scan: ExamScan; onClose: () => void }) {
+  const [preview, setPreview] = useState<ScanRecordPreview | null>(null);
+  const [columns, setColumns] = useState<{ id: string; name: string; kind: string }[]>([]);
+  const [choices, setChoices] = useState<Choice[] | null>(null);
+  const [students, setStudents] = useState<Record<string, { include: boolean; matricola: string; lastName: string; firstName: string }>>({});
+  const [overwrite, setOverwrite] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  const [summary, setSummary] = useState<ScanRecordSummary | null>(null);
+
+  const input = (list: Choice[]) => list.filter(choice => choice.target !== NONE).map(choice => choice.target === CREATE
+    ? { field: choice.field, newName: choice.name } : { field: choice.field, columnId: choice.target });
+
+  async function load(list: Choice[] | null) {
+    setError('');
+    try {
+      const data = await graphql<{ scanRecordPreview: ScanRecordPreview }>(operations.scanRecordPreview, { scanId: scan.id, columns: list ? input(list) : null });
+      const result = data.scanRecordPreview;
+      setPreview(result);
+      if (!list) {
+        setChoices(result.columns.map(column => ({ field: column.field, target: column.columnId ?? CREATE, name: column.newName ?? column.label })));
+        const tableColumns = await graphql<{ tableColumns: { id: string; name: string; kind: string }[] }>(operations.recordColumns, { tableId: result.tableId });
+        setColumns(tableColumns.tableColumns);
+      }
+      setStudents(current => Object.fromEntries(result.entries.filter(entry => !entry.rowId).map(entry => [entry.sheetId,
+        current[entry.sheetId] ?? { include: true, matricola: entry.matricola ?? '', lastName: entry.lastName, firstName: entry.firstName }])));
+    } catch (failure) { setError(message(failure, 'Anteprima non riuscita.')); }
+  }
+
+  useEffect(() => { void load(null); }, [scan.id]);  // eslint-disable-line react-hooks/exhaustive-deps
+
+  function change(field: Choice['field'], update: Partial<Choice>) {
+    if (!choices) return;
+    const next = choices.map(choice => choice.field === field ? { ...choice, ...update } : choice);
+    setChoices(next);
+    if (update.target !== undefined) void load(next);
+  }
+
+  async function record() {
+    if (!choices) return;
+    setPending(true); setError(''); setSummary(null);
+    try {
+      const newStudents = Object.entries(students).filter(([, student]) => student.include)
+        .map(([sheetId, student]) => ({ sheetId, matricola: student.matricola || null, lastName: student.lastName, firstName: student.firstName }));
+      const data = await graphql<{ recordScanResults: MutationResult<{ summary: ScanRecordSummary | null }> }>(operations.recordScanResults,
+        { input: { scanId: scan.id, columns: input(choices), overwrite, newStudents } });
+      const result = requireSuccess(data.recordScanResults);
+      setSummary(result.summary);
+      setOverwrite(false);
+      const tableColumns = await graphql<{ tableColumns: { id: string; name: string; kind: string }[] }>(operations.recordColumns, { tableId: preview!.tableId });
+      setColumns(tableColumns.tableColumns);
+      setStudents({});
+      await load(null);
+    } catch (failure) { setError(message(failure, 'Registrazione non riuscita.')); }
+    finally { setPending(false); }
+  }
+
+  if (!preview || !choices) return <section className="record-panel">{error ? <p role="alert" className="error">{error}</p> : <p role="status">Preparazione dell'anteprima…</p>}</section>;
+  const labels = Object.fromEntries(preview.columns.map(column => [column.field, column.label])) as Record<string, string>;
+  const differences = preview.entries.flatMap(entry => entry.values.filter(item => item.status === 'different').map(item => ({ entry, item })));
+  const writes = preview.entries.reduce((total, entry) => total + entry.values.filter(item => item.status === 'new').length, 0);
+  const newEntries = preview.entries.filter(entry => !entry.rowId);
+  const fieldLabel = (field: string) => labels[field] ?? choices.find(choice => choice.field === field)?.name ?? field;
+  const allFields: { field: Choice['field']; label: string; kind: 'TEXT' | 'GRADE' }[] = [
+    { field: 'CODE', label: 'Codice', kind: 'TEXT' }, { field: 'ANSWERS', label: 'Risposte', kind: 'TEXT' }, { field: 'KEY', label: 'Risposte attese', kind: 'TEXT' },
+    { field: 'SCORE', label: 'Punteggio', kind: 'GRADE' }, { field: 'CORRECT', label: 'Esatte', kind: 'GRADE' }, { field: 'WRONG', label: 'Sbagliate', kind: 'GRADE' }, { field: 'BLANK', label: 'Vuote', kind: 'GRADE' }];
+
+  return <section className="record-panel">
+    <div className="section-heading"><h2>Registra nella tabella</h2><button type="button" className="secondary small" onClick={onClose}>Chiudi</button></div>
+    {error && <p role="alert" className="error">{error}</p>}
+    {summary && <p role="status" className="notice">Registrato: {summary.written} celle scritte{summary.overwritten ? ` (${summary.overwritten} sovrascritte)` : ''}
+      {summary.addedStudents ? `, ${summary.addedStudents} studenti aggiunti` : ''}{summary.createdColumns ? `, ${summary.createdColumns} colonne create` : ''}
+      {summary.kept ? `, ${summary.kept} valori diversi lasciati invariati` : ''}.</p>}
+    <fieldset disabled={pending}>
+      <table className="record-columns">
+        <thead><tr><th>Dato</th><th>Colonna della tabella</th></tr></thead>
+        <tbody>{allFields.map(({ field, label, kind }) => {
+          const choice = choices.find(item => item.field === field) ?? { field, target: NONE, name: label };
+          return <tr key={field}><td>{label}</td><td>
+            <select value={choice.target} onChange={event => choices.some(item => item.field === field)
+              ? change(field, { target: event.target.value })
+              : (() => { const next = [...choices, { ...choice, target: event.target.value }]; setChoices(next); void load(next); })()}>
+              <option value={NONE}>Non registrare</option>
+              <option value={CREATE}>Nuova colonna</option>
+              {columns.filter(column => column.kind === kind).map(column => <option key={column.id} value={column.id}>{column.name}</option>)}
+            </select>
+            {choice.target === CREATE && <input aria-label={`Nome della nuova colonna per ${label}`} value={choice.name} maxLength={100}
+              onChange={event => change(field, { name: event.target.value })} onBlur={() => void load(choices)} />}
+          </td></tr>;
+        })}</tbody>
+      </table>
+      <p className="hint">{preview.entries.length} fogli da registrare{newEntries.length ? `, di cui ${newEntries.length} di studenti nuovi` : ''}; {writes} celle vuote da scrivere
+        {differences.length ? `, ${differences.length} valori diversi da quelli già nella tabella` : ''}; {preview.skipped.length} fogli esclusi.</p>
+      {newEntries.length > 0 && <>
+        <h3>Studenti da aggiungere alla tabella</h3>
+        <table className="record-students"><thead><tr><th>Aggiungi</th><th>Pagina</th><th>Matricola</th><th>Cognome</th><th>Nome</th></tr></thead>
+          <tbody>{newEntries.map(entry => {
+            const student = students[entry.sheetId];
+            if (!student) return null;
+            const update = (values: Partial<typeof student>) => setStudents(current => ({ ...current, [entry.sheetId]: { ...student, ...values } }));
+            return <tr key={entry.sheetId}>
+              <td><input type="checkbox" aria-label={`Aggiungi lo studente della pagina ${entry.page}`} checked={student.include} onChange={event => update({ include: event.target.checked })} /></td>
+              <td>{entry.page}</td>
+              <td><input aria-label="Matricola" value={student.matricola} onChange={event => update({ matricola: event.target.value })} maxLength={64} /></td>
+              <td><input aria-label="Cognome" value={student.lastName} onChange={event => update({ lastName: event.target.value })} maxLength={200} /></td>
+              <td><input aria-label="Nome" value={student.firstName} onChange={event => update({ firstName: event.target.value })} maxLength={200} /></td>
+            </tr>;
+          })}</tbody></table>
+        <p className="hint">I dati sono quelli letti dalla scansione: controllarli e correggerli prima di registrare. Gli studenti non spuntati non vengono registrati.</p>
+      </>}
+      {differences.length > 0 && <>
+        <h3>Valori diversi da quelli già nella tabella</h3>
+        <ul className="record-differences">{differences.map(({ entry, item }) => <li key={entry.sheetId + item.field}>
+          Pagina {entry.page}, {entry.lastName} {entry.firstName}: {fieldLabel(item.field)} <s>{item.current}</s> → <strong>{item.value}</strong></li>)}</ul>
+        <label className="check"><input type="checkbox" checked={overwrite} onChange={event => setOverwrite(event.target.checked)} />
+          Sovrascrivi i {differences.length} valori diversi <small>senza conferma restano quelli già nella tabella</small></label>
+      </>}
+      {preview.skipped.length > 0 && <details><summary>Fogli esclusi ({preview.skipped.length})</summary>
+        <ul>{preview.skipped.map(item => <li key={item.sheetId}>Pagina {item.page}{item.code !== null ? `, codice ${item.code}` : ''}: {item.reason}</li>)}</ul></details>}
+      <div className="form-actions">
+        <button type="button" disabled={pending || (!preview.entries.length) || !choices.some(choice => choice.target !== NONE)} onClick={() => void record()}>Registra nella tabella</button>
+      </div>
+    </fieldset>
+  </section>;
 }
 
 /** Intestazione scritta a mano e scelta dello studente della tabella per un foglio anonimo. */
 function StudentChoice({ sheet, tableId, onSaved }: { sheet: ScanSheet; tableId: string; onSaved: (scan: ExamScan) => void }) {
   const [image, setImage] = useState<string | null | undefined>(undefined);
   const [students, setStudents] = useState<Student[] | null>(null);
-  const [rowId, setRowId] = useState(sheet.student?.rowId ?? '');
+  const [rowId, setRowId] = useState(sheet.studentMatch === 'new' ? NEW : sheet.student?.rowId ?? '');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
 
@@ -44,7 +178,7 @@ function StudentChoice({ sheet, tableId, onSaved }: { sheet: ScanSheet; tableId:
     return () => { active = false; };
   }, [sheet.id, tableId]);
 
-  async function assign(input: { rowId?: string | null; automatic?: boolean }) {
+  async function assign(input: { rowId?: string | null; automatic?: boolean; new?: boolean }) {
     setPending(true); setError('');
     try {
       const data = await graphql<{ assignScanSheetStudent: MutationResult<{ scan: ExamScan | null }> }>(operations.assignScanSheetStudent, { input: { id: sheet.id, ...input } });
@@ -62,9 +196,10 @@ function StudentChoice({ sheet, tableId, onSaved }: { sheet: ScanSheet; tableId:
     {sheet.handwriting && <p className="hint">Letto: {sheet.handwriting.lastName || '—'} · {sheet.handwriting.firstName || '—'} · {sheet.handwriting.matricola || '—'}
       {sheet.matchMargin !== null && ` · scarto dal secondo candidato ${sheet.matchMargin.toLocaleString('it')}`}</p>}
     {error && <p role="alert" className="error">{error}</p>}
-    <form onSubmit={(event: FormEvent) => { event.preventDefault(); void assign({ rowId: rowId || null }); }}>
+    <form onSubmit={(event: FormEvent) => { event.preventDefault(); void assign(rowId === NEW ? { new: true } : { rowId: rowId || null }); }}>
       <label>Studente<select value={rowId} disabled={!students || pending} onChange={event => setRowId(event.target.value)}>
         <option value="">Nessuno</option>
+        <option value={NEW}>Nuovo studente, da aggiungere alla tabella</option>
         {(students ?? []).map(student => <option key={student.id} value={student.id}>{student.lastName} {student.firstName}{student.matricola ? ` · ${student.matricola}` : ''}</option>)}
       </select></label>
       <div className="form-actions">
@@ -152,6 +287,7 @@ export default function ScanPage({ courseId, examId, scanId }: { courseId: strin
   const [filter, setFilter] = useState<Filter>('all');
   const [open, setOpen] = useState<string | null>(null);
   const [error, setError] = useState('');
+  const [recording, setRecording] = useState(false);
   const running = scan?.status === 'queued' || scan?.status === 'running';
 
   useEffect(() => {
@@ -188,7 +324,10 @@ export default function ScanPage({ courseId, examId, scanId }: { courseId: strin
   return <>
     {back}
     <div className="page-heading"><div><h1>{scan.filename}</h1><p>Caricata il {formatDateTime(scan.createdAt)} · {scanStatusText(scan)}</p></div>
-      <button type="button" className="secondary danger" disabled={running} onClick={() => void remove()}>Elimina scansione</button></div>
+      <div className="heading-actions">
+        <button type="button" disabled={running || scan.status !== 'done'} onClick={() => setRecording(true)}>Registra nella tabella</button>
+        <button type="button" className="secondary danger" disabled={running} onClick={() => void remove()}>Elimina scansione</button></div></div>
+    {recording && <RecordPanel key={scan.id} scan={scan} onClose={() => { setRecording(false); setRevision(value => value + 1); }} />}
     {error && <p role="alert" className="error">{error}</p>}
     {running && <div className="progress" role="progressbar" aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${progress}%` }} /></div>}
     <section>

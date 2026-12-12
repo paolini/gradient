@@ -17,6 +17,7 @@ from gradient.cells import GradeScale as GradeScaleData, format_decimal, format_
 from gradient.database import database_error_details
 from gradient.exams import answer_key, copy_of
 from gradient.csv_import import FIELDS, Mapping, preview_csv
+from gradient.recording import FIELD_KINDS, FIELD_NAMES as FIELD_LABELS, ColumnChoice
 from gradient.services import InputError, sheet_score
 from gradient.typst_render import TypstRenderError, render_variant
 
@@ -929,6 +930,128 @@ class AssignScanSheetStudentInput:
     id: strawberry.ID
     row_id: strawberry.ID | None = strawberry.field(default=None, description="Studente della tabella della scansione; null per nessuno.")
     automatic: bool = strawberry.field(default=False, description="Torna alla proposta del riconoscimento, ignorando rowId.")
+    new: bool = strawberry.field(default=False, description="Studente assente dalla tabella, da aggiungere quando si registrano i risultati; ignora rowId.")
+
+
+@strawberry.enum(description="Dati di una scansione registrabili nella tabella.")
+class ScanRecordField(Enum):
+    CODE = "code"
+    ANSWERS = "answers"
+    KEY = "key"
+    SCORE = "score"
+    CORRECT = "correct"
+    WRONG = "wrong"
+    BLANK = "blank"
+
+
+@strawberry.input
+class ScanRecordColumnInput:
+    field: ScanRecordField
+    column_id: strawberry.ID | None = strawberry.field(default=None, description="Colonna esistente della tabella del compito, del tipo del dato.")
+    new_name: str | None = strawberry.field(default=None, description="Nome di una nuova colonna; ignorato con columnId.")
+
+
+@strawberry.type
+class ScanRecordColumn:
+    field: ScanRecordField
+    label: str
+    kind: ColumnKind = strawberry.field(description="Tipo della colonna: TEXT o GRADE.")
+    column_id: strawberry.ID | None
+    new_name: str | None
+
+
+@strawberry.type
+class ScanRecordValue:
+    field: ScanRecordField
+    value: str
+    current: str | None = strawberry.field(description="Valore già nella cella; null se vuota o se lo studente è nuovo.")
+    status: str = strawberry.field(description="new (cella vuota), same (valore uguale), different (si sovrascrive soltanto con conferma).")
+
+
+@strawberry.type
+class ScanRecordEntry:
+    sheet_id: strawberry.ID
+    page: int
+    code: int
+    row_id: strawberry.ID | None = strawberry.field(description="Riga della tabella; null per uno studente nuovo, da aggiungere.")
+    matricola: str | None
+    last_name: str
+    first_name: str
+    values: list[ScanRecordValue]
+
+
+@strawberry.type
+class ScanRecordSkipped:
+    sheet_id: strawberry.ID
+    page: int
+    code: int | None
+    reason: str
+
+
+@strawberry.type
+class ScanRecordPreview:
+    table_id: strawberry.ID
+    columns: list[ScanRecordColumn] = strawberry.field(description="Colonne scelte o proposte, nell'ordine dei dati; i dati senza colonna non si registrano.")
+    entries: list[ScanRecordEntry]
+    skipped: list[ScanRecordSkipped]
+
+
+@strawberry.input
+class ScanNewStudentInput:
+    sheet_id: strawberry.ID
+    matricola: str | None = None
+    last_name: str = ""
+    first_name: str = ""
+
+
+@strawberry.input
+class RecordScanResultsInput:
+    scan_id: strawberry.ID
+    columns: list[ScanRecordColumnInput] = strawberry.field(description="Dati da registrare e loro colonne; i dati assenti non si registrano.")
+    overwrite: bool = strawberry.field(default=False, description="Sovrascrive le celle con un valore diverso; altrimenti restano invariate.")
+    new_students: list[ScanNewStudentInput] = strawberry.field(default_factory=list, description="Studenti nuovi da aggiungere, con i dati confermati; gli altri non si registrano.")
+
+
+@strawberry.type
+class ScanRecordSummary:
+    written: int = strawberry.field(description="Celle scritte, comprese quelle sovrascritte.")
+    overwritten: int
+    kept: int = strawberry.field(description="Celle con un valore diverso lasciate invariate.")
+    added_students: int
+    created_columns: int
+    skipped: int = strawberry.field(description="Fogli non registrati.")
+
+
+@strawberry.type
+class ScanRecordResult:
+    summary: ScanRecordSummary | None = None
+    errors: list[FieldError] = strawberry.field(default_factory=list)
+
+
+def record_choices(columns):
+    if columns is None:
+        return None
+    return [ColumnChoice(column.field.value, column_id=str(column.column_id) if column.column_id else None, new_name=column.new_name) for column in columns]
+
+
+def record_preview_type(plan):
+    return ScanRecordPreview(
+        table_id=strawberry.ID(plan.table_id),
+        columns=[ScanRecordColumn(field=ScanRecordField(choice.field), label=FIELD_LABELS[choice.field],
+                                  kind=ColumnKind(FIELD_KINDS[choice.field]), column_id=strawberry.ID(choice.column_id) if choice.column_id else None,
+                                  new_name=choice.new_name) for choice in plan.columns],
+        entries=[ScanRecordEntry(sheet_id=strawberry.ID(entry.sheet_id), page=entry.page, code=entry.code,
+                                 row_id=strawberry.ID(entry.row_id) if entry.row_id else None, matricola=entry.matricola,
+                                 last_name=entry.last_name, first_name=entry.first_name,
+                                 values=[ScanRecordValue(field=ScanRecordField(item.field), value=item.value, current=item.current, status=item.status) for item in entry.values])
+                 for entry in plan.entries],
+        skipped=[ScanRecordSkipped(sheet_id=strawberry.ID(item.sheet_id), page=item.page, code=item.code, reason=item.reason) for item in plan.skipped],
+    )
+
+
+def record_summary_type(summary):
+    return ScanRecordSummary(written=summary.written, overwritten=summary.overwritten, kept=summary.kept,
+                             added_students=summary.added_students, created_columns=summary.created_columns, skipped=summary.skipped)
 
 
 @strawberry.input
@@ -1164,6 +1287,11 @@ class Query:
         image = await execute(info.context["store"].scan_sheet_image(str(id)))
         return base64.b64encode(image).decode() if image else None
 
+    @strawberry.field(description="Anteprima della registrazione dei risultati della scansione nella tabella del compito: valori per foglio, "
+                                  "confronto con le celle esistenti e fogli esclusi. Senza columns propone le colonne dell'ultima registrazione o nuove colonne.")
+    async def scan_record_preview(self, info: Info, scan_id: strawberry.ID, columns: list[ScanRecordColumnInput] | None = None) -> ScanRecordPreview:
+        return record_preview_type(await execute(info.context["store"].scan_record_preview(str(scan_id), record_choices(columns))))
+
     @strawberry.field(description="Ritaglio JPEG dell'intestazione del foglio con cognome, nome e matricola scritti a mano, in base64.")
     async def scan_sheet_header_image(self, info: Info, id: strawberry.ID) -> str | None:
         image = await execute(info.context["store"].scan_sheet_header_image(str(id)))
@@ -1395,8 +1523,15 @@ class Mutation:
     @strawberry.mutation(description="Sceglie a mano lo studente di un foglio scansionato, o torna alla proposta del riconoscimento; "
                                      "gli altri fogli non scelti a mano si riabbinano.")
     async def assign_scan_sheet_student(self, info: Info, input: AssignScanSheetStudentInput) -> ExamScanResult:
-        operation = info.context["store"].assign_scan_sheet_student(str(input.id), str(input.row_id) if input.row_id else None, input.automatic)
+        operation = info.context["store"].assign_scan_sheet_student(str(input.id), str(input.row_id) if input.row_id else None, input.automatic, input.new)
         return await mutate(operation, ExamScanResult, "scan", scan_type)
+
+    @strawberry.mutation(description="Registra i risultati della scansione nella tabella del compito, in modo atomico: crea le nuove colonne, "
+                                     "aggiunge gli studenti nuovi indicati e scrive le celle vuote; quelle con un valore diverso soltanto con overwrite.")
+    async def record_scan_results(self, info: Info, input: RecordScanResultsInput) -> ScanRecordResult:
+        students = {str(item.sheet_id): (item.matricola, item.last_name, item.first_name) for item in input.new_students}
+        operation = info.context["store"].record_scan_results(str(input.scan_id), record_choices(input.columns), input.overwrite, students)
+        return await mutate(operation, ScanRecordResult, "summary", record_summary_type)
 
     @strawberry.mutation(description="Elimina una scansione con i fogli letti; non durante l'elaborazione.")
     async def delete_exam_scan(self, info: Info, id: strawberry.ID) -> ExamScanResult:
