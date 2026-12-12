@@ -47,6 +47,11 @@ input AssignScanSheetStudentInput {
 
   """Torna alla proposta del riconoscimento, ignorando rowId."""
   automatic: Boolean! = false
+
+  """
+  Studente assente dalla tabella, da aggiungere quando si registrano i risultati; ignora rowId.
+  """
+  new: Boolean! = false
 }
 
 type Cell {
@@ -750,6 +755,11 @@ type Mutation {
   """
   assignScanSheetStudent(input: AssignScanSheetStudentInput!): ExamScanResult!
 
+  """
+  Registra i risultati della scansione nella tabella del compito, in modo atomico: crea le nuove colonne, aggiunge gli studenti nuovi indicati e scrive le celle vuote; quelle con un valore diverso soltanto con overwrite.
+  """
+  recordScanResults(input: RecordScanResultsInput!): ScanRecordResult!
+
   """Elimina una scansione con i fogli letti; non durante l'elaborazione."""
   deleteExamScan(id: ID!): ExamScanResult!
 
@@ -820,12 +830,34 @@ type Query {
   scanSheetImage(id: ID!): String
 
   """
+  Anteprima della registrazione dei risultati della scansione nella tabella del compito: valori per foglio, confronto con le celle esistenti e fogli esclusi. Senza columns propone le colonne dell'ultima registrazione o nuove colonne.
+  """
+  scanRecordPreview(scanId: ID!, columns: [ScanRecordColumnInput!] = null): ScanRecordPreview!
+
+  """
   Ritaglio JPEG dell'intestazione del foglio con cognome, nome e matricola scritti a mano, in base64.
   """
   scanSheetHeaderImage(id: ID!): String
 
   """Token API personali; disponibile soltanto con il login dal browser."""
   apiTokens: [ApiToken!]!
+}
+
+input RecordScanResultsInput {
+  scanId: ID!
+
+  """Dati da registrare e loro colonne; i dati assenti non si registrano."""
+  columns: [ScanRecordColumnInput!]!
+
+  """
+  Sovrascrive le celle con un valore diverso; altrimenti restano invariate.
+  """
+  overwrite: Boolean! = false
+
+  """
+  Studenti nuovi da aggiungere, con i dati confermati; gli altri non si registrano.
+  """
+  newStudents: [ScanNewStudentInput!]! = []
 }
 
 input ReorderExamExercisesInput {
@@ -903,6 +935,13 @@ type ScanHandwriting {
   matricola: String!
 }
 
+input ScanNewStudentInput {
+  sheetId: ID!
+  matricola: String = null
+  lastName: String! = ""
+  firstName: String! = ""
+}
+
 type ScanQuestion {
   """answered, corrected, cancelled, blank, multiple, uncertain."""
   status: String!
@@ -911,6 +950,100 @@ type ScanQuestion {
   Annerimento normalizzato di ogni casella: 0 vuota, 1 come le caselle stampate piene.
   """
   levels: [Float!]!
+}
+
+type ScanRecordColumn {
+  field: ScanRecordField!
+  label: String!
+
+  """Tipo della colonna: TEXT o GRADE."""
+  kind: ColumnKind!
+  columnId: ID
+  newName: String
+}
+
+input ScanRecordColumnInput {
+  field: ScanRecordField!
+
+  """Colonna esistente della tabella del compito, del tipo del dato."""
+  columnId: ID = null
+
+  """Nome di una nuova colonna; ignorato con columnId."""
+  newName: String = null
+}
+
+type ScanRecordEntry {
+  sheetId: ID!
+  page: Int!
+  code: Int!
+
+  """Riga della tabella; null per uno studente nuovo, da aggiungere."""
+  rowId: ID
+  matricola: String
+  lastName: String!
+  firstName: String!
+  values: [ScanRecordValue!]!
+}
+
+"""Dati di una scansione registrabili nella tabella."""
+enum ScanRecordField {
+  CODE
+  ANSWERS
+  KEY
+  SCORE
+  CORRECT
+  WRONG
+  BLANK
+}
+
+type ScanRecordPreview {
+  tableId: ID!
+
+  """
+  Colonne scelte o proposte, nell'ordine dei dati; i dati senza colonna non si registrano.
+  """
+  columns: [ScanRecordColumn!]!
+  entries: [ScanRecordEntry!]!
+  skipped: [ScanRecordSkipped!]!
+}
+
+type ScanRecordResult {
+  summary: ScanRecordSummary
+  errors: [FieldError!]!
+}
+
+type ScanRecordSkipped {
+  sheetId: ID!
+  page: Int!
+  code: Int
+  reason: String!
+}
+
+type ScanRecordSummary {
+  """Celle scritte, comprese quelle sovrascritte."""
+  written: Int!
+  overwritten: Int!
+
+  """Celle con un valore diverso lasciate invariate."""
+  kept: Int!
+  addedStudents: Int!
+  createdColumns: Int!
+
+  """Fogli non registrati."""
+  skipped: Int!
+}
+
+type ScanRecordValue {
+  field: ScanRecordField!
+  value: String!
+
+  """Valore già nella cella; null se vuota o se lo studente è nuovo."""
+  current: String
+
+  """
+  new (cella vuota), same (valore uguale), different (si sovrascrive soltanto con conferma).
+  """
+  status: String!
 }
 
 type ScanSheet {

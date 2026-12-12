@@ -233,6 +233,9 @@ class Exam(Base):
     answers_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     # Tabella della prova: i suoi studenti sono i candidati per i fogli dei codici anonimi.
     table_id: Mapped[str | None] = mapped_column(ForeignKey("course_tables.id", ondelete="SET NULL"), index=True)
+    # Colonne della tabella usate nell'ultima registrazione dei risultati, per dato (code, answers,
+    # key, score, correct, wrong, blank): si ripropongono alla successiva. La tabella non ne dipende.
+    result_columns: Mapped[dict | None] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime)
     updated_at: Mapped[datetime] = mapped_column(DateTime)
 
@@ -331,7 +334,8 @@ class ExamScanSheet(Base):
     handwriting: Mapped[dict | None] = mapped_column(JSON)
     # Studente della tabella del compito: proposto dal riconoscimento o scelto a mano.
     student_row_id: Mapped[str | None] = mapped_column(ForeignKey("student_rows.id", ondelete="SET NULL"), index=True)
-    # auto (abbinato dal riconoscimento), review (proposta da confermare), manual (scelto a mano).
+    # auto (abbinato dal riconoscimento), review (proposta da confermare), manual (scelto a mano),
+    # new (studente assente dalla tabella, da aggiungere alla registrazione dei risultati).
     student_match: Mapped[str | None] = mapped_column(String(16))
     # Scarto in log-probabilità tra il migliore e il secondo candidato.
     match_margin: Mapped[float | None] = mapped_column(Float)

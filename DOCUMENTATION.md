@@ -26,10 +26,11 @@ Sono implementati:
 - link pubblico, attivabile dal docente, con le risposte giuste di ogni codice compito;
 - compiti con due esercizi a risposta aperta, stampati su un A3 fronte-retro piegato a libretto, con codici facoltativi;
 - token API personali per l'accesso programmatico a GraphQL, con permessi completi o in sola lettura;
+- registrazione dei risultati della lettura ottica nella tabella del compito (codice, risposte, risposte attese, punteggio, esatte, sbagliate, vuote), con anteprima e conferma dei valori diversi;
 - abbinamento dei fogli dei codici anonimi agli studenti della tabella del compito tramite il riconoscimento di cognome, nome e matricola scritti a mano, con un servizio facoltativo separato;
 - storico delle modifiche e delle eliminazioni nelle tabelle dei corsi, memorizzato nel database e non ancora consultabile dall'interfaccia.
 
-Non sono ancora implementati collegamento account, pannello amministrativo, collegamento della correzione alle tabelle, importazione ed esportazione dei compiti, formule, riepilogo del corso e collegamenti tra tabelle.
+Non sono ancora implementati collegamento account, pannello amministrativo, importazione ed esportazione dei compiti, formule, riepilogo del corso e collegamenti tra tabelle.
 
 ## Accesso
 
@@ -348,9 +349,11 @@ Nei codici anonimi lo studente scrive a mano cognome, nome e matricola nell'inte
 - la revisione mostra l'intestazione scansionata, la lettura e lo studente proposto; si può confermare, scegliere un altro studente della tabella o nessuno, e tornare alla proposta. Gli studenti scelti a mano non vengono proposti per altri fogli, che si riabbinano;
 - i fogli dei codici personali non passano dal riconoscimento: lo studente è quello del codice.
 
-Su due scansioni reali (77 fogli, tabella di 204 studenti) l'abbinamento automatico non ha prodotto errori; i dettagli sono nel README dell'esperimento. Il collegamento dei risultati alle colonne della tabella della prova (codice, risposte, punteggio) non è ancora implementato.
+Su due scansioni reali (77 fogli, tabella di 204 studenti) l'abbinamento automatico non ha prodotto errori; i dettagli sono nel README dell'esperimento. #### Registrazione nella tabella
 
-Ordine di lavoro concordato: archivio degli esercizi con testi (implementato); preparazione del compito e generazione dei codici (implementato); stampa (implementata); lettura ottica (implementata, senza collegamento alla tabella); correzione con colonne codice, risposte e punteggio; importazione ed esportazione.
+Implementata secondo le decisioni in «Compiti a risposta multipla»: «Registra nella tabella» nella pagina della scansione apre l'associazione dei sette dati alle colonne della tabella del compito (nuova colonna con nome proposto, colonna esistente del tipo giusto, oppure «Non registrare») e un'anteprima ricalcolata a ogni scelta: fogli da registrare, celle vuote da scrivere, valori diversi da quelli già presenti (vecchio → nuovo), studenti da aggiungere e fogli esclusi con il motivo (risposte da rivedere, studente da confermare o non scelto, codice non più del compito, foglio illeggibile, stesso studente in più fogli). I valori diversi si sovrascrivono soltanto spuntando la conferma; altrimenti restano quelli della tabella. Gli studenti da aggiungere sono i fogli anonimi segnati come «Nuovo studente» nella scelta dello studente e i codici personali il cui studente non è nella tabella (cercato per riga d'origine o matricola), con cognome, nome e matricola letti o del codice, modificabili e da spuntare. Le nuove colonne voto hanno come massimo il numero di domande per il punteggio più alto dello schema (negativi ammessi se lo schema li prevede) e il numero di domande per i conteggi. La registrazione è atomica e passa dall'ORM, quindi entra nello storico; il compito ricorda le colonne usate e le ripropone.
+
+Ordine di lavoro concordato: archivio degli esercizi con testi (implementato); preparazione del compito e generazione dei codici (implementato); stampa (implementata); lettura ottica (implementata); registrazione di codice, risposte e punteggio nella tabella (implementata); importazione ed esportazione.
 
 ### Altre proposte sulle colonne
 
