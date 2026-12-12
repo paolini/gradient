@@ -43,9 +43,12 @@ MAX_EXAM_MINUTES = 1440
 INVITATION_DAYS = 7
 MAX_PENDING_INVITATIONS = 20
 MAX_COURSE_NOTES = 10000
-# Codice del link pubblico con le risposte: corto e trascrivibile, senza caratteri ambigui (0 O 1 I L).
-ANSWERS_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
-ANSWERS_TOKEN_LENGTH = 6
+# Codice del link pubblico con le risposte: sillabe consonante-vocale minuscole, facili da digitare
+# sul cellulare senza cambiare tastiera e da dettare (niente c, g, h, k, q, dalla grafia incerta all'ascolto).
+ANSWERS_CONSONANTS = "bdflmnprstvz"
+ANSWERS_VOWELS = "aeiou"
+ANSWERS_SYLLABLES = 5
+ANSWERS_TOKEN_PATTERN = re.compile(f"(?:[{ANSWERS_CONSONANTS}][{ANSWERS_VOWELS}]){{{ANSWERS_SYLLABLES}}}")
 DEFAULT_POINTS = (Decimal(1), Decimal(0), Decimal(0))
 # Modelli di stampa: a4 risposta multipla, a3 due esercizi aperti a libretto.
 EXAM_TEMPLATES = ("a4", "a3")
@@ -1404,7 +1407,7 @@ class Store:
                 exam.answers_token = None
             elif exam.answers_token is None:
                 for _ in range(20):
-                    token = "".join(secrets.choice(ANSWERS_ALPHABET) for _ in range(ANSWERS_TOKEN_LENGTH))
+                    token = "".join(secrets.choice(ANSWERS_CONSONANTS) + secrets.choice(ANSWERS_VOWELS) for _ in range(ANSWERS_SYLLABLES))
                     if not await session.scalar(select(func.count()).select_from(Exam).where(Exam.answers_token == token)):
                         break
                 else:
@@ -1415,8 +1418,8 @@ class Store:
     async def public_answers(self, token: str, code: int | None) -> PublicAnswers | None:
         """Risposte giuste di un codice compito tramite il link pubblico, senza utente.
         None se il link non esiste o è disattivato; non restituisce dati degli studenti."""
-        token = token.strip().upper()
-        if not re.fullmatch(f"[{ANSWERS_ALPHABET}]{{{ANSWERS_TOKEN_LENGTH}}}", token):
+        token = token.strip().lower()
+        if not ANSWERS_TOKEN_PATTERN.fullmatch(token):
             return None
         async with self.sessions() as session:
             row = (await session.execute(select(Exam, Course).join(Course, Course.id == Exam.course_id)
