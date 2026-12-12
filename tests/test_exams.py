@@ -569,10 +569,53 @@ def test_revisions_archive_and_exam(users):
     assert call(store.exam, exam_id).exercises[0].source_id is None
     with pytest.raises(InputError):
         call(store.exercise, ref.id)
-    # Con codici generati il riferimento del compito è bloccato.
+    # Con codici generati la struttura dell'esercizio del compito è bloccata.
     generate(client, exam_id, count=1)
     with pytest.raises(InputError):
-        call(store.revise_exam_exercise, item_id, "x", [choice("y")])
+        call(store.revise_exam_exercise, item_id, "x", [choice("y", options=("a", "b", "c"))])
+
+
+def test_correct_exercises_after_codes(users):
+    """Con codici generati si correggono testi e risposta giusta: la chiave segue, i layout no;
+    tipo, numero di varianti e di risposte restano bloccati, anche scegliendo una versione."""
+    client, owner, _ = users
+    client.cookies.set(COOKIE, owner)
+    call = client.portal.call
+    store = Store(client.app.state.store.database, call(session_user, client, owner))
+    ref, _ = pair(call(store.save_exercise, None, "Limite", [choice("Uno", ("a", "b", "c"), 0), choice("Due", ("a", "b", "c"), 1)]))
+    exam_id = create_exam(client, create_course(client))["exam"]["id"]
+    item_id = add_exercises(client, exam_id, [ref.id])["exam"]["exercises"][0]["id"]
+    before = generate(client, exam_id, count=4)["exam"]
+    check_keys(before)
+
+    # Corretta la risposta giusta della seconda variante, e ritoccato un testo.
+    corrected = call(store.revise_exam_exercise, item_id, "Limite corretto", [choice("Uno, ritoccato", ("a", "b", "c"), 0), choice("Due", ("a", "b", "c"), 2)])
+    assert corrected.exercises[0].title == "Limite corretto"
+    after = read_exam(client, exam_id)
+    assert [code["layout"] for code in after["codes"]] == [code["layout"] for code in before["codes"]]
+    check_keys(after)
+    changed = [code["code"] for old, code in zip(before["codes"], after["codes"]) if old["key"] != code["key"]]
+    assert changed == [code["code"] for code in after["codes"] if code["layout"][0]["variant"] == 1] and changed
+
+    # Struttura diversa: tipo, varianti, risposte.
+    for kind, variants in ((None, [choice("Uno", ("a", "b", "c"))]),
+                           (None, [choice("Uno", ("a", "b", "c")), choice("Due", ("a", "b"))]),
+                           ("open", [{"text": "Uno", "options": [], "correct": None}, {"text": "Due", "options": [], "correct": None}])):
+        with pytest.raises(InputError) as error:
+            call(store.revise_exam_exercise, item_id, "x", variants, None, kind)
+        assert error.value.code == "EXAM_LOCKED"
+
+    # Versioni: compatibile sì, incompatibile no; l'ordine fisso resta bloccato.
+    _, compatible = pair(call(store.save_exercise, ref.id, "Limite", [choice("Uno", ("x", "y", "z"), 1), choice("Due", ("a", "b", "c"), 2)]))
+    assert call(store.update_exam_exercise, item_id, None, False, compatible.id).exercises[0].revision_id == compatible.id
+    _, incompatible = pair(call(store.save_exercise, ref.id, "Limite", [choice("Uno")]))
+    with pytest.raises(InputError) as error:
+        call(store.update_exam_exercise, item_id, None, True)
+    assert error.value.code == "EXAM_LOCKED"
+    with pytest.raises(InputError):
+        call(store.update_exam_exercise, item_id, None, False, incompatible.id)
+    assert update_item(client, item_id, fixedOptions=True)["errors"][0]["code"] == "EXAM_LOCKED"
+    assert [code["layout"] for code in read_exam(client, exam_id)["codes"]] == [code["layout"] for code in before["codes"]]
 
 
 def test_revisions_do_not_leak(users):

@@ -23,7 +23,7 @@ from gradient.models import (
 )
 from gradient.csv_import import ImportedStudent, Preview
 from gradient.revisions import (
-    COURSE, PERSONAL, accessible_containers, ancestors, descendants, is_visible, roots, same_content, teaching_courses, visible_revisions,
+    COURSE, PERSONAL, accessible_containers, ancestors, descendants, is_visible, roots, same_content, same_structure, teaching_courses, visible_revisions,
 )
 from gradient.exams import CHOICE, FIRST_CODE, LETTERS, MAX_CODES_PER_EXAM, OPEN, ExerciseCopy, answer_key, choice_items, copy_of, generate_layouts
 
@@ -1087,9 +1087,23 @@ class Store:
         return await self.require_exam(session, item.exam_id, "id"), item
 
     @staticmethod
+    async def has_codes(session, exam: Exam) -> bool:
+        return bool(await session.scalar(select(func.count()).select_from(ExamCode).where(ExamCode.exam_id == exam.id)))
+
+    @staticmethod
+    async def ensure_compatible(session, exam: Exam, current: Revision, kind: str, variants: list[dict], field: str):
+        """Con codici generati un esercizio del compito può passare soltanto a una revisione con la
+        stessa struttura (same_structure): i codici conservano indice della variante e permutazione
+        delle risposte, mentre chiave, punteggi e risposte pubbliche si ricavano dalla revisione."""
+        if await Store.has_codes(session, exam) and not same_structure(current, kind, variants):
+            raise InputError(field, "Il compito ha già dei codici: non si possono cambiare il tipo, il numero di varianti "
+                             "né il numero di risposte delle varianti.", "EXAM_LOCKED")
+
+    @staticmethod
     async def ensure_without_codes(session, exam: Exam):
-        """Con codici generati gli esercizi non cambiano: i fogli già composti resterebbero incoerenti."""
-        if await session.scalar(select(func.count()).select_from(ExamCode).where(ExamCode.exam_id == exam.id)):
+        """Con codici generati gli esercizi non si aggiungono, tolgono, riordinano né cambiano
+        l'ordine fisso delle risposte: i fogli già composti resterebbero incoerenti."""
+        if await Store.has_codes(session, exam):
             raise InputError("examId", "Il compito ha già dei codici: eliminarli prima di modificare gli esercizi.", "EXAM_LOCKED")
 
     async def exam_items(self, session, exam_id: str) -> list[ExamItem]:
@@ -1236,20 +1250,25 @@ class Store:
         sceglie una revisione visibile dello stesso esercizio, refresh la discendente visibile più recente."""
         async with self.sessions.begin() as session:
             exam, item = await self.require_exam_exercise(session, item_id)
-            await self.ensure_without_codes(session, exam)
             if fixed_options is not None:
+                await self.ensure_without_codes(session, exam)
                 item.fixed_options = fixed_options
+            current = await session.get(Revision, item.revision_id)
+            target = None
             if revision_id is not None:
                 revision_id = identifier(revision_id, "revisionId")
                 tree = await roots(session, {item.revision_id, revision_id})
                 if not await is_visible(session, self.user_id, revision_id) or tree.get(revision_id) != tree[item.revision_id]:
                     raise InputError("revisionId", "Revisione non trovata.", "NOT_FOUND")
-                item.revision_id = revision_id
+                target = await session.get(Revision, revision_id)
             elif refresh:
                 newer = await self.newer_revisions(session, item.revision_id)
                 if not newer:
                     raise InputError("id", "Non ci sono versioni più recenti di questo esercizio.", "NOT_FOUND")
-                item.revision_id = newer[0].id
+                target = newer[0]
+            if target is not None:
+                await self.ensure_compatible(session, exam, current, target.kind, target.variants, "revisionId" if revision_id else "id")
+                item.revision_id = target.id
             exam.updated_at = now()
             await session.flush()
             return await self.load_exam(session, exam)
@@ -1258,14 +1277,14 @@ class Store:
                                    kind: str | None = None) -> ExamData:
         """Ritocco per il compito: una revisione figlia su cui si sposta soltanto il riferimento del
         compito, visibile soltanto a chi vede il compito e non a chi vede l'esercizio di partenza.
-        Anche il tipo può cambiare."""
+        Anche il tipo può cambiare, ma non con codici generati (vedi ensure_compatible)."""
         kind = exercise_kind(kind) if kind is not None else None
         async with self.sessions.begin() as session:
             exam, item = await self.require_exam_exercise(session, item_id)
-            await self.ensure_without_codes(session, exam)
             current = await session.get(Revision, item.revision_id)
             kind = kind or current.kind
             title, cleaned, value = self.exercise_content(title, variants, kind, points)
+            await self.ensure_compatible(session, exam, current, kind, cleaned, "variants")
             if not same_content(current, kind, title, value, cleaned):
                 revision = self.child_revision(current, kind, title, value, cleaned)
                 session.add(revision)

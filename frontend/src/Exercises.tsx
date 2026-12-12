@@ -145,8 +145,10 @@ export function Preview({ variant, onIssues, empty = 'Scrivi il testo per vedere
   </div>;
 }
 
-export function OpenVariantEditor({ variant, index, count, errors, onChange, onDuplicate, onRemove }: {
+export function OpenVariantEditor({ variant, index, count, errors, locked = false, onChange, onDuplicate, onRemove }: {
   variant: ExerciseVariant; index: number; count: number; errors: Record<string, string>;
+  /** Struttura bloccata (compito con codici): niente varianti o risposte aggiunte o tolte. */
+  locked?: boolean;
   onChange: (variant: ExerciseVariant) => void; onDuplicate: () => void; onRemove: () => void;
 }) {
   const [issues, setIssues] = useState<TypstIssue[]>([]);
@@ -155,10 +157,10 @@ export function OpenVariantEditor({ variant, index, count, errors, onChange, onD
   const solution = variant.solution ?? '';
   return <section className="variant">
     <div className="variant-heading"><h2>{count > 1 ? `Variante ${index + 1}` : 'Testo e soluzione'}</h2>
-      <div className="actions">
+      {!locked && <div className="actions">
         <button type="button" className="secondary small" onClick={onDuplicate}>Duplica variante</button>
         {count > 1 && <button type="button" className="secondary small danger" onClick={onRemove}>Elimina variante</button>}
-      </div></div>
+      </div>}</div>
     <div className="variant-body">
       <div className="variant-fields">
         <label><span>Testo<Required /></span><textarea className={errors[`${prefix}.text`] || issues.length ? 'typst invalid' : 'typst'} rows={8} value={variant.text} onChange={event => onChange({ ...variant, text: event.target.value })} spellCheck={false} /></label>
@@ -177,8 +179,10 @@ export function OpenVariantEditor({ variant, index, count, errors, onChange, onD
   </section>;
 }
 
-export function VariantEditor({ variant, index, count, errors, onChange, onDuplicate, onRemove }: {
+export function VariantEditor({ variant, index, count, errors, locked = false, onChange, onDuplicate, onRemove }: {
   variant: ExerciseVariant; index: number; count: number; errors: Record<string, string>;
+  /** Struttura bloccata (compito con codici): niente varianti o risposte aggiunte o tolte. */
+  locked?: boolean;
   onChange: (variant: ExerciseVariant) => void; onDuplicate: () => void; onRemove: () => void;
 }) {
   const [issues, setIssues] = useState<TypstIssue[]>([]);
@@ -191,10 +195,10 @@ export function VariantEditor({ variant, index, count, errors, onChange, onDupli
   });
   return <section className="variant">
     <div className="variant-heading"><h2>{count > 1 ? `Variante ${index + 1}` : 'Testo e risposte'}</h2>
-      <div className="actions">
+      {!locked && <div className="actions">
         <button type="button" className="secondary small" onClick={onDuplicate}>Duplica variante</button>
         {count > 1 && <button type="button" className="secondary small danger" onClick={onRemove}>Elimina variante</button>}
-      </div></div>
+      </div>}</div>
     <div className="variant-body">
       <div className="variant-fields">
         <label><span>Testo<Required /></span><textarea className={invalid('text') ? 'typst invalid' : 'typst'} rows={6} value={variant.text} onChange={event => onChange({ ...variant, text: event.target.value })} spellCheck={false} /></label>
@@ -207,11 +211,11 @@ export function VariantEditor({ variant, index, count, errors, onChange, onDupli
             </label>
             <textarea className={invalid(`options.${position}`) ? 'typst invalid' : 'typst'} rows={1} value={option} aria-label={`Risposta ${LETTERS[position]}`}
               onChange={event => setOption(position, event.target.value)} spellCheck={false} />
-            <button type="button" className="icon-button" aria-label={`Elimina risposta ${LETTERS[position]}`} disabled={variant.options.length <= 2} onClick={() => removeOption(position)}>✕</button>
+            {!locked && <button type="button" className="icon-button" aria-label={`Elimina risposta ${LETTERS[position]}`} disabled={variant.options.length <= 2} onClick={() => removeOption(position)}>✕</button>}
           </div>)}
           {errors[`${prefix}.options`] && <p className="field-error">{errors[`${prefix}.options`]}</p>}
           {variant.options.map((_, position) => errors[`${prefix}.options.${position}`] && <p key={position} className="field-error">{errors[`${prefix}.options.${position}`]}</p>)}
-          {variant.options.length < MAX_OPTIONS && <button type="button" className="secondary small" onClick={() => onChange({ ...variant, options: [...variant.options, ''] })}>+ Risposta</button>}
+          {!locked && variant.options.length < MAX_OPTIONS && <button type="button" className="secondary small" onClick={() => onChange({ ...variant, options: [...variant.options, ''] })}>+ Risposta</button>}
         </fieldset>
       </div>
       <Preview variant={variant} onIssues={setIssues} />
