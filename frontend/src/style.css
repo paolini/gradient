@@ -328,3 +328,6 @@ td.token-actions { text-align: right; }
 .review-notes p { margin: 0 0 6px; }
 .review-notes p:last-child { margin-bottom: 0; }
 .review-notes.pending { background: #fdf6e8; border-color: #ead7ad; }
+.dialog.large { width: min(1400px, calc(100vw - 32px)); }
+.dialog-heading-actions { display: flex; align-items: center; gap: 8px; }
+.sheet-nav { display: flex; gap: 4px; margin-right: 8px; }
