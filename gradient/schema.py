@@ -1310,14 +1310,15 @@ class Mutation:
         operation = info.context["store"].add_exam_exercises(str(input.exam_id), [str(item) for item in input.exercise_ids])
         return await mutate(operation, ExamResult, "exam", exam_type)
 
-    @strawberry.mutation(description="Ordine fisso delle risposte e revisione usata; non consentito se il compito ha già codici.")
+    @strawberry.mutation(description="Ordine fisso delle risposte e revisione usata. Con codici generati l'ordine fisso non cambia "
+                                     "e la revisione deve avere stesso tipo, numero di varianti e di risposte per variante.")
     async def update_exam_exercise(self, info: Info, input: UpdateExamExerciseInput) -> ExamResult:
         operation = info.context["store"].update_exam_exercise(str(input.id), input.fixed_options, input.refresh,
                                                                str(input.revision_id) if input.revision_id else None)
         return await mutate(operation, ExamResult, "exam", exam_type)
 
     @strawberry.mutation(description="Ritocca l'esercizio per questo compito: crea una revisione figlia usata soltanto dal compito; "
-                                     "l'archivio non cambia. Non consentito se il compito ha già codici.")
+                                     "l'archivio non cambia. Con codici generati restano invariati tipo, numero di varianti e di risposte per variante.")
     async def revise_exam_exercise(self, info: Info, input: ReviseExamExerciseInput) -> ExamResult:
         operation = info.context["store"].revise_exam_exercise(str(input.id), input.title, variant_input(input.variants), input.points,
                                                                input.kind.value if input.kind else None)
@@ -1338,7 +1339,7 @@ class Mutation:
         result = await mutate(operation, GenerateExamCodesResult, "exam", lambda generated: generated)
         return generated_type(result.exam) if result.exam is not None else result
 
-    @strawberry.mutation(description="Elimina tutti i codici del compito, rendendo di nuovo modificabili gli esercizi.")
+    @strawberry.mutation(description="Elimina tutti i codici del compito: si possono di nuovo aggiungere, togliere e riordinare gli esercizi.")
     async def delete_exam_codes(self, info: Info, exam_id: strawberry.ID) -> ExamResult:
         return await mutate(info.context["store"].delete_exam_codes(str(exam_id)), ExamResult, "exam", exam_type)
 

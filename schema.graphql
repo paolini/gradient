@@ -701,12 +701,12 @@ type Mutation {
   addExamExercises(input: AddExamExercisesInput!): ExamResult!
 
   """
-  Ordine fisso delle risposte e revisione usata; non consentito se il compito ha già codici.
+  Ordine fisso delle risposte e revisione usata. Con codici generati l'ordine fisso non cambia e la revisione deve avere stesso tipo, numero di varianti e di risposte per variante.
   """
   updateExamExercise(input: UpdateExamExerciseInput!): ExamResult!
 
   """
-  Ritocca l'esercizio per questo compito: crea una revisione figlia usata soltanto dal compito; l'archivio non cambia. Non consentito se il compito ha già codici.
+  Ritocca l'esercizio per questo compito: crea una revisione figlia usata soltanto dal compito; l'archivio non cambia. Con codici generati restano invariati tipo, numero di varianti e di risposte per variante.
   """
   reviseExamExercise(input: ReviseExamExerciseInput!): ExamResult!
   removeExamExercise(id: ID!): ExamResult!
@@ -718,7 +718,7 @@ type Mutation {
   generateExamCodes(input: GenerateExamCodesInput!): GenerateExamCodesResult!
 
   """
-  Elimina tutti i codici del compito, rendendo di nuovo modificabili gli esercizi.
+  Elimina tutti i codici del compito: si possono di nuovo aggiungere, togliere e riordinare gli esercizi.
   """
   deleteExamCodes(examId: ID!): ExamResult!
 

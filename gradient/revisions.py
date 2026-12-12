@@ -67,3 +67,14 @@ def same_content(revision: Revision, kind: str, title: str, points, variants: li
     def normalized(items):
         return [(item["text"], list(item.get("options") or []), item.get("correct"), item.get("solution") or None) for item in items]
     return (revision.kind, revision.title, revision.points, normalized(revision.variants)) == (kind, title, points, normalized(variants))
+
+
+def structure(kind: str, variants: list[dict]) -> tuple[str, list[int]]:
+    """Ciò che i codici compito già generati presuppongono: tipo e numero di risposte di ogni variante."""
+    return kind, [len(item.get("options") or []) for item in variants]
+
+
+def same_structure(revision: Revision, kind: str, variants: list[dict]) -> bool:
+    """Vero se la revisione è compatibile con codici composti su questi dati: stesso tipo, stesso
+    numero di varianti e di risposte per variante. Testi e risposta giusta possono cambiare."""
+    return structure(revision.kind, revision.variants) == structure(kind, variants)
