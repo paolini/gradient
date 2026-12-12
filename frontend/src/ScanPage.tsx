@@ -1,6 +1,7 @@
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { graphql, operations, requireSuccess } from './api';
 import type { ExamScan, MutationResult, ScanRecordColumn, ScanRecordPreview, ScanRecordSummary, ScanSheet } from './api';
+import Dialog from './Dialog';
 import { scanStatusText } from './ExamPage';
 import { LoadError, NotFound, examHref, formatDateTime, message } from './common';
 
@@ -29,7 +30,19 @@ function studentName(sheet: ScanSheet) {
     return `${data.lastName} ${data.firstName}`.trim() || 'nuovo';
   }
   if (!sheet.student) return sheet.studentMatch === 'manual' ? 'nessuno' : 'anonimo';
-  return `${sheet.student.lastName} ${sheet.student.firstName}`.trim();
+  const data = sheet.studentUpdate ?? sheet.student;
+  return `${data.lastName} ${data.firstName}`.trim();
+}
+
+/** Dati da aggiornare indicati sul foglio e diversi da quelli attuali della tabella. */
+const updatePending = (sheet: ScanSheet) => !!sheet.studentUpdate && !!sheet.student && (sheet.studentUpdate.lastName !== sheet.student.lastName
+  || sheet.studentUpdate.firstName !== sheet.student.firstName || (sheet.studentUpdate.matricola ?? null) !== (sheet.student.matricola ?? null));
+
+/** Matricola nell'elenco: quella da aggiornare nella tabella, se indicata sul foglio. */
+function studentMatricola(sheet: ScanSheet) {
+  if (sheet.personal) return sheet.matricola ?? '';
+  if (sheet.studentMatch === 'new') return newStudentData(sheet).matricola;
+  return sheet.studentUpdate ? sheet.studentUpdate.matricola ?? '' : sheet.student?.matricola ?? '';
 }
 
 const NEW = '__new__';
@@ -220,7 +233,10 @@ function StudentFields({ sheet, students, rowId, onRowId, newStudent, onNewStude
     </>}
     {chosen && !update && <p className="hint">Nella tabella: {chosen.lastName} {chosen.firstName} · {chosen.matricola ?? 'matricola mancante'}{' '}
       <button type="button" className="link-button" disabled={disabled}
-        onClick={() => onUpdate({ matricola: chosen.matricola ?? '', lastName: chosen.lastName, firstName: chosen.firstName })}>Aggiorna i dati nella tabella</button></p>}
+        onClick={() => onUpdate({
+          // Matricola mancante nella tabella: si propone quella letta sul foglio, da controllare.
+          matricola: chosen.matricola ?? (sheet.handwriting?.matricola ?? '').replace(/\D/g, ''), lastName: chosen.lastName, firstName: chosen.firstName,
+        })}>Aggiorna i dati nella tabella</button></p>}
     {chosen && update && <>
       <p className="hint">Dati da aggiornare nella tabella, per esempio una matricola mancante o un nome sbagliato:{' '}
         <button type="button" className="link-button" disabled={disabled} onClick={() => onUpdate(null)}>Non aggiornare</button></p>
@@ -230,7 +246,7 @@ function StudentFields({ sheet, students, rowId, onRowId, newStudent, onNewStude
         <label>Matricola<input value={update.matricola} maxLength={64} inputMode="numeric" disabled={disabled} onChange={event => onUpdate({ ...update, matricola: event.target.value })} /></label>
       </div>
       {taken ? <p className="hint warning">La matricola è già di {taken.lastName} {taken.firstName} nella tabella.</p>
-        : <p className="hint">Nella tabella: {chosen.lastName} {chosen.firstName} · {chosen.matricola ?? 'matricola mancante'}. La riga cambia soltanto con «Registra nella tabella», confermando l'aggiornamento.</p>}
+        : <p className="hint">Nella tabella: {chosen.lastName} {chosen.firstName} · {chosen.matricola ?? 'matricola mancante'}.{!chosen.matricola && sheet.handwriting?.matricola ? ' La matricola proposta è quella letta sul foglio: controllala sull\'intestazione.' : ''} La riga cambia soltanto con «Registra nella tabella», confermando l'aggiornamento.</p>}
     </>}
   </div>;
 }
@@ -245,7 +261,9 @@ function Answers({ answers, answerKey }: { answers: string | null; answerKey: st
 }
 
 /** Revisione di un foglio: studente (codici anonimi) e risposte, confermati insieme. */
-function SheetReview({ sheet, tableId, onSaved, onClose }: { sheet: ScanSheet; tableId: string | null; onSaved: (scan: ExamScan) => void; onClose: () => void }) {
+function SheetReview({ sheet, tableId, onSaved, onClose, onDirty }: {
+  sheet: ScanSheet; tableId: string | null; onSaved: (scan: ExamScan) => void; onClose: () => void; onDirty: (dirty: boolean) => void;
+}) {
   const [image, setImage] = useState<string | null | undefined>(undefined);
   const [students, setStudents] = useState<Student[] | null>(null);
   const withStudent = tableId !== null && !sheet.personal && sheet.code !== null;
@@ -266,6 +284,7 @@ function SheetReview({ sheet, tableId, onSaved, onClose }: { sheet: ScanSheet; t
   const studentChanged = withStudent && (rowId !== savedRowId || (rowId === NEW && (sheet.studentMatch !== 'new'
     || newStudent.lastName !== savedNew.lastName || newStudent.firstName !== savedNew.firstName || newStudent.matricola !== savedNew.matricola))
     || (rowId !== NEW && rowId !== '' && !sameData(update, rowId === savedRowId ? savedUpdate : null)));
+  useEffect(() => { onDirty(answersChanged || studentChanged); }, [answersChanged, studentChanged, onDirty]);
   const sendAnswers = withAnswers && (sheet.answersToReview || answersChanged);
   const sendStudent = withStudent && (sheet.studentToConfirm || studentChanged);
 
@@ -343,7 +362,6 @@ function SheetReview({ sheet, tableId, onSaved, onClose }: { sheet: ScanSheet; t
           onClick={() => void send('assignScanSheetStudent', { automatic: true }, false)}>Torna al riconoscimento</button>}
         {sheet.reviewedAnswers && <button type="button" className="secondary" disabled={pending} onClick={() => void send('reviewScanSheet', { answers: null }, false)}>Torna alla lettura ottica</button>}
         {(answersChanged || studentChanged) && <small className="unsaved" role="status">Modifiche non salvate</small>}
-        <button type="button" className="secondary" disabled={pending} onClick={onClose}>Chiudi</button>
         {(withAnswers || withStudent) && <button disabled={pending || (sendAnswers && answers.length !== sheet.key!.length) || (sendStudent && !students)}>Conferma</button>}
       </div>
     </form>
@@ -360,6 +378,14 @@ export default function ScanPage({ courseId, examId, scanId }: { courseId: strin
   const [error, setError] = useState('');
   const [recording, setRecording] = useState(false);
   const running = scan?.status === 'queued' || scan?.status === 'running';
+  // Modifiche non salvate nel foglio aperto: chiudere o passare a un altro foglio chiede conferma.
+  const dirty = useRef(false);
+  const onDirty = useCallback((value: boolean) => { dirty.current = value; }, []);
+  const show = useCallback((id: string | null) => {
+    if (dirty.current && !window.confirm('Chiudere senza salvare le modifiche?')) return;
+    dirty.current = false;
+    setOpen(id);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -391,6 +417,10 @@ export default function ScanPage({ courseId, examId, scanId }: { courseId: strin
 
   const sheets = (scan.sheets ?? []).filter(sheet => filter === 'all' || sheet.status === filter);
   const progress = scan.pagesTotal ? Math.round(100 * scan.pagesDone / scan.pagesTotal) : 0;
+  // Frecce: fogli dell'elenco filtrato prima e dopo quello aperto, anche se questo non vi compare più.
+  const current = (scan.sheets ?? []).find(sheet => sheet.id === open) ?? null;
+  const previous = current ? [...sheets].reverse().find(sheet => sheet.page < current.page) ?? null : null;
+  const following = current ? sheets.find(sheet => sheet.page > current.page) ?? null : null;
   return <>
     {back}
     <div className="page-heading"><div><h1>{scan.filename}</h1><p>Caricata il {formatDateTime(scan.createdAt)} · {scanStatusText(scan)}</p></div>
@@ -409,19 +439,27 @@ export default function ScanPage({ courseId, examId, scanId }: { courseId: strin
         : <div className="table-scroll"><table className="sheet scan-table">
           <thead><tr><th>Pagina</th><th>Codice</th><th>Studente</th><th>Matricola</th><th>Risposte</th><th>Chiave</th><th>Punteggio</th><th>Stato</th></tr></thead>
           <tbody>{sheets.map(sheet => <Fragment key={sheet.id}>
-            <tr className={`status-${sheet.status}${open === sheet.id ? ' open' : ''}`} onClick={() => setOpen(current => current === sheet.id ? null : sheet.id)}>
+            <tr className={`status-${sheet.status}${open === sheet.id ? ' open' : ''}`} onClick={() => show(sheet.id)}>
               <td>{sheet.page}</td><td className="code">{sheet.code ?? '—'}</td><td>{sheet.code === null ? '—' : studentName(sheet)}
                 {sheet.studentMatch && <small className={`match match-${sheet.studentMatch}`}> {MATCH_LABELS[sheet.studentMatch]}</small>}</td>
-              <td>{sheet.personal ? sheet.matricola ?? '' : sheet.studentMatch === 'new' ? newStudentData(sheet).matricola : sheet.student?.matricola ?? ''}</td><td><Answers answers={sheet.answers} answerKey={sheet.key} /></td>
+              <td>{studentMatricola(sheet)}{updatePending(sheet) && <small className="match match-review" title="Dati indicati sul foglio: entrano nella tabella con «Registra nella tabella»"> da registrare</small>}</td><td><Answers answers={sheet.answers} answerKey={sheet.key} /></td>
               <td className="key">{sheet.key ?? ''}</td><td className="score">{sheet.score ?? '—'}</td>
-              <td><button type="button" className="link-button" aria-expanded={open === sheet.id}>{STATUS_LABELS[sheet.status]}</button></td>
+              <td><button type="button" className="link-button" aria-haspopup="dialog">{STATUS_LABELS[sheet.status]}</button></td>
             </tr>
-            {open === sheet.id && <tr className="review-row"><td colSpan={8}>
-              <SheetReview key={[sheet.id, sheet.reviewedAnswers, sheet.studentMatch, sheet.student?.rowId, JSON.stringify(sheet.newStudent), JSON.stringify(sheet.studentUpdate)].join('|')} sheet={sheet} tableId={scan.tableId} onSaved={setScan} onClose={() => setOpen(null)} />
-            </td></tr>}
           </Fragment>)}</tbody>
         </table></div>}
-      <p className="hint">Fai clic su un foglio per vedere la scansione e rivederlo: risposte e, nei codici anonimi, studente. «Da rivedere» indica una lettura incerta delle caselle o uno studente da confermare. Le lettere in verde sono giuste, in rosso sbagliate, in giallo da rivedere. Le revisioni modificano soltanto la scansione: la tabella cambia con «Registra nella tabella».</p>
+      <p className="hint">Fai clic su un foglio per aprirlo in una finestra, vedere la scansione e rivederlo; le frecce passano agli altri fogli dell'elenco: risposte e, nei codici anonimi, studente. «Da rivedere» indica una lettura incerta delle caselle o uno studente da confermare. Le lettere in verde sono giuste, in rosso sbagliate, in giallo da rivedere. Le revisioni modificano soltanto la scansione: la tabella cambia con «Registra nella tabella».</p>
     </section>
+    {current && <Dialog large closeOnBackdrop onClose={() => show(null)}
+      title={`Pagina ${current.page}${current.code !== null ? ` · codice ${current.code}` : ''} · ${STATUS_LABELS[current.status]}`}
+      actions={<div className="sheet-nav">
+        <button type="button" className="secondary small" disabled={!previous} onClick={() => previous && show(previous.id)}
+          title={previous ? `Pagina ${previous.page}` : undefined}>‹ Precedente</button>
+        <button type="button" className="secondary small" disabled={!following} onClick={() => following && show(following.id)}
+          title={following ? `Pagina ${following.page}` : undefined}>Successivo ›</button>
+      </div>}>
+      <SheetReview key={[current.id, current.reviewedAnswers, current.studentMatch, current.student?.rowId, JSON.stringify(current.newStudent), JSON.stringify(current.studentUpdate)].join('|')}
+        sheet={current} tableId={scan.tableId} onSaved={setScan} onDirty={onDirty} onClose={() => { dirty.current = false; setOpen(null); }} />
+    </Dialog>}
   </>;
 }
