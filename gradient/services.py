@@ -18,6 +18,8 @@ from gradient.cells import (
 )
 from gradient.database import Database
 from gradient.handwriting import Candidate, match_sheets
+from gradient import formulas
+from gradient.formulas import FormulaError, formula_of
 from gradient.recording import (
     FIELD_KINDS, FIELD_NAMES as FIELD_LABELS, FIELDS as RECORD_FIELDS, ColumnChoice, Entry, EntryValue, RecordPlan,
     RecordSummary, Skipped, StudentChange, compatible, current_text, new_column_scale, proposed_name, same_value, sheet_values,
@@ -198,6 +200,29 @@ class View:
     uncolored_columns: list[str] = field(default_factory=list)
 
 
+@dataclass
+class PreviewColumn:
+    """Colonna calcolata provvisoria dell'anteprima di una formula."""
+    id: str
+    config: dict
+    kind: str = "number"
+    name: str = ""
+
+
+@dataclass
+class ComputedCell:
+    """Valore di una colonna calcolata in una riga, non memorizzato."""
+    column_id: str
+    value: object  # Fraction
+
+
+def with_formula(config: dict | None, formula: dict | None) -> dict | None:
+    """Configurazione con la formula, se la colonna è calcolata."""
+    if formula is None:
+        return config
+    return {**(config or {}), "formula": formula}
+
+
 def builtin_columns(table_id: str) -> list[TableColumn]:
     return [
         TableColumn(id=new_id(), table_id=table_id, position=position, kind=kind, name=BUILTIN_NAMES[kind], config=None)
@@ -268,7 +293,38 @@ class Store:
             by_row: dict[str, list[Cell]] = {}
             for cell in cells:
                 by_row.setdefault(cell.row_id, []).append(cell)
-            return [(row, by_row.get(row.id, [])) for row in rows]
+            return await self.with_computed(session, table_id, [(row, by_row.get(row.id, [])) for row in rows])
+
+    async def with_computed(self, session, table_id: str, pairs: list) -> list:
+        """Aggiunge alle celle di ogni riga i valori delle colonne calcolate, che non si memorizzano."""
+        columns = await self.load_columns(session, table_id)
+        if not any(formula_of(column) for column in columns):
+            return pairs
+        result = []
+        for row, cells in pairs:
+            values = formulas.row_values(columns, cells)
+            result.append((row, list(cells) + [ComputedCell(column_id, value) for column_id, value in values.items()]))
+        return result
+
+    async def formula_preview(self, table_id: str, column_id: str | None, formula: dict, row_ids: list[str]) -> list[tuple[str, object]]:
+        """Valori che la formula darebbe nelle righe indicate, senza salvarla: per l'editor."""
+        table_id = identifier(table_id, "tableId")
+        column_id = identifier(column_id, "columnId") if column_id else None
+        ids = list(dict.fromkeys(identifier(row_id, "rowIds") for row_id in row_ids))[:20]
+        async with self.sessions() as session:
+            await self.require(session, CourseTable, table_id, "tableId")
+            columns = await self.load_columns(session, table_id)
+            if column_id is not None and column_id not in {column.id for column in columns}:
+                raise InputError("columnId", "La colonna non appartiene alla tabella.", "NOT_FOUND")
+            tree = self.checked_formula(formula, column_id, columns)
+            target = column_id or "anteprima"
+            stand_in = PreviewColumn(target, {"formula": tree})
+            columns = [column for column in columns if column.id != column_id] + [stand_in]
+            cells: dict[str, list[Cell]] = {row_id: [] for row_id in ids}
+            rows = set(await session.scalars(select(StudentRow.id).where(StudentRow.table_id == table_id, StudentRow.id.in_(ids))))
+            for cell in await session.scalars(select(Cell).where(Cell.row_id.in_(list(rows)))):
+                cells[cell.row_id].append(cell)
+        return [(row_id, formulas.row_values(columns, cells[row_id]).get(target)) for row_id in ids if row_id in rows]
 
     async def columns(self, table_id: str):
         table_id = identifier(table_id, "tableId")
@@ -459,11 +515,13 @@ class Store:
             async with self.sessions.begin() as session:
                 await self.require(session, CourseTable, table_id, "tableId")
                 session.add(row)
+                await session.flush()
+                [pair] = await self.with_computed(session, table_id, [(row, [])])
         except IntegrityError as error:
             if duplicate_key(error):
                 raise InputError("matricola", "Matricola già presente in questa tabella.", "DUPLICATE_MATRICOLA") from None
             raise
-        return row, []
+        return pair
 
     async def import_table(self, course_id: str, name: str, date: DateValue | None, location: str | None, preview: Preview):
         if preview.errors or not preview.rows:
@@ -565,15 +623,21 @@ class Store:
             raise InputError("grade", "Sono ammessi soltanto i modificatori +, - e L.")
         return GradeScale(maximum, bool(data.get("allow_above_maximum")), bool(data.get("allow_negative")), threshold, list(modifiers))
 
-    async def add_column(self, table_id: str, kind: str, name: str, grade: dict | None = None):
+    async def add_column(self, table_id: str, kind: str, name: str, grade: dict | None = None, formula: dict | None = None):
+        """formula: albero di valutazione per una colonna calcolata (soltanto voto o numero)."""
         table_id = identifier(table_id, "tableId")
         if kind not in CUSTOM_KINDS:
             raise InputError("kind", "Tipo di colonna non valido.")
+        if formula is not None and kind not in NUMBER_KINDS:
+            raise InputError("formula", "Soltanto le colonne voto e numero possono essere calcolate.")
         name = text(name, "name", 100)
         config = self.grade_scale(grade).to_json() if kind == "grade" else None
         try:
             async with self.sessions.begin() as session:
                 await self.require(session, CourseTable, table_id, "tableId")
+                if formula is not None:
+                    tree = self.checked_formula(formula, None, await self.load_columns(session, table_id))
+                    config = {**(config or {}), "formula": tree}
                 last = await session.scalar(select(func.max(TableColumn.position)).where(TableColumn.table_id == table_id))
                 column = TableColumn(id=new_id(), table_id=table_id, position=(last if last is not None else -1) + 1, kind=kind, name=name, config=config)
                 session.add(column)
@@ -583,7 +647,15 @@ class Store:
             raise
         return column
 
-    async def update_column(self, column_id: str, name: str | None = None, grade: dict | None = None, kind: str | None = None):
+    @staticmethod
+    def checked_formula(formula: dict, column_id: str | None, columns: list[TableColumn]) -> dict:
+        try:
+            return formulas.validate(formula, column_id, columns)
+        except FormulaError as error:
+            raise InputError("formula", str(error)) from None
+
+    async def update_column(self, column_id: str, name: str | None = None, grade: dict | None = None, kind: str | None = None,
+                            formula: dict | None = None):
         column_id = identifier(column_id, "columnId")
         try:
             async with self.sessions.begin() as session:
@@ -600,7 +672,12 @@ class Store:
                     invalid = [cell for cell in cells if grade_violation(cell.grade_base, cell.grade_modifier, scale)]
                     if invalid:
                         raise InputError("grade", f"{len(invalid)} voti già inseriti non rispettano la nuova configurazione.", "INVALID_EXISTING_VALUES")
-                    column.config = scale.to_json()
+                    column.config = with_formula(scale.to_json(), formula_of(column))
+                if formula is not None:
+                    if not formula_of(column):
+                        raise InputError("formula", "Una colonna diventa calcolata soltanto alla creazione.")
+                    tree = self.checked_formula(formula, column.id, await self.load_columns(session, column.table_id))
+                    column.config = with_formula(column.config, tree)
         except IntegrityError as error:
             if duplicate_key(error):
                 raise InputError("name", "Esiste già una colonna con questo nome.", "DUPLICATE_NAME") from None
@@ -622,9 +699,10 @@ class Store:
             modified = sum(1 for cell in cells if cell.grade_modifier)
             if modified:
                 raise InputError("kind", f"{modified} voti hanno un modificatore, che un numero non ammette.", "INVALID_EXISTING_VALUES")
-            column.config = None
+            column.config = with_formula(None, formula_of(column))
         else:
-            column.config = GradeScale(allow_negative=any(cell.grade_base is not None and cell.grade_base < 0 for cell in cells)).to_json()
+            scale = GradeScale(allow_negative=any(cell.grade_base is not None and cell.grade_base < 0 for cell in cells)).to_json()
+            column.config = with_formula(scale, formula_of(column))
         column.kind = kind
 
     async def delete_column(self, column_id: str):
@@ -633,6 +711,10 @@ class Store:
             column = await self.require(session, TableColumn, column_id, "columnId")
             if column.kind in BUILTIN_KINDS:
                 raise InputError("columnId", "Le colonne anagrafiche non possono essere eliminate; è possibile nasconderle.")
+            users = formulas.dependents(column.id, await self.load_columns(session, column.table_id))
+            if users:
+                names = ", ".join(f"«{item.name}»" for item in users)
+                raise InputError("columnId", f"La colonna è usata dalle colonne calcolate {names}: modificarne prima la formula.", "IN_USE")
             # Righe già in memoria: lo storico vi trova la tabella di ogni cella senza altre letture.
             rows = list(await session.scalars(select(StudentRow).where(StudentRow.table_id == column.table_id)))
             await self.delete_all(session, await session.scalars(select(Cell).where(Cell.column_id == column_id)))
@@ -708,11 +790,12 @@ class Store:
                     raise InputError("value", str(error)) from None
                 await session.flush()
                 cells = list(await session.scalars(select(Cell).where(Cell.row_id == row_id)))
+                [pair] = await self.with_computed(session, row.table_id, [(row, cells)])
         except IntegrityError as error:
             if duplicate_key(error):
                 raise InputError("value", "Matricola già presente in questa tabella.", "DUPLICATE_MATRICOLA") from None
             raise
-        return row, cells
+        return pair
 
     async def set_cells(self, table_id: str, column_id: str, row_ids: list[str], value: str):
         """Imposta lo stesso valore in una colonna su più righe; il testo vuoto svuota le celle.
@@ -746,7 +829,7 @@ class Store:
             cells: dict[str, list[Cell]] = {row.id: [] for row in rows}
             for cell in await session.scalars(select(Cell).where(Cell.row_id.in_(ids))):
                 cells[cell.row_id].append(cell)
-        return [(row, cells[row.id]) for row in rows]
+            return await self.with_computed(session, table_id, [(row, cells[row.id]) for row in rows])
 
     @staticmethod
     def set_builtin(row: StudentRow, kind: str, value: str):
@@ -761,6 +844,8 @@ class Store:
 
     @staticmethod
     async def set_custom(session, row_id: str, column: TableColumn, value: str):
+        if formula_of(column):
+            raise CellError("La colonna è calcolata: si modifica la formula, non le celle.")
         cell = await session.get(Cell, (row_id, column.id))
         values: dict = {"flag": None, "grade_base": None, "grade_modifier": "", "text_value": None}
         if column.kind == "flag":
@@ -1705,7 +1790,7 @@ class Store:
             choices = []
             for name, kind, label in RECORD_FIELDS:
                 column = columns.get(remembered.get(name) or "")
-                if column is not None and compatible(kind, column.kind):
+                if column is not None and compatible(kind, column.kind) and not formula_of(column):
                     choices.append(ColumnChoice(name, column_id=column.id))
                 else:
                     new_name = proposed_name(label, exam.title, taken_names)
@@ -1719,7 +1804,7 @@ class Store:
                 seen.add(choice.field)
                 if choice.column_id:
                     column = columns.get(choice.column_id)
-                    if column is None or not compatible(FIELD_KINDS[choice.field], column.kind):
+                    if column is None or not compatible(FIELD_KINDS[choice.field], column.kind) or formula_of(column):
                         kind = {"code": "codice o testo", "number": "numero o voto"}.get(FIELD_KINDS[choice.field], "voto")
                         raise InputError("columns", f"{FIELD_LABELS[choice.field]}: scegliere una colonna {kind} della tabella del compito.", "NOT_FOUND")
                     if choice.column_id in names:

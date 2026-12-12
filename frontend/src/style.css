@@ -349,3 +349,22 @@ td.token-actions { text-align: right; }
 .dialog.large { width: min(1400px, calc(100vw - 32px)); }
 .dialog-heading-actions { display: flex; align-items: center; gap: 8px; }
 .sheet-nav { display: flex; gap: 4px; margin-right: 8px; }
+
+/* Colonne calcolate e editor delle formule. */
+.grid td.computed { cursor: default; color: #2d4a42; font-style: italic; }
+.formula-editor { display: flex; flex-direction: column; gap: 8px; }
+.formula-branch { display: flex; flex-direction: column; gap: 4px; }
+.formula-args { display: flex; flex-direction: column; gap: 4px; margin-left: 10px; padding-left: 14px; border-left: 2px solid #dbe3e0; }
+.formula-node { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.formula-node select, .formula-node input { width: auto; padding: 5px 8px; font-size: 14px; }
+.formula-arg-label { font-size: 12px; color: #71817d; min-width: 5.5em; }
+.formula-column { padding: 4px 10px; background: #eef4f2; border: 1px solid #b9d8c5; border-radius: 6px; font-size: 14px; }
+.formula-function { font-weight: 700; font-size: 14px; }
+.formula-number { max-width: 8em; }
+.formula-number.invalid { border-color: #c4502e; }
+.formula-node .formula-actions { width: 2em; padding: 3px 0; appearance: none; background-image: none; text-align: center; border-color: transparent; background-color: transparent; color: #536770; font-weight: 700; cursor: pointer; }
+.formula-node .formula-actions:hover, .formula-node .formula-actions:focus { border-color: #b8c8c2; background-color: white; }
+.formula-add { align-self: flex-start; }
+.formula-text { margin: 4px 0 0; font-family: "DejaVu Sans Mono", ui-monospace, monospace; font-size: 13px; overflow-wrap: anywhere; }
+.formula-preview { max-width: 420px; }
+.formula-preview td, .formula-preview th { padding: 6px 10px; }

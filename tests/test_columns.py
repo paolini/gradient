@@ -197,6 +197,88 @@ def test_number_columns_switch_with_grade(users):
     assert sorted(row["cells"][0]["display"] for row in rows) == ["-2", "3"]
 
 
+FORMULA_COLUMN = "id kind name grade { maximum passThreshold } formula { root nodes { column number function args } }"
+
+
+def flat(tree):
+    """Lista piatta del contratto da un albero scritto come tuple: ("sum", a, b), colonna "id:…", numero "1"."""
+    nodes = []
+
+    def add(node):
+        index = len(nodes)
+        nodes.append(None)
+        if isinstance(node, tuple):
+            nodes[index] = {"function": node[0], "args": [add(arg) for arg in node[1:]]}
+        elif node.startswith("id:"):
+            nodes[index] = {"column": node[3:]}
+        else:
+            nodes[index] = {"number": node}
+        return index
+
+    return {"root": add(tree), "nodes": nodes}
+
+
+def test_computed_columns(users):
+    client, owner, _ = users
+    client.cookies.set(COOKIE, owner)
+    _, table_id = setup_table(client)
+    first = add_column(client, table_id, "GRADE", "Es|1", {"modifiers": ["+", "-"]})["column"]
+    second = add_column(client, table_id, "NUMBER", "Es|2")["column"]
+    note = add_column(client, table_id, "TEXT", "Note")["column"]
+    add = f"mutation($input: AddColumnInput!) {{ addColumn(input: $input) {{ column {{ {FORMULA_COLUMN} }} errors {{ field code message }} }} }}"
+    update = f"mutation($input: UpdateColumnInput!) {{ updateColumn(input: $input) {{ column {{ {FORMULA_COLUMN} }} errors {{ field code message }} }} }}"
+    total_formula = flat(("sum", f"id:{first['id']}", f"id:{second['id']}"))
+    total = gql(client, add, input={"tableId": table_id, "kind": "GRADE", "name": "Totale", "formula": total_formula,
+                                    "grade": {"maximum": "30", "passThreshold": "18"}})["addColumn"]
+    assert total["errors"] == [] and total["column"]["formula"]["nodes"][0]["function"] == "sum"
+    total = total["column"]
+    assert total["grade"] == {"maximum": "30", "passThreshold": "18"}
+
+    # Formule non valide, o su colonne che non possono essere calcolate.
+    wrong = gql(client, add, input={"tableId": table_id, "kind": "GRADE", "name": "Errata", "formula": flat(("sum", f"id:{first['id']}", f"id:{note['id']}"))})["addColumn"]
+    assert wrong["errors"][0]["field"] == "formula" and "Note" in wrong["errors"][0]["message"]
+    text_formula = gql(client, add, input={"tableId": table_id, "kind": "TEXT", "name": "Errata", "formula": total_formula})["addColumn"]
+    assert text_formula["errors"][0]["field"] == "formula"
+    broken = gql(client, add, input={"tableId": table_id, "kind": "NUMBER", "name": "Errata", "formula": {"root": 0, "nodes": [{"number": "1", "column": first["id"]}]}})["addColumn"]
+    assert broken["errors"][0]["field"] == "formula"
+
+    # Il valore si calcola alla lettura e torna con la riga modificata; un vuoto rende vuoto il risultato.
+    row = add_student(client, table_id, "001")
+    assert set_cell(client, row["id"], first["id"], "7+")["row"]["cells"] == [
+        {"columnId": first["id"], "display": "7+", "flag": None, "gradeBase": "7", "gradeModifier": "+", "text": None}]
+    cells = {cell["columnId"]: cell for cell in set_cell(client, row["id"], second["id"], "3")["row"]["cells"]}
+    assert cells[total["id"]]["display"] == "10,33" and cells[total["id"]]["gradeBase"] == "10.333333333333"
+    rows = gql(client, f"query($id: ID!) {{ studentRows(tableId: $id) {{ {ROW} }} }}", id=table_id)["studentRows"]
+    assert any(cell["columnId"] == total["id"] for cell in rows[0]["cells"])
+    assert set_cell(client, row["id"], total["id"], "5")["errors"][0]["field"] == "value"
+
+    # Rinominare una colonna usata non cambia la formula; eliminarla è rifiutato.
+    gql(client, update, input={"columnId": first["id"], "name": "Esercizio|1"})
+    assert gql(client, "mutation($id: ID!) { deleteColumn(columnId: $id) { errors { code message } } }", id=second["id"])["deleteColumn"]["errors"][0]["code"] == "IN_USE"
+
+    # Nuova formula, cambio di tipo e di scala conservano la formula; i cicli sono rifiutati.
+    double = gql(client, add, input={"tableId": table_id, "kind": "NUMBER", "name": "Doppio",
+                                     "formula": flat(("product", f"id:{total['id']}", "2"))})["addColumn"]["column"]
+    cycle = gql(client, update, input={"columnId": total["id"], "formula": flat(("sum", f"id:{first['id']}", f"id:{double['id']}"))})["updateColumn"]
+    assert "ciclo" in cycle["errors"][0]["message"]
+    changed = gql(client, update, input={"columnId": total["id"], "formula": flat(("round", ("sum", f"id:{first['id']}", f"id:{second['id']}"), "0"))})["updateColumn"]
+    assert changed["errors"] == []
+    assert gql(client, update, input={"columnId": total["id"], "grade": {"maximum": "33"}})["updateColumn"]["column"]["formula"] is not None
+    assert gql(client, update, input={"columnId": total["id"], "kind": "NUMBER"})["updateColumn"]["column"]["formula"] is not None
+    assert gql(client, update, input={"columnId": second["id"], "formula": total_formula})["updateColumn"]["errors"][0]["field"] == "formula"
+    cells = {cell["columnId"]: cell["display"] for cell in gql(client, f"query($id: ID!) {{ studentRows(tableId: $id) {{ {ROW} }} }}", id=table_id)["studentRows"][0]["cells"]}
+    assert (cells[total["id"]], cells[double["id"]]) == ("10", "20")
+
+    # Anteprima senza salvare.
+    preview = "query($t: ID!, $f: FormulaInput!, $r: [ID!]!, $c: ID) { formulaPreview(tableId: $t, formula: $f, rowIds: $r, columnId: $c) { values { rowId display } error } }"
+    result = gql(client, preview, t=table_id, f=flat(("product", f"id:{first['id']}", ("inv", "0"))), r=[row["id"]], c=None)["formulaPreview"]
+    assert result == {"values": [{"rowId": row["id"], "display": None}], "error": None}
+    result = gql(client, preview, t=table_id, f=flat(("sum", f"id:{double['id']}", "1")), r=[row["id"]], c=total["id"])["formulaPreview"]
+    assert result["values"] == [] and "ciclo" in result["error"]
+    functions = gql(client, "{ formulaFunctions { key label minArgs maxArgs argLabels } }")["formulaFunctions"]
+    assert {"key": "round", "label": "Arrotonda", "minArgs": 2, "maxArgs": 2, "argLabels": ["valore", "decimali"]} in functions
+
+
 def test_code_columns_switch_with_text(users):
     client, owner, _ = users
     client.cookies.set(COOKIE, owner)
