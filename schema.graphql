@@ -564,8 +564,8 @@ type FieldError {
 input GenerateExamCodesInput {
   examId: ID!
 
-  """Compiti personali per gli studenti della tabella."""
-  tableId: ID = null
+  """Compiti personali per gli studenti della tabella collegata al compito."""
+  personal: Boolean! = false
 
   """Numero di compiti anonimi."""
   count: Int = null

@@ -67,7 +67,8 @@ function SettingsForm({ exam, tables, onSaved }: { exam: Exam; tables: CourseTab
           <option value="">Nessuna</option>
           {tables.map(table => <option key={table.id} value={table.id}>{table.name}{table.date ? ` (${formatDate(table.date)})` : ''}</option>)}
         </select></label>
-        <p className="hint">Gli studenti della tabella sono i candidati per i fogli dei codici anonimi: se il riconoscimento della scrittura è attivo, le scansioni abbinano ogni foglio allo studente che vi ha scritto cognome, nome e matricola.</p>
+        <p className="hint">Gli studenti della tabella ricevono i codici personali e sono i candidati per i fogli dei codici anonimi: se il riconoscimento della scrittura è attivo, le scansioni abbinano ogni foglio allo studente che vi ha scritto cognome, nome e matricola. Nella tabella si registrano i risultati della lettura ottica.</p>
+        {tableId !== (exam.tableId ?? '') && exam.codes.some(code => code.personal) && <p className="hint warning" role="status">I codici personali già generati restano assegnati agli studenti della tabella precedente: i nuovi codici personali saranno per gli studenti della tabella scelta che non ne hanno uno.</p>}
         <label className="template-field">Modello di stampa<select value={template} onChange={event => setTemplate(event.target.value as ExamTemplate)}>
           <option value="A4">{TEMPLATE_NAMES.A4}: un foglio solo fronte per codice, con lettura ottica</option>
           <option value="A3">{TEMPLATE_NAMES.A3}: un A3 fronte-retro piegato a libretto</option>
@@ -371,8 +372,8 @@ async function downloadFile(path: string, fallbackName: string) {
 }
 
 function CodesSection({ exam, tables, onChange }: { exam: Exam; tables: CourseTable[]; onChange: (exam: Exam) => void }) {
-  const [mode, setMode] = useState<'personal' | 'anonymous'>(tables.length ? 'personal' : 'anonymous');
-  const [tableId, setTableId] = useState(tables[0]?.id ?? '');
+  const linked = tables.find(table => table.id === exam.tableId) ?? null;
+  const [mode, setMode] = useState<'personal' | 'anonymous'>(exam.tableId ? 'personal' : 'anonymous');
   const [count, setCount] = useState('30');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
@@ -386,13 +387,13 @@ function CodesSection({ exam, tables, onChange }: { exam: Exam; tables: CourseTa
   const positions = new Map(exam.exercises.map((item, index) => [item.id, index + 1]));
   const variantCounts = new Map(exam.exercises.map(item => [item.id, item.variants.length]));
 
-  useEffect(() => { if (!tableId && tables[0]) setTableId(tables[0].id); }, [tables, tableId]);
+  useEffect(() => { if (!exam.tableId) setMode('anonymous'); }, [exam.tableId]);
 
   async function generate(event: FormEvent) {
     event.preventDefault();
     setPending(true); setError(''); setNotice([]);
     try {
-      const input = mode === 'personal' ? { examId: exam.id, tableId } : { examId: exam.id, count: Number(count) };
+      const input = mode === 'personal' ? { examId: exam.id, personal: true } : { examId: exam.id, count: Number(count) };
       const data = await graphql<{ generateExamCodes: ExamMutation & { createdCount: number; warnings: string[] } }>(operations.generateExamCodes, { input });
       const result = requireSuccess(data.generateExamCodes);
       if (!result.exam) throw new Error('Compito non restituito dal server.');
@@ -441,13 +442,12 @@ function CodesSection({ exam, tables, onChange }: { exam: Exam; tables: CourseTa
       : <form onSubmit={generate} className="generate-form">
         <fieldset disabled={pending}>
           <div className="generate-options">
-            <label className="check"><input type="radio" name="mode" checked={mode === 'personal'} disabled={!tables.length} onChange={() => setMode('personal')} />Personali, per gli studenti della tabella</label>
-            <select aria-label="Tabella" value={tableId} disabled={mode !== 'personal' || !tables.length} onChange={event => setTableId(event.target.value)}>
-              {tables.length ? tables.map(table => <option key={table.id} value={table.id}>{table.name}</option>) : <option value="">Nessuna tabella nel corso</option>}
-            </select>
+            <label className="check"><input type="radio" name="mode" checked={mode === 'personal'} disabled={!exam.tableId} onChange={() => setMode('personal')} />
+              {exam.tableId ? <>Personali, per gli studenti della tabella «{linked?.name ?? 'collegata'}»</> : 'Personali, per gli studenti della tabella'}</label>
             <label className="check"><input type="radio" name="mode" checked={mode === 'anonymous'} onChange={() => setMode('anonymous')} />Anonimi, in numero di</label>
             <input aria-label="Numero di compiti anonimi" type="number" min={1} max={500} value={count} disabled={mode !== 'anonymous'} onChange={event => setCount(event.target.value)} required />
           </div>
+          {!exam.tableId && <p className="hint">Per i codici personali collegare una tabella al compito nelle impostazioni («Tabella della prova»).</p>}
           <p className="hint">Gli studenti che hanno già un codice in questo compito non ne ricevono un altro. I nuovi codici proseguono la numerazione.</p>
           <div className="form-actions"><button>Genera codici</button></div>
         </fieldset>

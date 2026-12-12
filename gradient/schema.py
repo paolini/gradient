@@ -821,7 +821,7 @@ class ReorderExamExercisesInput:
 @strawberry.input
 class GenerateExamCodesInput:
     exam_id: strawberry.ID
-    table_id: strawberry.ID | None = strawberry.field(default=None, description="Compiti personali per gli studenti della tabella.")
+    personal: bool = strawberry.field(default=False, description="Compiti personali per gli studenti della tabella collegata al compito.")
     count: int | None = strawberry.field(default=None, description="Numero di compiti anonimi.")
 
 
@@ -1508,7 +1508,7 @@ class Mutation:
 
     @strawberry.mutation(description="Genera codici compito personali (da una tabella) o anonimi. Tutto o niente.")
     async def generate_exam_codes(self, info: Info, input: GenerateExamCodesInput) -> GenerateExamCodesResult:
-        operation = info.context["store"].generate_exam_codes(str(input.exam_id), str(input.table_id) if input.table_id else None, input.count)
+        operation = info.context["store"].generate_exam_codes(str(input.exam_id), input.personal, input.count)
         result = await mutate(operation, GenerateExamCodesResult, "exam", lambda generated: generated)
         return generated_type(result.exam) if result.exam is not None else result
 

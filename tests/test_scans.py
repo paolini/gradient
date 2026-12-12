@@ -209,6 +209,8 @@ def test_record_scan_results(users):
     assert wait_scan(client, scan_id)["status"] == "done"
 
     # Senza tabella collegata al compito non si registra.
+    gql(client, "mutation($input: UpdateExamInput!) { updateExam(input: $input) { errors { code } } }",
+        input={"id": exam_id, "title": "Scritto", "pointsCorrect": "2", "pointsWrong": "-0,5", "pointsBlank": "0", "tableId": None})
     assert "Collegare una tabella" in client.post("/graphql", json={"query": RECORD_PREVIEW, "variables": {"id": scan_id}}).json()["errors"][0]["message"]
     gql(client, "mutation($input: UpdateExamInput!) { updateExam(input: $input) { errors { code } } }",
         input={"id": exam_id, "title": "Scritto", "pointsCorrect": "2", "pointsWrong": "-0,5", "pointsBlank": "0", "tableId": table_id})

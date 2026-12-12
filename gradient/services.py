@@ -1344,12 +1344,12 @@ class Store:
             await session.flush()
             return await self.load_exam(session, exam)
 
-    async def generate_exam_codes(self, exam_id: str, table_id: str | None, count: int | None) -> GeneratedCodes:
-        """Genera compiti personali (uno per studente della tabella) oppure count compiti anonimi.
+    async def generate_exam_codes(self, exam_id: str, personal: bool, count: int | None) -> GeneratedCodes:
+        """Genera compiti personali (uno per studente della tabella collegata al compito) oppure count compiti anonimi.
 
         Gli studenti che hanno già un codice in questo compito non ne ricevono un altro."""
-        if (table_id is None) == (count is None):
-            raise InputError("tableId", "Indicare una tabella oppure il numero di compiti anonimi.")
+        if personal == (count is not None):
+            raise InputError("count", "Indicare compiti personali oppure il numero di compiti anonimi.")
         if count is not None and not 1 <= count <= MAX_ANONYMOUS_CODES:
             raise InputError("count", f"Il numero di compiti deve essere fra 1 e {MAX_ANONYMOUS_CODES}.")
         warnings: list[str] = []
@@ -1360,10 +1360,10 @@ class Store:
                 if not exercises:
                     raise InputError("examId", "Il compito non contiene esercizi.")
                 students: list[StudentRow | None]
-                if table_id is not None:
-                    table = await self.require(session, CourseTable, identifier(table_id, "tableId"), "tableId")
-                    if table.course_id != exam.course_id:
-                        raise InputError("tableId", "La tabella appartiene a un altro corso.", "NOT_FOUND")
+                if personal:
+                    table = await session.get(CourseTable, exam.table_id) if exam.table_id else None
+                    if table is None or table.course_id != exam.course_id:
+                        raise InputError("tableId", "Collegare una tabella al compito, nelle impostazioni, per generare i codici personali.", "NO_TABLE")
                     rows = list(await session.scalars(select(StudentRow).where(StudentRow.table_id == table.id).order_by(StudentRow.last_name, StudentRow.first_name, StudentRow.id)))
                     if not rows:
                         raise InputError("tableId", "La tabella non contiene studenti.")
