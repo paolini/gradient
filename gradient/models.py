@@ -340,6 +340,9 @@ class ExamScanSheet(Base):
     # Studente nuovo (student_match = new): matricola, last_name, first_name corretti a mano;
     # assente per usare la lettura della scrittura.
     new_student: Mapped[dict | None] = mapped_column(JSON)
+    # Studente della tabella: row_id, matricola, last_name, first_name da aggiornare nella riga
+    # quando si registrano i risultati; vale soltanto se row_id è ancora lo studente del foglio.
+    student_update: Mapped[dict | None] = mapped_column(JSON)
     # Scarto in log-probabilità tra il migliore e il secondo candidato.
     match_margin: Mapped[float | None] = mapped_column(Float)
 

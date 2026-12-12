@@ -20,7 +20,7 @@ from gradient.database import Database
 from gradient.handwriting import Candidate, match_sheets
 from gradient.recording import (
     FIELD_KINDS, FIELD_NAMES as FIELD_LABELS, FIELDS as RECORD_FIELDS, ColumnChoice, Entry, EntryValue, RecordPlan,
-    RecordSummary, Skipped, current_text, new_column_scale, proposed_name, same_value, sheet_values,
+    RecordSummary, Skipped, StudentChange, current_text, new_column_scale, proposed_name, same_value, sheet_values,
 )
 from gradient.models import (
     ApiToken, Cell, Container, ContainerRef, Course, CourseInvitation, CourseTable, CourseTeacher, Exam, ExamCode, ExamExercise, ExamPrint, ExamScan, ExamScanSheet, Revision,
@@ -63,6 +63,10 @@ def exercise_kind(value: str) -> str:
     if value not in (CHOICE, OPEN):
         raise InputError("kind", "Tipo di esercizio non valido: choice oppure open.")
     return value
+
+
+# Valore di un campo da lasciare invariato, distinto da None.
+UNCHANGED = object()
 
 
 @dataclass
@@ -1574,7 +1578,7 @@ class Store:
         return await self.confirm_scan_sheet(sheet_id, UNCHANGED, (row_id, automatic, new, new_student))
 
     async def apply_sheet_student(self, session, scan: ExamScan, sheet: ExamScanSheet, row_id: str | None, automatic: bool,
-                                  new: bool, new_student: dict | None):
+                                  new: bool, new_student: dict | None, update=UNCHANGED):
         if new and new_student is not None:
             new_student = {
                 "matricola": text(new_student.get("matricola") or "", "matricola", 64, required=False) or None,
@@ -1583,6 +1587,8 @@ class Store:
             }
         if not new:
             sheet.new_student = None
+        if automatic or new:
+            sheet.student_update = None
         if automatic:
             sheet.student_row_id, sheet.student_match, sheet.match_margin = None, None, None
         elif new:
@@ -1601,6 +1607,23 @@ class Store:
                     raise InputError("rowId", f"Studente già scelto per la pagina {pages[0]}.", "CONFLICT")
                 row_id = row.id
             sheet.student_row_id, sheet.student_match, sheet.match_margin = row_id, "manual", None
+            if row_id is None or update is None:
+                sheet.student_update = None
+            elif update is UNCHANGED:
+                if sheet.student_update and sheet.student_update.get("row_id") != row_id:
+                    sheet.student_update = None
+            else:
+                matricola = text(update.get("matricola") or "", "matricola", 64, required=False) or None
+                if matricola is not None:
+                    other = await session.scalar(select(StudentRow).where(
+                        StudentRow.table_id == scan.table_id, StudentRow.matricola == matricola, StudentRow.id != row_id))
+                    if other is not None:
+                        raise InputError("update", f"La matricola {matricola} è già di {other.last_name} {other.first_name} nella tabella.", "DUPLICATE_MATRICOLA")
+                sheet.student_update = {
+                    "row_id": row_id, "matricola": matricola,
+                    "last_name": text(update.get("last_name") or "", "lastName", required=False),
+                    "first_name": text(update.get("first_name") or "", "firstName", required=False),
+                }
         await session.flush()
         await self.match_scan(session, scan)
 
@@ -1727,6 +1750,11 @@ class Store:
                 skip("Nessuno studente scelto.")
                 continue
             entry = Entry(sheet.id, sheet.page, sheet.code, *student)
+            update = sheet.student_update
+            if entry.row_id and update and update.get("row_id") == entry.row_id:
+                row = by_id[entry.row_id]
+                entry.changes = [StudentChange(name, getattr(row, name), update.get(name)) for name in ("matricola", "last_name", "first_name")
+                                 if (update.get(name) or None) != (getattr(row, name) or None)]
             values = sheet_values(sheet.code, answers, key, score)
             entry.values = [EntryValue(choice.field, values[choice.field], None, "new") for choice in choices]
             entries.append(entry)
@@ -1765,12 +1793,14 @@ class Store:
             return await self.scan_record_plan(session, exam, scan, choices)
 
     async def record_scan_results(self, scan_id: str, choices: list[ColumnChoice], overwrite: bool,
-                                  new_students: dict[str, tuple[str | None, str, str]]) -> RecordSummary:
+                                  new_students: dict[str, tuple[str | None, str, str]], update_students: set[str] | None = None) -> RecordSummary:
         """Registra nella tabella del compito, in modo atomico e tramite l'ORM (storico), i valori
         della scansione: crea le nuove colonne, aggiunge gli studenti nuovi confermati
         (new_students: foglio → matricola, cognome, nome) e scrive le celle. Le celle con un valore
-        diverso si sovrascrivono soltanto con overwrite."""
+        diverso si sovrascrivono soltanto con overwrite. update_students: fogli i cui dati anagrafici
+        indicati si applicano alla riga della tabella."""
         summary = RecordSummary()
+        update_students = update_students or set()
         try:
             async with self.sessions.begin() as session:
                 exam, scan = await self.require_scan(session, scan_id)
@@ -1812,6 +1842,17 @@ class Store:
                         await session.flush()
                         entry.row_id = row.id
                         summary.added_students += 1
+                    elif entry.changes and entry.sheet_id in update_students:
+                        row = await session.get(StudentRow, entry.row_id)
+                        for change in entry.changes:
+                            if change.field == "matricola" and change.value is not None:
+                                other = await session.scalar(select(StudentRow).where(
+                                    StudentRow.table_id == plan.table_id, StudentRow.matricola == change.value, StudentRow.id != row.id))
+                                if other is not None:
+                                    raise InputError("updateStudents", f"Pagina {entry.page}: la matricola {change.value} è già di {other.last_name} {other.first_name} nella tabella.", "DUPLICATE_MATRICOLA")
+                            setattr(row, change.field, change.value if change.field == "matricola" else change.value or "")
+                        await session.flush()
+                        summary.updated_students += 1
                     for item in entry.values:
                         if item.status == "same":
                             continue
@@ -1890,9 +1931,6 @@ class Store:
             await session.delete(scan)
         return data
 
-
-# Valore di un campo da lasciare invariato, distinto da None.
-UNCHANGED = object()
 
 
 def sheet_review(sheet: ExamScanSheet, table_id: str | None, anonymous: bool) -> tuple[bool, bool]:

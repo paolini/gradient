@@ -294,3 +294,49 @@ def test_record_scan_results(users):
     gql(client, "mutation($id: ID!) { deleteExam(id: $id) { errors { code } } }", id=exam_id)
     rows = gql(client, "query($id: ID!) { studentRows(tableId: $id) { lastName cells { text grade: display } } }", id=table_id)["studentRows"]
     assert any(cell["grade"] == "6" for row in rows if row["lastName"] == "Neri" for cell in row["cells"])
+
+
+def test_student_update_from_sheet(users):
+    """Il foglio anonimo abbinato a uno studente della tabella indica dati anagrafici da aggiornare
+    (qui la matricola mancante), che si applicano alla registrazione soltanto se confermati."""
+    client, owner, _ = users
+    client.cookies.set(COOKIE, owner)
+    course_id, exam_id = prepare(client)
+    table_id = gql(client, "query($id: ID!) { courseTables(courseId: $id) { id } }", id=course_id)["courseTables"][0]["id"]
+    row_id = gql(client, "mutation($input: AddStudentInput!) { addStudent(input: $input) { row { id } errors { code } } }",
+                 input={"tableId": table_id, "lastName": "Verdi", "firstName": "Anna"})["addStudent"]["row"]["id"]
+    pdf = client.get(f"/exams/{exam_id}/pdf")
+    store = Store(client.app.state.store.database, client.portal.call(session_user, client, owner))
+    layout = client.portal.call(store.latest_exam_print, exam_id)
+    scan_id = client.post(f"/exams/{exam_id}/scans", content=scan(pdf.content, layout, {}, angle=0.2), headers=HEADERS).json()["id"]
+    sheet_id = next(sheet["id"] for sheet in wait_scan(client, scan_id)["sheets"] if sheet["code"] == 103)
+
+    confirm = ("mutation($input: ConfirmScanSheetInput!) { confirmScanSheet(input: $input) {"
+               " scan { sheets { id studentMatch studentUpdate { matricola lastName firstName } } } errors { field code message } } }")
+    taken = gql(client, confirm, input={"id": sheet_id, "student": {"rowId": row_id, "update": {"matricola": "100", "lastName": "Verdi", "firstName": "Anna"}}})
+    assert taken["confirmScanSheet"]["errors"][0]["code"] == "DUPLICATE_MATRICOLA"
+    saved = gql(client, confirm, input={"id": sheet_id, "student": {"rowId": row_id, "update": {"matricola": " 300 ", "lastName": "Verdi", "firstName": "Anna Maria"}}})
+    sheet = next(item for item in saved["confirmScanSheet"]["scan"]["sheets"] if item["id"] == sheet_id)
+    assert sheet == {"id": sheet_id, "studentMatch": "manual", "studentUpdate": {"matricola": "300", "lastName": "Verdi", "firstName": "Anna Maria"}}
+
+    preview = gql(client, "query($id: ID!) { scanRecordPreview(scanId: $id) { columns { field newName } entries { sheetId studentChanges { field current value } } } }",
+                  id=scan_id)["scanRecordPreview"]
+    changes = next(entry["studentChanges"] for entry in preview["entries"] if entry["sheetId"] == sheet_id)
+    assert changes == [{"field": "matricola", "current": None, "value": "300"}, {"field": "firstName", "current": "Anna", "value": "Anna Maria"}]
+    columns = [{"field": "CODE", "newName": "Codice"}]
+    record = "mutation($input: RecordScanResultsInput!) { recordScanResults(input: $input) { summary { updatedStudents } errors { message } } }"
+    rows = "query($id: ID!) { studentRows(tableId: $id) { id matricola firstName } }"
+    # Senza conferma la riga resta invariata.
+    assert gql(client, record, input={"scanId": scan_id, "columns": columns})["recordScanResults"]["summary"]["updatedStudents"] == 0
+    assert next(row for row in gql(client, rows, id=table_id)["studentRows"] if row["id"] == row_id)["matricola"] is None
+    code_column = next(column["id"] for column in gql(client, "query($id: ID!) { tableColumns(tableId: $id) { id name } }", id=table_id)["tableColumns"]
+                       if column["name"] == "Codice")
+    columns = [{"field": "CODE", "columnId": code_column}]
+    done = gql(client, record, input={"scanId": scan_id, "columns": columns, "updateStudents": [sheet_id]})["recordScanResults"]
+    assert not done["errors"], done
+    assert done["summary"]["updatedStudents"] == 1
+    assert next(row for row in gql(client, rows, id=table_id)["studentRows"] if row["id"] == row_id) == {"id": row_id, "matricola": "300", "firstName": "Anna Maria"}
+
+    # Scegliendo un altro studente i dati da aggiornare si tolgono.
+    cleared = gql(client, confirm, input={"id": sheet_id, "student": {"new": True}})["confirmScanSheet"]["scan"]
+    assert next(item for item in cleared["sheets"] if item["id"] == sheet_id)["studentUpdate"] is None

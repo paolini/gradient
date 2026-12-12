@@ -91,6 +91,13 @@ class EntryValue:
 
 
 @dataclass
+class StudentChange:
+    field: str  # matricola, last_name, first_name
+    current: str | None
+    value: str | None
+
+
+@dataclass
 class Entry:
     sheet_id: str
     page: int
@@ -100,6 +107,8 @@ class Entry:
     last_name: str
     first_name: str
     values: list[EntryValue] = field(default_factory=list)
+    # Dati anagrafici da aggiornare nella riga, indicati sul foglio.
+    changes: list[StudentChange] = field(default_factory=list)
 
 
 @dataclass
@@ -126,3 +135,4 @@ class RecordSummary:
     added_students: int = 0
     created_columns: int = 0
     skipped: int = 0
+    updated_students: int = 0
