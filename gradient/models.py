@@ -80,14 +80,28 @@ class StudentRow(Base):
 
 
 class User(Base):
+    """Utente che accede; nome ed email sono quelli dell'ultimo login, con qualsiasi identità."""
     __tablename__ = "users"
-    __table_args__ = (UniqueConstraint("provider", "subject", name="uq_users_provider_subject"),)
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
-    provider: Mapped[str] = mapped_column(String(16))
-    subject: Mapped[str] = mapped_column(String(255, collation="utf8mb4_bin"))
     email: Mapped[str] = mapped_column(String(320))
     name: Mapped[str] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+    last_login: Mapped[datetime] = mapped_column(DateTime)
+
+
+class UserIdentity(Base):
+    """Identità di accesso (provider/subject) di un utente; un utente può averne più d'una."""
+    __tablename__ = "user_identities"
+    __table_args__ = (UniqueConstraint("provider", "subject", name="uq_user_identities_provider_subject"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    provider: Mapped[str] = mapped_column(String(16))
+    subject: Mapped[str] = mapped_column(String(255, collation="utf8mb4_bin"))
+    # Email dell'ultimo login con questa identità; se verificata serve al collegamento automatico.
+    email: Mapped[str] = mapped_column(String(320))
+    email_verified: Mapped[bool] = mapped_column(Boolean)
     created_at: Mapped[datetime] = mapped_column(DateTime)
     last_login: Mapped[datetime] = mapped_column(DateTime)
 
@@ -97,6 +111,8 @@ class LoginSession(Base):
 
     token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    # Provider usato per aprire la sessione, mostrato nella barra superiore.
+    provider: Mapped[str] = mapped_column(String(16))
     expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
 
 

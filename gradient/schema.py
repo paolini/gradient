@@ -1406,7 +1406,10 @@ class User:
     id: strawberry.ID
     name: str
     email: str
-    provider: str
+
+    @strawberry.field(description="Provider delle identità di accesso dell'utente.")
+    async def providers(self, info: Info) -> list[str]:
+        return await execute(info.context["store"].my_providers())
 
 
 @strawberry.type
@@ -1444,7 +1447,7 @@ class CourseTeacher:
     user_id: strawberry.ID
     name: str
     email: str
-    provider: str
+    providers: list[str] = strawberry.field(description="Provider delle identità di accesso del docente.")
     me: bool = strawberry.field(description="Vero per l'utente autenticato.")
     since: datetime
 
@@ -1500,7 +1503,7 @@ class Query:
     @strawberry.field
     def me(self, info: Info) -> User:
         user = info.context["user"]
-        return User(id=strawberry.ID(user.id), name=user.name, email=user.email, provider=user.provider)
+        return User(id=strawberry.ID(user.id), name=user.name, email=user.email)
 
     @strawberry.field
     async def courses(self, info: Info) -> list[Course]:
@@ -1513,8 +1516,8 @@ class Query:
     @strawberry.field
     async def course_teachers(self, info: Info, course_id: strawberry.ID) -> list[CourseTeacher]:
         me = info.context["user"].id
-        return [CourseTeacher(user_id=strawberry.ID(user.id), name=user.name, email=user.email, provider=user.provider, me=user.id == me, since=teacher.created_at)
-                for teacher, user in await execute(info.context["store"].course_teachers(str(course_id)))]
+        return [CourseTeacher(user_id=strawberry.ID(user.id), name=user.name, email=user.email, providers=providers, me=user.id == me, since=teacher.created_at)
+                for teacher, user, providers in await execute(info.context["store"].course_teachers(str(course_id)))]
 
     @strawberry.field
     async def course_invitations(self, info: Info, course_id: strawberry.ID) -> list[CourseInvitation]:

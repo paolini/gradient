@@ -54,7 +54,9 @@ Restano aperti eventuali ruoli ulteriori (per esempio tutor in sola lettura o so
 
 Deciso e implementato l'11 dicembre 2026 (migrazione `0017`): ogni corso ha un campo di **note** a testo libero, visibile e modificabile soltanto dai docenti del corso, nella sezione «Note» della pagina del corso. Serve per ora a conservare informazioni varie, per esempio le email dei tutor. Il testo è salvato così com'è (fino a 10000 caratteri), senza interpretarlo: può essere scritto in YAML per convenzione, ma Gradient non ne controlla la sintassi. Le modifiche sono registrate nello storico come gli altri dati del corso. Le note non compaiono nell'anteprima degli inviti. Non ci sono informazioni pubbliche del corso, perché per ora niente del corso è visibile a chi non ne è docente, salvo nome, anno e dati del compito mostrati dal link pubblico delle risposte, se attivato. Quando servirà leggere dati strutturati dalle note (per esempio un elenco di tutor) si deciderà come validarli; un futuro ruolo di tutor userà comunque inviti come quelli dei docenti, non le email scritte nelle note.
 
-L'account viene creato al primo login ed è identificato dalla coppia provider/subject, indipendentemente dagli studenti valutati. Nome ed email sono aggiornati dai dati del provider a ogni accesso. Account Google e UniPi restano separati anche con la stessa email; il collegamento di più identità non è implementato.
+L'account viene creato al primo login, indipendentemente dagli studenti valutati, e può avere più **identità di accesso**, ciascuna identificata dalla coppia provider/subject. Nome ed email dell'account sono quelli dell'ultimo accesso, con qualunque identità.
+
+Collegamento automatico per email verificata (deciso e implementato il 13 dicembre 2026, migrazione `0027`, che sostituisce la decisione precedente di tenere sempre separati gli account): al primo accesso con una nuova identità, se esattamente un account ha già un'identità con la stessa email verificata, la nuova identità si aggiunge a quell'account, che si può poi usare indifferentemente con Google o con UniPi; altrimenti si crea un account nuovo. L'unica condizione è che l'email sia verificata: Google la verifica sempre (senza verifica il login è rifiutato), l'email UniPi è quella dell'account istituzionale e vale come verificata, salvo che l'ateneo dichiari esplicitamente il contrario. Il confronto ignora le maiuscole. Se più account hanno la stessa email verificata non si collega nulla. Il collegamento avviene soltanto alla prima comparsa di un'identità: account già esistenti con la stessa email non vengono uniti automaticamente, e un'identità già collegata non cambia account se in seguito cambia email. Non sono previsti scollegamento né unione di account dall'interfaccia. Nella sezione «Docenti» ogni docente mostra i provider con cui può accedere.
 
 Le sessioni durano sette giorni e sono revocabili: il logout invalida la sessione corrente, senza disconnettere l'account Google/UniPi negli altri servizi.
 
@@ -584,7 +586,7 @@ La gestione dei tentativi ripetuti non rientra nella prima fase. Quando sarà af
 Restano da discutere in particolare:
 
 - librerie ulteriori, modalità di distribuzione e schema del database MariaDB;
-- ruoli ulteriori dei docenti e collegamento tra identità di accesso;
+- ruoli ulteriori dei docenti; scollegamento delle identità di accesso e unione di account già esistenti;
 - eventuale accesso degli studenti;
 - eventuali altre politiche di reimportazione, per esempio la scelta di non aggiornare l'anagrafica o la rimozione degli studenti assenti dal CSV;
 - configurazione delle colonne e delle informazioni delle prove;

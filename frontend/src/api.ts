@@ -1,5 +1,5 @@
 export type Course = { id: string; name: string; academicYear: string; degreeProgram: string | null };
-export type CourseTeacher = { userId: string; name: string; email: string; provider: string; me: boolean; since: string };
+export type CourseTeacher = { userId: string; name: string; email: string; providers: string[]; me: boolean; since: string };
 export type CourseInvitation = { id: string; createdAt: string; expiresAt: string; createdBy: string | null };
 export type CourseTable = { id: string; courseId: string; name: string; date: string | null; location: string | null };
 export type Cell = { columnId: string; display: string; flag: boolean | null; gradeBase: string | null; gradeModifier: string; text: string | null };
@@ -100,7 +100,7 @@ export const operations = {
   createTable: 'mutation CreateTable($input: CreateTableInput!) { createTable(input: $input) { table { id courseId name date location } errors { field code message } } }',
   courseNotes: 'query CourseNotes($courseId: ID!) { courseNotes(courseId: $courseId) }',
   updateCourseNotes: 'mutation UpdateCourseNotes($courseId: ID!, $notes: String!) { updateCourseNotes(courseId: $courseId, notes: $notes) { notes errors { field code message } } }',
-  courseTeachers: 'query CourseTeachers($courseId: ID!) { courseTeachers(courseId: $courseId) { userId name email provider me since } courseInvitations(courseId: $courseId) { id createdAt expiresAt createdBy } }',
+  courseTeachers: 'query CourseTeachers($courseId: ID!) { courseTeachers(courseId: $courseId) { userId name email providers me since } courseInvitations(courseId: $courseId) { id createdAt expiresAt createdBy } }',
   invitationPreview: 'query InvitationPreview($token: String!) { invitationPreview(token: $token) { course { id name academicYear degreeProgram } alreadyTeacher } }',
   createCourseInvitation: 'mutation CreateCourseInvitation($courseId: ID!) { createCourseInvitation(courseId: $courseId) { token invitation { id createdAt expiresAt createdBy } errors { field code message } } }',
   revokeCourseInvitation: 'mutation RevokeCourseInvitation($id: ID!) { revokeCourseInvitation(id: $id) { invitation { id } errors { field code message } } }',

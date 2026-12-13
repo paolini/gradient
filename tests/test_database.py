@@ -47,7 +47,7 @@ def database():
     with authenticated_client() as client:
         async def create_user():
             async with client.app.state.store.database.sessions.begin() as session:
-                session.add(User(id=TEST_USER["id"], provider="google", subject=f"test-{TEST_USER['id']}", email="test@example.invalid",
+                session.add(User(id=TEST_USER["id"], email="test@example.invalid",
                                  name="Test", created_at=datetime.now(), last_login=datetime.now()))
         client.portal.call(create_user)
         try:
