@@ -109,6 +109,8 @@ async def process_scan(database: Database, job: ScanJob, path: str, settings: Se
                 )
                 async with database.sessions.begin() as session:
                     session.add(sheet)
+                # Il foglio alimenta l'elaborato senza dati del suo codice, se c'è (Store.link_sheet).
+                await store.link_scan_sheet(sheet.id)
                 if use_ocr and result.get("fields") and result.get("code") in job.anonymous_codes:
                     try:
                         await store.save_sheet_handwriting(sheet.id, await recognize(settings, result["fields"], job))
@@ -136,7 +138,8 @@ async def process_scan(database: Database, job: ScanJob, path: str, settings: Se
 
 
 async def mark_duplicates(database: Database, scan_id: str):
-    """Uno stesso codice letto in più pagine è sospetto (pagina scansionata due volte?): da rivedere."""
+    """Uno stesso codice letto in più pagine è sospetto (pagina scansionata due volte, o fotocopia?):
+    da rivedere. Soltanto il primo foglio alimenta l'elaborato senza dati del codice."""
     async with database.sessions.begin() as session:
         sheets = list(await session.scalars(select(ExamScanSheet).where(ExamScanSheet.scan_id == scan_id, ExamScanSheet.code.is_not(None))))
         counts = Counter(sheet.code for sheet in sheets)

@@ -255,6 +255,17 @@ td.token-actions { text-align: right; }
 .codes-table td.code { font-weight: 700; font-variant-numeric: tabular-nums; }
 .codes-table td.key, .codes-table td.composition { font-family: "DejaVu Sans Mono", ui-monospace, monospace; font-size: 13px; }
 .codes-table td.key { letter-spacing: 2px; }
+.variant-summary { margin: 12px 0 0; font-size: 14px; }
+.variant-summary .link-button { font-size: 14px; }
+.inline-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin: 12px 0; }
+.inline-form label { margin: 0; max-width: 220px; }
+.submissions-table td.row-actions { white-space: nowrap; text-align: right; }
+.submissions-table td.row-actions button + button { margin-left: 6px; }
+.submission-form fieldset { display: grid; gap: 12px; border: 0; padding: 0; margin: 0; }
+.submission-form label { margin: 0; }
+.link-choice { display: grid; gap: 6px; margin: 0 0 12px; padding: 10px 14px; border: 1px solid #ead7ad; border-radius: 8px; background: #fdf6e8; }
+.link-choice legend { font-weight: 600; padding: 0 4px; }
+.link-choice label.check { margin: 0; }
 @media (max-width: 780px) {
   .points-row { grid-template-columns: 1fr; }
   .exam-exercise-row { grid-template-columns: auto minmax(0, 1fr); }
@@ -279,6 +290,8 @@ td.token-actions { text-align: right; }
 .scan-table tr.status-review td:last-child { color: #8a5a00; font-weight: 600; }
 .scan-table tr.status-error td:last-child { color: #a33a1f; font-weight: 600; }
 .scan-table tr.status-reviewed td:last-child { color: #21634f; }
+.scan-table tr.status-discarded td { color: #71817d; text-decoration: line-through; }
+.scan-table tr.status-discarded td:last-child { text-decoration: none; }
 .link-button { padding: 0; background: none; color: inherit; font-weight: inherit; text-decoration: underline dotted; }
 .link-button:hover { background: none; }
 .answers { font-family: "DejaVu Sans Mono", ui-monospace, monospace; letter-spacing: 2px; font-weight: 700; }

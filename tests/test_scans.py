@@ -5,10 +5,9 @@ import time
 import pytest
 
 from gradient.auth import COOKIE
-from test_exams import (RESULT, add_exercises, create_course, create_exam, create_table, generate, gql, save_exercise,
-                        session_user, users, variant)  # noqa: F401 (fixture)
+from test_exams import (add_exercises, create_course, create_exam, create_table, generate, gql, printed_variants, read_exam, save_exercise,
+                        users, variant)  # noqa: F401 (fixture)
 from test_omr import scan
-from gradient.services import Store
 
 pytestmark = [
     pytest.mark.database,
@@ -17,7 +16,7 @@ pytestmark = [
 
 SCAN = ("id status pagesTotal pagesDone error sheetCount reviewCount errorCount"
         " sheets { id page code status answersToReview studentToConfirm readAnswers reviewedAnswers answers key score lastName matricola personal warnings error"
-        " questions { status levels } }")
+        " questions { status levels } submissionId linkIssue linkChoices { submissionId student hasData page } }")
 HEADERS = {"Content-Type": "application/pdf", "X-Filename": "scansione%20prova.pdf"}
 
 
@@ -30,8 +29,20 @@ def wait_scan(client, scan_id, timeout=60):
         time.sleep(0.3)
 
 
+def print_layout(client, exam_id):
+    """Coordinate delle caselle registrate nelle varianti, nel formato di omr.read_sheet."""
+    return {code: [{"code": code, **bubble} for bubble in bubbles] for code, (bubbles, _) in client.portal.call(printed_variants, client, exam_id).items()}
+
+
+def final_print(client, exam_id):
+    """Stampa finale: ogni variante riceve un elaborato senza dati, che le scansioni riempiono."""
+    pdf = client.get(f"/exams/{exam_id}/pdf", params={"final": "true"})
+    assert pdf.status_code == 200, pdf.text
+    return pdf.content, print_layout(client, exam_id)
+
+
 def prepare(client):
-    """Compito con quattro esercizi da 4 risposte, due codici personali e uno anonimo, già stampato."""
+    """Compito con quattro esercizi da 4 risposte, due varianti personali e una anonima, non ancora stampato."""
     course_id = create_course(client)
     exam_id = create_exam(client, course_id, "Scritto")["exam"]["id"]
     ids = [save_exercise(client, f"E{n}", [variant(f"Domanda {n}", ["a", "b", "c", "d"], n % 4)]) for n in range(4)]
@@ -49,11 +60,8 @@ def test_scan_flow(users):
     course_id, exam_id = prepare(client)
     upload = f"/exams/{exam_id}/scans"
     assert client.post(upload, content=b"%PDF-1.7", headers=HEADERS).json()["code"] == "NOT_PRINTED"
-    pdf = client.get(f"/exams/{exam_id}/pdf")
-    assert pdf.status_code == 200
-    store = Store(client.app.state.store.database, client.portal.call(session_user, client, owner))
-    layout = client.portal.call(store.latest_exam_print, exam_id)
-    key = {code["code"]: code["key"] for code in gql(client, "query($id: ID!) { exam(id: $id) { codes { code key } } }", id=exam_id)["exam"]["codes"]}
+    pdf, layout = final_print(client, exam_id)
+    key = {code["code"]: code["key"] for code in read_exam(client, exam_id)["variants"]}
 
     # 101: tutte giuste; 102: domanda 1 doppia (ABD) da rivedere e le altre vuote; 103: correzione complementare.
     letter = "ABCD".index
@@ -63,7 +71,7 @@ def test_scan_flow(users):
         103: {0: [option for option in range(4) if option != letter(key[103][0])]},
     }
     assert client.post(upload, content=b"non un pdf", headers=HEADERS).json()["code"] == "NOT_PDF"
-    response = client.post(upload, content=scan(pdf.content, layout, marks, angle=0.7), headers=HEADERS)
+    response = client.post(upload, content=scan(pdf, layout, marks, angle=0.7), headers=HEADERS)
     assert response.status_code == 202, response.text
     result = wait_scan(client, response.json()["id"])
     assert (result["status"], result["pagesTotal"], result["pagesDone"], result["sheetCount"]) == ("done", 3, 3, 3)
@@ -78,6 +86,10 @@ def test_scan_flow(users):
     assert (sheets[102]["answersToReview"], sheets[102]["studentToConfirm"]) == (True, False)
     assert (sheets[103]["status"], sheets[103]["answersToReview"], sheets[103]["studentToConfirm"]) == ("review", False, True)
     assert result["reviewCount"] == 2 and result["errorCount"] == 0
+    # Ogni foglio riempie l'elaborato senza dati del suo codice; le risposte incerte restano da confermare.
+    submissions = {item["code"]: item for item in read_exam(client, exam_id)["submissions"]}
+    assert all(sheets[code]["submissionId"] == submissions[code]["id"] and sheets[code]["linkIssue"] is None for code in (101, 102, 103))
+    assert submissions[101]["answers"] == key[101] and submissions[101]["score"] == "8" and submissions[102]["answers"] is None
 
     review = "mutation($input: ReviewScanSheetInput!) { reviewScanSheet(input: $input) { scan { reviewCount sheets { id status answers score } } errors { field message } } }"
     assert gql(client, review, input={"id": sheets[102]["id"], "answers": "AB"})["reviewScanSheet"]["errors"][0]["field"] == "answers"
@@ -86,6 +98,7 @@ def test_scan_flow(users):
     reviewed = gql(client, review, input={"id": sheets[102]["id"], "answers": wrong.lower() + "---"})["reviewScanSheet"]["scan"]
     sheet = next(item for item in reviewed["sheets"] if item["id"] == sheets[102]["id"])
     assert (sheet["status"], sheet["answers"], sheet["score"], reviewed["reviewCount"]) == ("reviewed", wrong + "---", "-0,5", 1)
+    assert next(item for item in read_exam(client, exam_id)["submissions"] if item["code"] == 102)["answers"] == wrong + "---"
     restored = gql(client, review, input={"id": sheets[102]["id"], "answers": None})["reviewScanSheet"]["scan"]
     assert next(item for item in restored["sheets"] if item["id"] == sheets[102]["id"])["status"] == "review"
 
@@ -110,6 +123,30 @@ def test_scan_flow(users):
     both = gql(client, confirm, input={"id": sheets[102]["id"], "answers": key[102][0] + "---"})["confirmScanSheet"]["scan"]
     assert both["reviewCount"] == 0
 
+    # Lo stesso foglio scansionato di nuovo: il codice ha già un elaborato con dati, si sceglie a mano.
+    again = client.post(upload, content=scan(pdf, {101: layout[101]}, {101: marks[101]}, angle=0.2), headers=HEADERS)
+    second = wait_scan(client, again.json()["id"])
+    copy = second["sheets"][0]
+    assert (copy["code"], copy["status"], copy["submissionId"], copy["linkIssue"]) == (101, "review", None, "taken")
+    assert [choice["submissionId"] for choice in copy["linkChoices"]] == [submissions[101]["id"]] and copy["linkChoices"][0]["hasData"]
+    link = ("mutation($input: ConfirmScanSheetInput!) { confirmScanSheet(input: $input) {"
+            " scan { sheets { id status submissionId linkIssue } } errors { field code message } } }")
+    assert gql(client, link, input={"id": copy["id"], "answers": key[101]})["confirmScanSheet"]["errors"][0]["code"] == "LINK_REQUIRED"
+    # Stessa lettura: la nuova sostituisce la precedente, il vecchio foglio è scartato.
+    replaced = gql(client, link, input={"id": copy["id"], "link": {"submissionId": submissions[101]["id"]}})["confirmScanSheet"]["scan"]["sheets"][0]
+    assert (replaced["status"], replaced["submissionId"]) == ("ok", submissions[101]["id"])
+    first = next(item for item in wait_scan(client, result["id"])["sheets"] if item["id"] == sheets[101]["id"])
+    assert (first["status"], first["submissionId"]) == ("discarded", None)
+    # Un altro studente con una fotocopia dello stesso foglio: un nuovo elaborato della stessa variante.
+    copied = gql(client, link, input={"id": sheets[101]["id"], "link": {"new": True}})["confirmScanSheet"]["scan"]
+    assert next(item for item in copied["sheets"] if item["id"] == sheets[101]["id"])["submissionId"] not in (None, submissions[101]["id"])
+    assert sorted(item["code"] for item in read_exam(client, exam_id)["submissions"]) == [101, 101, 102, 103]
+    discarded = gql(client, link, input={"id": copy["id"], "link": {"discard": True}})["confirmScanSheet"]["scan"]["sheets"][0]
+    assert (discarded["status"], discarded["submissionId"]) == ("discarded", None)
+    # Gli elaborati conservano i dati anche eliminando la scansione.
+    gql(client, "mutation($id: ID!) { deleteExamScan(id: $id) { errors { code } } }", id=second["id"])
+    assert next(item for item in read_exam(client, exam_id)["submissions"] if item["id"] == submissions[101]["id"])["answers"] == key[101]
+
     client.cookies.set(COOKIE, other)
     assert client.post(upload, content=b"%PDF-1.7", headers=HEADERS).status_code == 404
     denied = client.post("/graphql", json={"query": "query($id: ID!) { examScan(id: $id) { id } }", "variables": {"id": result["id"]}}).json()
@@ -126,7 +163,7 @@ def test_unreadable_pages_are_reported(users):
     client, owner, _ = users
     client.cookies.set(COOKIE, owner)
     _, exam_id = prepare(client)
-    assert client.get(f"/exams/{exam_id}/pdf").status_code == 200
+    final_print(client, exam_id)
     buffer = io.BytesIO()
     Image.new("L", (1654, 2339), 255).save(buffer, "PDF", resolution=200)
     response = client.post(f"/exams/{exam_id}/scans", content=buffer.getvalue(), headers=HEADERS)
@@ -163,10 +200,8 @@ def test_handwriting_matching(users, monkeypatch):
 
     monkeypatch.setattr(scanning, "recognize", fake_recognize)
     monkeypatch.setattr(client.app.state, "settings", client.app.state.settings.model_copy(update={"ocr_url": "http://ocr.invalid"}))
-    pdf = client.get(f"/exams/{exam_id}/pdf")
-    store = Store(client.app.state.store.database, client.portal.call(session_user, client, owner))
-    layout = client.portal.call(store.latest_exam_print, exam_id)
-    response = client.post(f"/exams/{exam_id}/scans", content=scan(pdf.content, layout, {}, angle=0.4), headers=HEADERS)
+    pdf, layout = final_print(client, exam_id)
+    response = client.post(f"/exams/{exam_id}/scans", content=scan(pdf, layout, {}, angle=0.4), headers=HEADERS)
     assert response.status_code == 202, response.text
     assert wait_scan(client, response.json()["id"])["status"] == "done"
     # Soltanto il foglio del codice anonimo passa dal riconoscimento.
@@ -180,7 +215,8 @@ def test_handwriting_matching(users, monkeypatch):
     anonymous = sheets[103]
     assert anonymous["student"]["lastName"] == "Neri" and anonymous["studentMatch"] == "auto" and anonymous["matchMargin"] >= 5
     assert anonymous["handwriting"] == {"lastName": "Neri", "matricola": "400"}
-    assert sheets[101]["student"] is None and sheets[101]["studentMatch"] is None and sheets[101]["handwriting"] is None
+    # I fogli personali hanno lo studente previsto, senza riconoscimento.
+    assert sheets[101]["student"]["lastName"] == "Bianchi" and sheets[101]["studentMatch"] == "personal" and sheets[101]["handwriting"] is None
     image = gql(client, "query($id: ID!) { scanSheetHeaderImage(id: $id) }", id=anonymous["id"])["scanSheetHeaderImage"]
     assert image and image.startswith("/9j/")
 
@@ -204,37 +240,35 @@ def test_handwriting_matching(users, monkeypatch):
     assert gql(client, assign, input={"id": anonymous["id"], "rowId": verdi})["assignScanSheetStudent"]["errors"][0]["code"] == "NOT_FOUND"
 
 
-RECORD_PREVIEW = ("query($id: ID!, $columns: [ScanRecordColumnInput!]) { scanRecordPreview(scanId: $id, columns: $columns) {"
+RECORD_PREVIEW = ("query($id: ID!, $columns: [RecordColumnInput!]) { examRecordPreview(examId: $id, columns: $columns) {"
                   " tableId columns { field label kind columnId newName }"
-                  " entries { sheetId page code rowId matricola lastName firstName values { field value current status } }"
-                  " skipped { page code reason } } }")
-RECORD = ("mutation($input: RecordScanResultsInput!) { recordScanResults(input: $input) {"
+                  " entries { submissionId code rowId matricola lastName firstName values { field value current status } }"
+                  " skipped { submissionId code reason } } }")
+RECORD = ("mutation($input: RecordExamResultsInput!) { recordExamResults(input: $input) {"
           " summary { written overwritten kept addedStudents createdColumns skipped } errors { field code message } } }")
 
 
-def test_record_scan_results(users):
+def test_record_exam_results(users):
     client, owner, other = users
     client.cookies.set(COOKIE, owner)
     course_id, exam_id = prepare(client)
     table_id = gql(client, "query($id: ID!) { courseTables(courseId: $id) { id } }", id=course_id)["courseTables"][0]["id"]
-    pdf = client.get(f"/exams/{exam_id}/pdf")
-    store = Store(client.app.state.store.database, client.portal.call(session_user, client, owner))
-    layout = client.portal.call(store.latest_exam_print, exam_id)
-    key = {code["code"]: code["key"] for code in gql(client, "query($id: ID!) { exam(id: $id) { codes { code key } } }", id=exam_id)["exam"]["codes"]}
+    pdf, layout = final_print(client, exam_id)
+    key = {code["code"]: code["key"] for code in read_exam(client, exam_id)["variants"]}
     letter = "ABCD".index
     # 101 tutte giuste; 102 domanda 1 doppia (da rivedere); 103 (anonimo) tutte giuste tranne la 4 vuota.
     marks = {101: {q: [letter(key[101][q])] for q in range(4)}, 102: {0: [0, 1]}, 103: {q: [letter(key[103][q])] for q in range(3)}}
-    scan_id = client.post(f"/exams/{exam_id}/scans", content=scan(pdf.content, layout, marks, angle=0.3), headers=HEADERS).json()["id"]
+    scan_id = client.post(f"/exams/{exam_id}/scans", content=scan(pdf, layout, marks, angle=0.3), headers=HEADERS).json()["id"]
     assert wait_scan(client, scan_id)["status"] == "done"
 
     # Senza tabella collegata al compito non si registra.
     gql(client, "mutation($input: UpdateExamInput!) { updateExam(input: $input) { errors { code } } }",
         input={"id": exam_id, "title": "Scritto", "pointsCorrect": "2", "pointsWrong": "-0,5", "pointsBlank": "0", "tableId": None})
-    assert "Collegare una tabella" in client.post("/graphql", json={"query": RECORD_PREVIEW, "variables": {"id": scan_id}}).json()["errors"][0]["message"]
+    assert "Collegare una tabella" in client.post("/graphql", json={"query": RECORD_PREVIEW, "variables": {"id": exam_id}}).json()["errors"][0]["message"]
     gql(client, "mutation($input: UpdateExamInput!) { updateExam(input: $input) { errors { code } } }",
         input={"id": exam_id, "title": "Scritto", "pointsCorrect": "2", "pointsWrong": "-0,5", "pointsBlank": "0", "tableId": table_id})
 
-    preview = gql(client, RECORD_PREVIEW, id=scan_id)["scanRecordPreview"]
+    preview = gql(client, RECORD_PREVIEW, id=exam_id)["examRecordPreview"]
     assert [(c["field"], c["newName"]) for c in preview["columns"]] == [
         ("CODE", "Codice"), ("ANSWERS", "Risposte"), ("KEY", "Risposte attese"), ("SCORE", "Punteggio"),
         ("CORRECT", "Esatte"), ("WRONG", "Sbagliate"), ("BLANK", "Vuote")]
@@ -253,15 +287,15 @@ def test_record_scan_results(users):
     saved = next(sheet for sheet in gql(client, "query($id: ID!) { examScan(id: $id) { sheets { code studentMatch newStudent { matricola lastName firstName } } } }",
                                         id=scan_id)["examScan"]["sheets"] if sheet["code"] == 103)
     assert saved == {"code": 103, "studentMatch": "new", "newStudent": {"matricola": "998", "lastName": "Neri", "firstName": "Ugo"}}
-    entries = {entry["code"]: entry for entry in gql(client, RECORD_PREVIEW, id=scan_id)["scanRecordPreview"]["entries"]}
+    entries = {entry["code"]: entry for entry in gql(client, RECORD_PREVIEW, id=exam_id)["examRecordPreview"]["entries"]}
     assert entries[103]["rowId"] is None
     assert (entries[103]["matricola"], entries[103]["lastName"], entries[103]["firstName"]) == ("998", "Neri", "Ugo")
     new_values = {item["field"]: item["value"] for item in entries[103]["values"]}
     assert (new_values["SCORE"], new_values["CORRECT"], new_values["BLANK"], new_values["ANSWERS"][3]) == ("6", "3", "1", "-")
 
     columns = [{"field": c["field"], "newName": c["newName"]} for c in preview["columns"] if c["field"] != "WRONG"]
-    student = {"sheetId": sheets[103]["id"], "matricola": "999", "lastName": "Neri", "firstName": "Ugo"}
-    summary = gql(client, RECORD, input={"scanId": scan_id, "columns": columns, "newStudents": [student]})["recordScanResults"]
+    student = {"submissionId": sheets[103]["submissionId"], "matricola": "999", "lastName": "Neri", "firstName": "Ugo"}
+    summary = gql(client, RECORD, input={"examId": exam_id, "columns": columns, "newStudents": [student]})["recordExamResults"]
     assert not summary["errors"], summary
     assert summary["summary"] == {"written": 12, "overwritten": 0, "kept": 0, "addedStudents": 1, "createdColumns": 6, "skipped": 1}
 
@@ -284,8 +318,8 @@ def test_record_scan_results(users):
     gql(client, "mutation($c: ID!) { updateColumn(input: {columnId: $c, kind: TEXT}) { errors { code } } }", c=named["Risposte"]["id"])
     # E una colonna voto accoglie i conteggi come una colonna numero.
     gql(client, "mutation($c: ID!) { updateColumn(input: {columnId: $c, kind: GRADE}) { errors { code } } }", c=named["Esatte"]["id"])
-    again = gql(client, RECORD_PREVIEW, id=scan_id)["scanRecordPreview"]
-    # Lo studente aggiunto non si ripropone come nuovo: il foglio è collegato alla sua riga.
+    again = gql(client, RECORD_PREVIEW, id=exam_id)["examRecordPreview"]
+    # Lo studente aggiunto non si ripropone come nuovo: l'elaborato è collegato alla sua riga.
     assert next(entry for entry in again["entries"] if entry["code"] == 103)["rowId"] == rows["Neri"]["id"]
     assert {c["field"]: c["columnId"] for c in again["columns"] if c["columnId"]} == {
         field: named[name]["id"] for field, name in (("CODE", "Codice"), ("ANSWERS", "Risposte"), ("KEY", "Risposte attese"),
@@ -293,9 +327,9 @@ def test_record_scan_results(users):
     statuses = {(entry["code"], item["field"]): (item["status"], item["current"]) for entry in again["entries"] for item in entry["values"]}
     assert statuses[(101, "SCORE")] == ("different", "7,5") and statuses[(101, "CODE")] == ("same", "101")
     columns = [{"field": c["field"], "columnId": c["columnId"]} for c in again["columns"] if c["columnId"]]
-    kept = gql(client, RECORD, input={"scanId": scan_id, "columns": columns})["recordScanResults"]["summary"]
+    kept = gql(client, RECORD, input={"examId": exam_id, "columns": columns})["recordExamResults"]["summary"]
     assert (kept["written"], kept["kept"]) == (0, 1)
-    over = gql(client, RECORD, input={"scanId": scan_id, "columns": columns, "overwrite": True})["recordScanResults"]["summary"]
+    over = gql(client, RECORD, input={"examId": exam_id, "columns": columns, "overwrite": True})["recordExamResults"]["summary"]
     assert (over["written"], over["overwritten"]) == (1, 1)
 
     # La tabella non dipende dal compito: eliminandolo i valori restano.
@@ -313,11 +347,10 @@ def test_student_update_from_sheet(users):
     table_id = gql(client, "query($id: ID!) { courseTables(courseId: $id) { id } }", id=course_id)["courseTables"][0]["id"]
     row_id = gql(client, "mutation($input: AddStudentInput!) { addStudent(input: $input) { row { id } errors { code } } }",
                  input={"tableId": table_id, "lastName": "Verdi", "firstName": "Anna"})["addStudent"]["row"]["id"]
-    pdf = client.get(f"/exams/{exam_id}/pdf")
-    store = Store(client.app.state.store.database, client.portal.call(session_user, client, owner))
-    layout = client.portal.call(store.latest_exam_print, exam_id)
-    scan_id = client.post(f"/exams/{exam_id}/scans", content=scan(pdf.content, layout, {}, angle=0.2), headers=HEADERS).json()["id"]
-    sheet_id = next(sheet["id"] for sheet in wait_scan(client, scan_id)["sheets"] if sheet["code"] == 103)
+    pdf, layout = final_print(client, exam_id)
+    scan_id = client.post(f"/exams/{exam_id}/scans", content=scan(pdf, layout, {}, angle=0.2), headers=HEADERS).json()["id"]
+    sheet = next(sheet for sheet in wait_scan(client, scan_id)["sheets"] if sheet["code"] == 103)
+    sheet_id, submission_id = sheet["id"], sheet["submissionId"]
 
     confirm = ("mutation($input: ConfirmScanSheetInput!) { confirmScanSheet(input: $input) {"
                " scan { sheets { id studentMatch studentUpdate { matricola lastName firstName } } } errors { field code message } } }")
@@ -327,20 +360,20 @@ def test_student_update_from_sheet(users):
     sheet = next(item for item in saved["confirmScanSheet"]["scan"]["sheets"] if item["id"] == sheet_id)
     assert sheet == {"id": sheet_id, "studentMatch": "manual", "studentUpdate": {"matricola": "300", "lastName": "Verdi", "firstName": "Anna Maria"}}
 
-    preview = gql(client, "query($id: ID!) { scanRecordPreview(scanId: $id) { columns { field newName } entries { sheetId studentChanges { field current value } } } }",
-                  id=scan_id)["scanRecordPreview"]
-    changes = next(entry["studentChanges"] for entry in preview["entries"] if entry["sheetId"] == sheet_id)
+    preview = gql(client, "query($id: ID!) { examRecordPreview(examId: $id) { columns { field newName } entries { submissionId studentChanges { field current value } } } }",
+                  id=exam_id)["examRecordPreview"]
+    changes = next(entry["studentChanges"] for entry in preview["entries"] if entry["submissionId"] == submission_id)
     assert changes == [{"field": "matricola", "current": None, "value": "300"}, {"field": "firstName", "current": "Anna", "value": "Anna Maria"}]
     columns = [{"field": "CODE", "newName": "Codice"}]
-    record = "mutation($input: RecordScanResultsInput!) { recordScanResults(input: $input) { summary { updatedStudents } errors { message } } }"
+    record = "mutation($input: RecordExamResultsInput!) { recordExamResults(input: $input) { summary { updatedStudents } errors { message } } }"
     rows = "query($id: ID!) { studentRows(tableId: $id) { id matricola firstName } }"
     # Senza conferma la riga resta invariata.
-    assert gql(client, record, input={"scanId": scan_id, "columns": columns})["recordScanResults"]["summary"]["updatedStudents"] == 0
+    assert gql(client, record, input={"examId": exam_id, "columns": columns})["recordExamResults"]["summary"]["updatedStudents"] == 0
     assert next(row for row in gql(client, rows, id=table_id)["studentRows"] if row["id"] == row_id)["matricola"] is None
     code_column = next(column["id"] for column in gql(client, "query($id: ID!) { tableColumns(tableId: $id) { id name } }", id=table_id)["tableColumns"]
                        if column["name"] == "Codice")
     columns = [{"field": "CODE", "columnId": code_column}]
-    done = gql(client, record, input={"scanId": scan_id, "columns": columns, "updateStudents": [sheet_id]})["recordScanResults"]
+    done = gql(client, record, input={"examId": exam_id, "columns": columns, "updateStudents": [submission_id]})["recordExamResults"]
     assert not done["errors"], done
     assert done["summary"]["updatedStudents"] == 1
     assert next(row for row in gql(client, rows, id=table_id)["studentRows"] if row["id"] == row_id) == {"id": row_id, "matricola": "300", "firstName": "Anna Maria"}

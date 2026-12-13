@@ -184,7 +184,7 @@ function CoursePage({ courseId }: { courseId: string }) {
         ? <p className="muted-text">Nessun compito. Un compito raccoglie esercizi del corso o dell'archivio e genera i codici per i fogli.</p>
         : <ul className="link-list">{exams.items.map(exam => <li key={exam.id}><a href={examHref(courseId, exam.id)}>
             <strong>{exam.title}</strong>
-            <span>{exam.exerciseCount} esercizi · {exam.codeCount} codici · {formatDateTime(exam.updatedAt)}</span><span aria-hidden="true">›</span></a></li>)}</ul>}
+            <span>{exam.exerciseCount} esercizi · {exam.variantCount} varianti · {exam.submissionCount} elaborati · {formatDateTime(exam.updatedAt)}</span><span aria-hidden="true">›</span></a></li>)}</ul>}
     </section>
     <section className="course-section">
       <h2>Esercizi del corso</h2>

@@ -22,12 +22,13 @@ Sono implementati:
 - viste personali con nome: ordine e visibilità delle colonne, ordinamento e filtro delle righe;
 - archivio personale degli esercizi a risposta multipla e a risposta aperta, con varianti, testi Typst, risposta corretta o soluzione, punteggio degli esercizi aperti, ricerca e anteprima;
 - esercizi del corso: proposte di esercizi da cui scegliere per i compiti del corso, accessibili a chi insegna nel corso, con le stesse funzioni dell'archivio personale;
-- preparazione dei compiti a risposta multipla nel corso, con esercizi copiati dall'archivio, schema di punteggio e generazione dei codici compito, personali o anonimi, con chiave di correzione, e stampa in PDF con un foglio per codice;
-- link pubblico, attivabile dal docente, con le risposte giuste di ogni codice compito;
-- compiti con due esercizi a risposta aperta, stampati su un A3 fronte-retro piegato a libretto, con codici facoltativi;
+- preparazione dei compiti a risposta multipla nel corso, con esercizi copiati dall'archivio, schema di punteggio e generazione delle varianti del compito, personali o anonime, ciascuna con un codice e la chiave di correzione, e stampa in PDF con un foglio per variante;
+- elaborati: i compiti degli studenti, con variante, studente, risposte e punti degli esercizi aperti, creati dalla stampa finale, dalla tabella o a mano e riempiti dalla lettura ottica o dall'inserimento a mano;
+- link pubblico, attivabile dal docente, con le risposte giuste di ogni codice;
+- compiti con due esercizi a risposta aperta, stampati su un A3 fronte-retro piegato a libretto, con codici facoltativi (variante unica senza codice);
 - token API personali per l'accesso programmatico a GraphQL, con permessi completi o in sola lettura;
-- registrazione dei risultati della lettura ottica nella tabella del compito (codice, risposte, risposte attese, punteggio, esatte, sbagliate, vuote), con anteprima e conferma dei valori diversi;
-- abbinamento dei fogli dei codici anonimi agli studenti della tabella del compito tramite il riconoscimento di cognome, nome e matricola scritti a mano, con un servizio facoltativo separato;
+- registrazione dei risultati degli elaborati nella tabella del compito (codice, risposte, risposte attese, punteggio, esatte, sbagliate, vuote), con anteprima e conferma dei valori diversi;
+- abbinamento dei fogli delle varianti anonime agli studenti della tabella del compito tramite il riconoscimento di cognome, nome e matricola scritti a mano, con un servizio facoltativo separato;
 - storico delle modifiche e delle eliminazioni nelle tabelle dei corsi, memorizzato nel database e non ancora consultabile dall'interfaccia.
 
 Non sono ancora implementati collegamento account, pannello amministrativo, importazione ed esportazione dei compiti, riepilogo del corso e collegamenti tra tabelle.
@@ -218,16 +219,16 @@ Proposta approvata nelle linee generali, con dettagli da definire durante l'impl
 
 È implementata la preparazione del compito (sezione «Compiti» della pagina del corso):
 
-- il compito ha un titolo, una data facoltativa senza orario, un tempo a disposizione facoltativo in minuti e uno schema di punteggio per risposta giusta, sbagliata e vuota, predefinito 1, 0, 0; i punteggi sono decimali esatti, anche negativi, e restano modificabili dopo la generazione dei codici;
+- il compito ha un titolo, una data facoltativa senza orario, un tempo a disposizione facoltativo in minuti e uno schema di punteggio per risposta giusta, sbagliata e vuota, predefinito 1, 0, 0; i punteggi sono decimali esatti, anche negativi, e restano modificabili dopo la generazione delle varianti;
 - gli esercizi si aggiungono scegliendoli dagli esercizi del corso o dall'archivio personale: il compito usa la versione attuale, che non cambia se l'esercizio d'archivio viene poi modificato o tolto. Un esercizio compare al più una volta per compito. Se esistono versioni più recenti visibili il compito lo segnala; «Versioni» permette di scegliere quale versione usare e «Ritocca» crea una versione modificata soltanto per il compito, senza cambiare l'archivio;
 - gli esercizi del compito hanno un ordine di riferimento, modificabile, e si possono rimuovere senza toccare l'archivio;
 - per ogni esercizio si può scegliere «risposte in ordine fisso»: le risposte non vengono permutate, per esempio quando l'ultima è «nessuna delle precedenti»;
-- i codici compito sono numeri progressivi per compito a partire da 101; nuove generazioni proseguono la numerazione;
-- per ogni codice vengono scelti casualmente l'ordine degli esercizi, la variante di ciascun esercizio e la permutazione delle risposte. Le varianti sono distribuite in modo bilanciato tra i codici di una stessa generazione;
-- i codici personali si generano per gli studenti della tabella collegata al compito (deciso il 12 dicembre 2026: non si sceglie più la tabella alla generazione; senza tabella collegata i codici personali sono disabilitati e la pagina suggerisce di collegarla, mentre quelli anonimi restano disponibili), uno per riga, copiando matricola, cognome e nome. Gli studenti senza matricola ricevono comunque un codice, con un avviso; quelli che hanno già un codice nel compito vengono saltati, così si possono aggiungere studenti iscritti in seguito. I codici anonimi si generano in numero scelto, fino a 500 per volta;
-- la pagina del compito mostra per ogni codice lo studente, la chiave di correzione (le lettere corrette nell'ordine del foglio) e la composizione;
-- con codici generati gli esercizi del compito non si possono aggiungere, togliere o riordinare, né si può cambiare l'ordine fisso delle risposte: occorre prima eliminare tutti i codici, con conferma;
-- deciso e implementato il 12 dicembre 2026, per correggere un errore scoperto dopo la prova (per esempio la risposta giusta segnata male in una variante): anche con codici generati «Ritocca» e «Versioni» restano disponibili, purché la nuova versione abbia lo stesso tipo, lo stesso numero di varianti e lo stesso numero di risposte in ogni variante. Possono cambiare titolo, testi, risposte, risposta giusta, soluzioni e punteggio degli esercizi aperti. I codici conservano soltanto variante e ordine delle risposte, mentre chiave, punteggi delle scansioni, link pubblico e foglio con il QR si ricavano dalla versione in uso, e quindi seguono la correzione. L'interfaccia avvisa e chiede conferma: i fogli già stampati o consegnati non cambiano e, ristampando, i fogli nuovi sono diversi. La griglia delle risposte del foglio A4 precede i testi, quindi le coordinate registrate per la lettura ottica non dipendono dai testi.
+- le varianti del compito (vedi «Varianti ed elaborati», implementata il 13 dicembre 2026) hanno codici numerici a partire da 101; le nuove varianti prendono i codici liberi più bassi, compresi quelli di varianti inutilizzate eliminate;
+- per ogni variante vengono scelti casualmente l'ordine degli esercizi, la variante di ciascun esercizio e la permutazione delle risposte. Le varianti degli esercizi sono distribuite in modo bilanciato tra le varianti del compito di una stessa generazione;
+- le varianti personali si generano per gli studenti della tabella collegata al compito (deciso il 12 dicembre 2026: non si sceglie più la tabella alla generazione; senza tabella collegata le varianti personali sono disabilitate e la pagina suggerisce di collegarla, mentre quelle anonime restano disponibili), una per riga, copiando matricola, cognome e nome. Gli studenti senza matricola ricevono comunque una variante, con un avviso; quelli che ne hanno già una nel compito vengono saltati, così si possono aggiungere studenti iscritti in seguito. Le varianti anonime si generano in numero scelto, fino a 500 per volta;
+- la pagina del compito mostra quante varianti ci sono e quante sono inutilizzate; su richiesta, l'elenco con studente previsto, chiave di correzione (le lettere corrette nell'ordine del foglio), composizione e stato;
+- con varianti in uso (con elaborati) gli esercizi del compito non si possono aggiungere, togliere o riordinare, né si può cambiare l'ordine fisso delle risposte; se le varianti sono tutte inutilizzate queste modifiche sono ammesse, previa conferma, ed eliminano le varianti, da generare di nuovo;
+- deciso e implementato il 12 dicembre 2026, per correggere un errore scoperto dopo la prova (per esempio la risposta giusta segnata male in una variante): anche con varianti in uso «Ritocca» e «Versioni» restano disponibili, purché la nuova versione abbia lo stesso tipo, lo stesso numero di varianti e lo stesso numero di risposte in ogni variante. Possono cambiare titolo, testi, risposte, risposta giusta, soluzioni e punteggio degli esercizi aperti. Le varianti del compito conservano soltanto variante dell'esercizio e ordine delle risposte, mentre chiave, punteggi degli elaborati, link pubblico e foglio con il QR si ricavano dalla versione in uso, e quindi seguono la correzione. L'interfaccia avvisa e chiede conferma: i fogli già stampati o consegnati non cambiano e, ristampando, i fogli nuovi sono diversi. La griglia delle risposte del foglio A4 precede i testi, quindi le coordinate registrate per la lettura ottica non dipendono dai testi.
 
 Deciso e implementato l'11 dicembre 2026 (migrazione `0018`): il docente può attivare dalla pagina del compito, sezione «Risposte per gli studenti», un **link pubblico con le risposte giuste**:
 
@@ -235,11 +236,11 @@ Deciso e implementato l'11 dicembre 2026 (migrazione `0018`): il docente può at
 - chi apre il link, anche senza login, inserisce un codice compito e vede le lettere giuste nell'ordine del foglio, numerate come le domande stampate; gli esercizi aperti non compaiono. La pagina mostra corso, anno accademico, titolo e data del compito, ma non testi, punteggi o dati degli studenti, neanche per i codici personali;
 - deciso il 12 dicembre 2026 (migrazione `0019`): il link si crea («Crea link») disattivato e il suo codice non cambia attivandolo o disattivandolo, così il flusso tipico è creare il link, stampare il foglio con il QR, svolgere la prova, attivare il link e mostrare il QR. Un link disattivato risponde come un link inesistente. «Elimina link» toglie il codice: il vecchio indirizzo e il QR stampato non funzionano più, e si può creare un nuovo link con un codice diverso. Il codice del link è conservato in chiaro, perché il docente deve poterlo rivedere, dettare e stampare; è responsabilità del docente attivarlo soltanto a prova conclusa;
 - «Scarica QR (PDF)», disponibile anche con il link disattivato, produce un solo foglio A4: corso, anno, titolo e data del compito, un codice QR grande con l'indirizzo da digitare (senza `https://`) e le istruzioni, e sotto, più in piccolo, l'elenco codice compito → risposte giuste, con le lettere a gruppi di cinque, senza nomi degli studenti. Il QR è il più grande possibile mantenendo l'elenco leggibile; nella stessa pagina stanno 300 codici con 20 domande (QR di circa 12 cm) o con 30 domande (circa 9 cm); se l'elenco non sta, il PDF è rifiutato. Il foglio contiene le soluzioni e va mostrato soltanto a prova conclusa;
-- la sezione compare se il compito ha codici e almeno un esercizio a risposta multipla, oppure se il link esiste.
+- la sezione compare se il compito ha varianti con codice e almeno un esercizio a risposta multipla, oppure se il link esiste.
 
-È implementata la stampa («Scarica PDF» nella pagina del compito), con un unico PDF per tutti i codici:
+È implementata la stampa («Scarica PDF» nella pagina del compito), con un unico PDF per tutte le varianti (o soltanto le inutilizzate, con «Solo inutilizzate»):
 
-- ogni codice occupa **un solo foglio A4, stampato solo fronte**, per risparmiare carta: intestazione, griglia delle risposte e domande stanno nella stessa facciata;
+- ogni variante occupa **un solo foglio A4, stampato solo fronte**, per risparmiare carta: intestazione, griglia delle risposte e domande stanno nella stessa facciata;
 - in alto corso, anno accademico, data facoltativa del compito e titolo; sotto, cognome, nome e matricola, già stampati nei compiti personali e da compilare a mano in quelli anonimi;
 - a destra il codice in chiaro e, sotto, lo stesso codice in caselle già annerite, una colonna per cifra con le caselle da 0 a 9;
 - prima della griglia delle risposte sono stampati il tempo a disposizione, se indicato, e i punteggi, nella forma «Risposta giusta 2 punti, sbagliata 0 punti, vuota 1 punto»;
@@ -247,8 +248,8 @@ Deciso e implementato l'11 dicembre 2026 (migrazione `0018`): il docente può at
 - segue l'intestazione facoltativa del compito, un testo Typst modificabile nelle impostazioni, per esempio con le istruzioni;
 - le domande seguono su due colonne, nell'ordine del codice, separate da una riga orizzontale, con le risposte etichettate A, B, C… nell'ordine permutato. Un esercizio non viene diviso tra le colonne, salvo che sia più alto di una colonna;
 - per i compiti A3 nel formato «A3 già imposto», la casella «Retro capovolto» ruota di 180° il retro di ogni foglio, per le stampanti che lo stampano capovolto qualunque lato di rilegatura si scelga (come il server di stampa del dipartimento). Il browser ricorda la scelta. Vale anche per «Scarica Typst»;
-- «Scarica Typst» scarica il sorgente dello stesso PDF in un file ZIP, da modificare e compilare con Typst (`typst compile main.typ`); per la lettura ottica valgono le posizioni delle caselle dell'ultimo PDF scaricato da Gradient, quindi i fogli stampati da un sorgente modificato possono non essere leggibili;
-- se il compito di almeno un codice non sta nel foglio, il PDF non viene prodotto e il messaggio elenca i codici interessati; gli errori Typst indicano esercizio, variante e campo, oppure l'intestazione.
+- «Scarica Typst» scarica il sorgente dello stesso PDF in un file ZIP, da modificare e compilare con Typst (`typst compile main.typ`); per la lettura ottica valgono le posizioni delle caselle registrate nelle varianti dall'ultimo PDF scaricato da Gradient, quindi i fogli stampati da un sorgente modificato possono non essere leggibili;
+- se il compito di almeno una variante non sta nel foglio, il PDF non viene prodotto e il messaggio elenca i codici interessati; gli errori Typst indicano esercizio, variante e campo, oppure l'intestazione.
 
 Il modello di stampa descritto sopra è quello «A4 risposta multipla». Ogni compito sceglie il proprio modello di stampa nelle impostazioni; i modelli non sono ancora personalizzabili.
 
@@ -268,13 +269,13 @@ Il modello **A3 due esercizi aperti** stampa per ogni codice un A3 fronte-retro 
 - pagina 2: «Esercizio 1», con il punteggio se indicato (per esempio «Esercizio 1 (8 punti)»), e il testo; lo svolgimento prosegue nella pagina 3;
 - pagina 4: «Esercizio 2» con punteggio e testo; lo svolgimento prosegue nella pagina 1;
 - ogni pagina riporta in basso il codice, se c'è, e il numero di pagina;
-- i codici sono facoltativi: con i codici, personali o anonimi come per la risposta multipla, si stampa un libretto per codice; senza codici si stampa un solo libretto uguale per tutti, con la prima variante di ogni esercizio;
+- i codici sono facoltativi: con le varianti con codice, personali o anonime come per la risposta multipla, si stampa un libretto per variante; senza codici si stampa un solo libretto uguale per tutti, con la prima variante di ogni esercizio: la prima stampa crea la variante unica senza codice, i cui elaborati si creano dalla tabella o a mano;
 - alla stampa si sceglie il formato: **A3 già imposto**, due pagine A3 orizzontali per codice (fronte con le pagine 4 e 1, retro con le pagine 2 e 3, da stampare fronte-retro sul lato corto), oppure **quattro pagine A4 in ordine**, lasciando l'impaginazione a libretto alla stampante;
 - se un testo non sta nella sua pagina il PDF non viene prodotto e il messaggio indica la pagina.
 
 Restano rinviati un modello A3 più generale (da uno a quattro esercizi, eventualmente misti), la stampa delle soluzioni per il docente e la stampa di compiti misti.
 
-Se si cambia la tabella collegata dopo aver generato codici personali (deciso il 12 dicembre 2026), le impostazioni lo segnalano ma lo consentono: i codici già generati restano con i dati copiati e i nuovi sono per gli studenti della nuova tabella che non ne hanno uno. Il termine «tabella» resta anche per le tabelle collegate ai compiti: «valutazione» sarebbe meno chiaro per tabelle senza voti, come gli iscritti. Resta da definire per i passi successivi l'eventuale posizione fissa di singoli esercizi nel foglio.
+Se si cambia la tabella collegata dopo aver generato varianti personali (deciso il 12 dicembre 2026), le impostazioni lo segnalano ma lo consentono: le varianti già generate restano con i dati copiati e le nuove sono per gli studenti della nuova tabella che non ne hanno una. Il termine «tabella» resta anche per le tabelle collegate ai compiti: «valutazione» sarebbe meno chiaro per tabelle senza voti, come gli iscritti. Resta da definire per i passi successivi l'eventuale posizione fissa di singoli esercizi nel foglio.
 
 ### Revisioni degli esercizi e contenitori
 
@@ -335,30 +336,143 @@ Correzione con caselle complementari, attivabile per ogni compito con un'opzione
 
 Verificato su 10 fogli compilati a mano e scansionati (Xerox VersaLink, 200 dpi a colori): tutte le letture corrette, compresi correzioni, annullamenti e segni deboli mandati in revisione. Quei fogli avevano i segni a 5 mm dal bordo, in parte tagliati dalla stampante: per questo i segni sono stati spostati a 7 mm.
 
-A ogni stampa («Scarica PDF») Gradient memorizza nel compito le coordinate delle caselle di ogni codice, ricavate dalla stessa compilazione del PDF: la posizione della griglia dipende dal compito (titolo, tempo, istruzioni) e dal modello di stampa, e cambiare un'impostazione dopo la stampa la sposterebbe rispetto alla carta. Per ora la lettura usa l'ultima stampa, assumendo che i fogli scansionati provengano da quella; le stampe precedenti restano memorizzate per un uso futuro. Il riconoscimento automatico della stampa confrontando le caselle trovate con quelle previste è stato provato e scartato: con una griglia periodica una stampa sbagliata può coincidere spostata di una riga. Eliminare i codici elimina anche le stampe, che si riferiscono a fogli non più correggibili. La scansione consigliata è a 300 dpi in scala di grigi, con il foglio intero.
+A ogni stampa («Scarica PDF») Gradient memorizza in ogni variante stampata le coordinate delle sue caselle, ricavate dalla stessa compilazione del PDF: la posizione della griglia dipende dal compito (titolo, tempo, istruzioni) e dal modello di stampa, e cambiare un'impostazione dopo la stampa la sposterebbe rispetto alla carta. La lettura usa le coordinate dell'ultima stampa di ogni variante. Con la migrazione `0026` le stampe non si conservano più a parte: una variante inutilizzata prende le coordinate di ogni nuova stampa, una variante in uso si ristampa soltanto se le coordinate restano le stesse (altrimenti la stampa è rifiutata, per proteggere i fogli già distribuiti). Il riconoscimento automatico della stampa confrontando le caselle trovate con quelle previste è stato provato e scartato: con una griglia periodica una stampa sbagliata può coincidere spostata di una riga. La scansione consigliata è a 300 dpi in scala di grigi, con il foglio intero.
 
 È implementata la lettura dall'interfaccia (sezione «Lettura ottica» della pagina del compito):
 
-- si carica il PDF della scansione (fino a 200 MB e 1000 pagine); l'elaborazione avviene in background, una scansione alla volta, con l'avanzamento visibile, e usa le posizioni delle caselle dell'ultima stampa;
-- per ogni pagina la scansione mostra codice, studente (nei compiti personali), risposte, chiave e punteggio secondo lo schema del compito; le risposte sono colorate in giuste, sbagliate e da rivedere. Lo stato è «letto», «da rivedere», «rivisto» o «illeggibile» (segni o codice non trovati). Deciso il 12 dicembre 2026, per chi usa la pagina la revisione è una sola: «da rivedere» comprende sia le risposte incerte (risposte multiple o incerte, caselle che non coincidono bene con la stampa, codice letto in più pagine) sia, nei codici anonimi con una tabella collegata, lo studente da confermare o da scegliere, con un solo filtro «Da rivedere». Nella riga aperta un testo spiega che cosa controllare (le risposte, il nome) o, se non serve, che si possono comunque correggere, e che la tabella cambia soltanto con «Registra nella tabella»; un solo pulsante «Conferma» salva insieme risposte e studente (`confirmScanSheet`, in un'unica transazione) e chiude la riga, «Chiudi» la chiude senza salvare;
+- si carica il PDF della scansione (fino a 200 MB e 1000 pagine); l'elaborazione avviene in background, una scansione alla volta, con l'avanzamento visibile, e usa le posizioni delle caselle dell'ultima stampa di ogni variante. Ogni foglio letto alimenta l'elaborato senza dati del suo codice (vedi «Varianti ed elaborati»);
+- per ogni pagina la scansione mostra codice, studente, risposte, chiave e punteggio secondo lo schema del compito; le risposte sono colorate in giuste, sbagliate e da rivedere. Lo stato è «letto», «da rivedere», «rivisto» o «illeggibile» (segni o codice non trovati). Deciso il 12 dicembre 2026, per chi usa la pagina la revisione è una sola: «da rivedere» comprende sia le risposte incerte (risposte multiple o incerte, caselle che non coincidono bene con la stampa, codice letto in più pagine) sia, nelle varianti anonime con una tabella collegata, lo studente da confermare o da scegliere, sia il foglio senza elaborato (codice già elaborato, variante inutilizzata, codice sconosciuto), con un solo filtro «Da rivedere». Nella riga aperta un testo spiega che cosa controllare (le risposte, il nome) o, se non serve, che si possono comunque correggere, e che la tabella cambia soltanto con «Registra nella tabella» nella pagina del compito; un solo pulsante «Conferma» salva insieme elaborato del foglio, risposte e studente nell'elaborato (`confirmScanSheet`, in un'unica transazione) e chiude la riga, «Chiudi» la chiude senza salvare;
 - la revisione di un foglio mostra il ritaglio della griglia scansionata e l'annerimento di ogni casella, e permette di confermare o correggere le risposte (una lettera per domanda, «-» per la vuota) oppure di tornare alla lettura ottica. Il punteggio manca finché restano risposte multiple o incerte;
-- il PDF caricato non viene conservato: restano letture, revisioni e ritagli, eliminati insieme alla scansione. Se il server si riavvia durante l'elaborazione, la scansione risulta interrotta e il file va ricaricato.
+- il PDF caricato non viene conservato: restano letture e ritagli, eliminati insieme alla scansione; risposte e studenti confermati restano negli elaborati. Se il server si riavvia durante l'elaborazione, la scansione risulta interrotta e il file va ricaricato.
 
-#### Studenti dei codici anonimi
+#### Studenti delle varianti anonime
 
-Nei codici anonimi lo studente scrive a mano cognome, nome e matricola nell'intestazione. Deciso il 12 dicembre 2026, dopo la prova su fogli reali descritta in [experiments/ocr/README.md](experiments/ocr/README.md):
+Nelle varianti anonime lo studente scrive a mano cognome, nome e matricola nell'intestazione. Deciso il 12 dicembre 2026, dopo la prova su fogli reali descritta in [experiments/ocr/README.md](experiments/ocr/README.md):
 
-- il riconoscimento della scrittura (modello TrOCR) è un servizio facoltativo separato, in un proprio container (`ocr/`): senza servizio configurato Gradient funziona come prima e lo studente dei fogli anonimi si sceglie a mano;
+- il riconoscimento della scrittura (modello TrOCR) è un servizio facoltativo separato, in un proprio container (`ocr/`): senza servizio configurato Gradient funziona come prima e lo studente degli elaborati anonimi si sceglie a mano;
 - i candidati sono gli studenti della tabella collegata al compito, al momento del caricamento della scansione. Per ogni campo il servizio valuta quanto ciascun valore della tabella, tra i più vicini alla lettura, è compatibile con la scrittura; un campo che non corrisponde costa una penalità fissa, così una matricola scritta male o assente dalla tabella non impedisce l'abbinamento tramite cognome e nome;
-- il foglio si abbina automaticamente allo studente migliore se lo scarto dal secondo è ampio e nessun altro foglio della stessa scansione indica lo stesso studente con una corrispondenza simile (se un foglio lo supera nettamente, resta abbinato quello); altrimenti la proposta va confermata (il foglio è «da rivedere»). Uno studente assente dalla tabella finisce quindi in revisione;
+- l'elaborato del foglio si abbina automaticamente allo studente migliore se lo scarto dal secondo è ampio e nessun altro foglio del compito indica lo stesso studente con una corrispondenza simile (se un foglio lo supera nettamente, resta abbinato quello); altrimenti la proposta va confermata (il foglio è «da rivedere»). Uno studente assente dalla tabella finisce quindi in revisione;
 - la revisione mostra l'intestazione scansionata, la lettura e lo studente proposto; si può confermare, scegliere un altro studente della tabella o nessuno, e tornare alla proposta. Gli studenti scelti a mano non vengono proposti per altri fogli, che si riabbinano;
-- i fogli dei codici personali non passano dal riconoscimento: lo studente è quello del codice.
+- i fogli delle varianti personali non passano dal riconoscimento: lo studente è quello previsto, e un foglio personale usato da un altro studente si corregge a mano nell'elaborato.
 
-Su due scansioni reali (77 fogli, tabella di 204 studenti) l'abbinamento automatico non ha prodotto errori; i dettagli sono nel README dell'esperimento. #### Registrazione nella tabella
+Su due scansioni reali (77 fogli, tabella di 204 studenti) l'abbinamento automatico non ha prodotto errori; i dettagli sono nel README dell'esperimento.
 
-Implementata secondo le decisioni in «Compiti a risposta multipla»: «Registra nella tabella» nella pagina della scansione apre l'associazione dei sette dati alle colonne della tabella del compito (nuova colonna con nome proposto, colonna esistente del tipo giusto, oppure «Non registrare») e un'anteprima ricalcolata a ogni scelta: fogli da registrare, celle vuote da scrivere, valori diversi da quelli già presenti (vecchio → nuovo), studenti da aggiungere e fogli esclusi con il motivo (risposte da rivedere, studente da confermare o non scelto, codice non più del compito, foglio illeggibile, stesso studente in più fogli). I valori diversi si sovrascrivono soltanto spuntando la conferma; altrimenti restano quelli della tabella. Gli studenti da aggiungere sono i fogli anonimi segnati come «Nuovo studente» nella scelta dello studente, dove cognome, nome e matricola letti si correggono accanto all'intestazione scansionata e restano salvati sul foglio (segnalando se la matricola è già di uno studente della tabella), e i codici personali il cui studente non è nella tabella (cercato per riga d'origine o matricola), con cognome, nome e matricola letti o del codice, modificabili e da spuntare. La nuova colonna voto del punteggio ha come massimo il numero di domande per il punteggio più alto dello schema (negativi ammessi se lo schema li prevede); i conteggi vanno in colonne numero, senza scala. Per un foglio anonimo abbinato a uno studente della tabella si possono indicare, guardando l'intestazione, dati anagrafici da aggiornare nella riga (deciso il 12 dicembre 2026: tipicamente una matricola mancante, ma anche un cognome o un nome sbagliato; soltanto nei codici anonimi, dove c'è la scrittura da confrontare); restano sul foglio e la registrazione li elenca come vecchio → nuovo, applicandoli alle righe di quelli spuntati (tutti all'inizio); una matricola già di un altro studente della tabella è rifiutata. La registrazione è atomica e passa dall'ORM, quindi entra nello storico; il compito ricorda le colonne usate e le ripropone.
+#### Registrazione nella tabella
 
-Ordine di lavoro concordato: archivio degli esercizi con testi (implementato); preparazione del compito e generazione dei codici (implementato); stampa (implementata); lettura ottica (implementata); registrazione di codice, risposte e punteggio nella tabella (implementata); importazione ed esportazione.
+Implementata secondo le decisioni in «Compiti a risposta multipla» e, dal 13 dicembre 2026, a partire dagli elaborati del compito: «Registra nella tabella» nella sezione «Elaborati» della pagina del compito apre l'associazione dei sette dati alle colonne della tabella del compito (nuova colonna con nome proposto, colonna esistente del tipo giusto, oppure «Non registrare») e un'anteprima ricalcolata a ogni scelta: elaborati con risposte da registrare, celle vuote da scrivere, valori diversi da quelli già presenti (vecchio → nuovo), studenti da aggiungere ed elaborati esclusi con il motivo (risposte da rivedere, studente da confermare o non scelto, stesso studente in più elaborati). Il codice della variante unica è vuoto e non si scrive. I valori diversi si sovrascrivono soltanto spuntando la conferma; altrimenti restano quelli della tabella. Gli studenti da aggiungere sono gli elaborati segnati come «Nuovo studente» nella scelta dello studente, dove cognome, nome e matricola letti si correggono accanto all'intestazione scansionata e restano salvati nell'elaborato (segnalando se la matricola è già di uno studente della tabella), e le varianti personali il cui studente non è nella tabella (cercato per riga d'origine o matricola), con cognome, nome e matricola letti o del codice, modificabili e da spuntare. La nuova colonna voto del punteggio ha come massimo il numero di domande per il punteggio più alto dello schema (negativi ammessi se lo schema li prevede); i conteggi vanno in colonne numero, senza scala. Per un elaborato anonimo abbinato a uno studente della tabella si possono indicare, guardando l'intestazione, dati anagrafici da aggiornare nella riga (deciso il 12 dicembre 2026: tipicamente una matricola mancante, ma anche un cognome o un nome sbagliato; soltanto nelle varianti anonime, dove c'è la scrittura da confrontare); restano nell'elaborato e la registrazione li elenca come vecchio → nuovo, applicandoli alle righe di quelli spuntati (tutti all'inizio); una matricola già di un altro studente della tabella è rifiutata. La registrazione è atomica e passa dall'ORM, quindi entra nello storico; il compito ricorda le colonne usate e le ripropone.
+
+Ordine di lavoro concordato: archivio degli esercizi con testi (implementato); preparazione del compito e generazione dei codici (implementato); stampa (implementata); lettura ottica (implementata); registrazione di codice, risposte e punteggio nella tabella (implementata); varianti ed elaborati (implementati); importazione ed esportazione.
+
+### Varianti ed elaborati
+
+Ristrutturazione decisa e implementata il 13 dicembre 2026 (migrazione `0026`, tabelle `exam_variants` ed `exam_submissions`). Elimina l'associazione con lo studente su due livelli: prima lo studente di un foglio era fissato nel codice personale alla generazione e, per i codici anonimi, nel foglio della scansione. Le scelte di realizzazione non discusse in precedenza sono indicate in «Realizzazione».
+
+#### Variante del compito
+
+La **variante del compito** sostituisce il precedente codice compito ed è la composizione stampata. Per non confonderla con le varianti dei singoli esercizi, nella documentazione e nell'interfaccia si dice sempre «variante del compito» o «variante dell'esercizio». Ha:
+
+- un **codice**: numerico da 101 come i precedenti codici compito, oppure vuoto;
+- la **composizione**: ordine degli esercizi, variante di ciascun esercizio e ordine delle risposte, da cui si ricavano chiave di correzione e punteggi;
+- lo **studente previsto** dei codici personali: i dati copiati e stampati sul foglio, che non cambiano;
+- le **coordinate delle caselle** registrate alla stampa, per la lettura ottica, e la data dell'ultima stampa.
+
+Il **codice vuoto** è ammesso soltanto se il compito ha un'unica variante: esercizi nell'ordine del compito, prima variante di ciascuno, risposte nell'ordine scritto. È il caso dei libretti A3 uguali per tutti, stampati senza codici. Con più varianti ogni variante ha un codice. Un elaborato senza codice non si potrebbe valutare, perché non si saprebbe quali domande sono state date.
+
+Lo stato della variante non si memorizza: si ricava dagli elaborati.
+
+- **inutilizzata**: nessun elaborato. Si ristampa liberamente, aggiornando le coordinate, quindi anche le prove di stampa si possono scansionare. Si elimina senza conseguenze, e il suo codice si può riassegnare in una generazione successiva. Non serve ricordare il codice più alto mai usato: nel database ci sono tutti i codici utili.
+- **in uso**: almeno un elaborato. Non si elimina. Si ristampa, per esempio per un foglio rovinato, soltanto se le coordinate risultano identiche; altrimenti la stampa viene rifiutata spiegando il motivo, perché i fogli nuovi non si potrebbero leggere come quelli vecchi.
+
+Le coordinate si registrano foglio per foglio durante la compilazione Typst. Nel modello A4 sono di fatto uguali per tutte le varianti di un compito, perché la griglia precede i testi e dipende soltanto da dati comuni (titolo, numero di domande e di risposte, cifre del codice). Restano comunque per variante, così sono giuste anche nei casi particolari. Si memorizzano nella variante, e la tabella delle stampe (`exam_prints`) non serve più. La lettura ottica usa le coordinate della variante del codice letto, e non più quelle dell'ultima stampa. Il modello A3 non ha caselle e non registra coordinate.
+
+Fino a quando esistono varianti in uso, gli esercizi del compito non si aggiungono, tolgono o riordinano, e «Ritocca» e «Versioni» ammettono soltanto revisioni con la stessa struttura. Se le varianti sono tutte inutilizzate, come durante le prove di composizione, modificare gli esercizi le elimina, con un avviso, e le lascia rigenerare.
+
+#### Elaborato
+
+L'**elaborato** è il compito di uno studente. Ha:
+
+- un **riferimento alla variante**: più elaborati possono avere la stessa variante, per esempio tutti quelli di un compito a variante unica;
+- lo **studente effettivo**: riga della tabella del compito, studente nuovo o da identificare, con l'origine dell'associazione (dal codice personale, dal riconoscimento della scrittura, scelto a mano);
+- per ogni esercizio le **risposte** (lettere per la risposta multipla) e i **punti**, con la loro fonte (scansione o inserimento a mano).
+
+Un elaborato **senza dati** è un foglio distribuito di cui si attende il ritorno; uno **con dati** è stato consegnato e recuperato.
+
+L'associazione con lo studente esiste soltanto nell'elaborato. Le scansioni sono fonti: il foglio scansionato conserva ritagli, letture, riconoscimento della scrittura e candidati, e la conferma, automatica nei casi sicuri, scrive sull'elaborato. Anche la registrazione nella tabella legge dagli elaborati.
+
+#### Stampa finale e creazione degli elaborati
+
+- La **stampa finale** è una scelta esplicita al momento della stampa. Crea un elaborato senza dati per ogni variante stampata che non ne ha ancora uno: nei codici personali lo studente effettivo iniziale è lo studente previsto, negli anonimi non c'è studente. Così le varianti distribuite diventano subito in uso e non restano cancellabili per errore. Vale anche per varianti aggiunte in seguito, per esempio per studenti iscritti dopo.
+- In un compito a **variante unica** la stampa finale non sa quanti elaborati creare. Gli elaborati si creano a mano, da una scansione, oppure con «crea un elaborato per ogni studente della tabella», eventualmente limitato a una vista con filtro. Per esempio, nell'A3 corretto dai tutor, gli studenti che hanno consegnato il quiz.
+- Il docente può sempre aggiungere elaborati a mano, con studente o senza.
+
+#### Anomalie
+
+- Due elaborati della stessa variante con codice sono un'anomalia, non un errore impedito dal database. Possono essere una seconda scansione dello stesso foglio o una fotocopia data a due studenti. Un foglio scansionato di una variante il cui elaborato ha già dati va in revisione, e si sceglie se è lo stesso foglio (si tiene uno dei due dati) o un altro studente (nuovo elaborato della stessa variante).
+- Più elaborati della variante a codice vuoto sono normali, e si distinguono dallo studente.
+- Lo stesso studente effettivo in due elaborati dello stesso compito è sempre un'anomalia da rivedere.
+- Un foglio scansionato di una variante inutilizzata o di un codice inesistente va in revisione, perché probabilmente il codice è stato letto male. Se lo si conferma, si crea l'elaborato e la variante passa in uso.
+- I dati già presenti in un elaborato non vengono mai sovrascritti automaticamente.
+
+#### Eliminazione
+
+- Gli elaborati **senza dati** si eliminano senza conseguenze, anche tutti insieme: è il caso dei fogli avanzati o degli studenti assenti, fisicamente distrutti. Le loro varianti tornano inutilizzate, quindi cancellabili e riassegnabili.
+- Eliminare un elaborato **con dati** richiede un avviso esplicito sulle risposte e sui punti che si perdono.
+- Le **varianti in uso** non si eliminano: prima vanno eliminati i loro elaborati.
+
+#### Interfaccia
+
+Nella pagina del compito:
+
+- **elenco degli elaborati**, quello principale. Per ognuno: codice della variante, studente previsto ed effettivo, se ha dati, risposte e punti. Permette l'inserimento e la correzione a mano senza scanner:
+  - lo studente effettivo;
+  - le risposte della risposta multipla, trascrivendo i risultati;
+  - i punti degli esercizi aperti, che ammettono i modificatori `+` e `-`, ed eventualmente `L`, secondo le regole dei voti;
+
+  e l'aggiunta di elaborati. Uno studente iscritto che riceve un foglio diverso dal suo è una correzione a mano dello studente effettivo, perché l'assegnazione sbagliata è responsabilità del docente che ha distribuito il foglio. La scrittura sui fogli personali non viene letta, perché nella posizione attesa c'è il nome stampato, magari cancellato e riscritto;
+- **varianti**: si mostra quante sono e quante inutilizzate, con generazione, stampa di prova, stampa finale ed eliminazione delle inutilizzate. L'elenco delle varianti si apre soltanto su richiesta esplicita. Le varianti in uso compaiono attraverso i loro elaborati.
+
+Il CSV degli elaborati sarà definito in seguito.
+
+#### Migrazione
+
+- Ogni codice compito esistente diventa una variante, con composizione, studente previsto e coordinate dell'ultima stampa.
+- Per ogni codice **già stampato** si crea un elaborato, come se quella fosse stata la stampa finale. I codici mai stampati restano varianti inutilizzate.
+- Per ogni foglio delle scansioni già acquisite, risposte confermate e studente vanno nell'elaborato del suo codice; se manca, se ne crea uno.
+- Se più fogli hanno lo stesso codice prevale il più recente (scansione più recente, poi pagina successiva); gli altri restano da rivedere, senza elaborato, con un avviso. Verificato il 13 dicembre 2026 su una copia del database di produzione: nessun codice era stato letto in più fogli; i 220 codici stampati sono diventati varianti con elaborato e i 180 fogli scansionati hanno alimentato i loro elaborati, con le stesse risposte e gli stessi studenti, e l'anteprima della registrazione coincide con i valori già registrati nella tabella, salvo due studenti nuovi non ancora aggiunti.
+- I compiti A3 senza codici non avevano dati da convertire: diventano compiti a variante unica alla prima stampa, che crea la variante senza codice.
+
+#### Realizzazione
+
+Scelte fatte nell'implementazione del 13 dicembre 2026, da confermare con l'uso:
+
+- un foglio scansionato si collega da solo all'elaborato senza dati del suo codice non ancora alimentato da un altro foglio. Altrimenti resta «da rivedere» senza elaborato e la revisione propone: è lo stesso foglio di un elaborato del codice (la nuova lettura sostituisce i dati e i fogli che lo alimentavano diventano **scartati**), è un nuovo elaborato della stessa variante (fotocopia, oppure variante inutilizzata distribuita senza stampa finale), oppure scarta il foglio. Il foglio di un codice sconosciuto si può soltanto scartare;
+- l'elaborato ha le risposte della risposta multipla in un'unica stringa e i punti per esercizio aperto; la fonte è il foglio scansionato collegato, se c'è, altrimenti l'inserimento a mano. I punti ammettono `+`, `-` e `L` ed entro il punteggio massimo dell'esercizio, se indicato; per ora non si registrano nella tabella;
+- «Stampa finale» è una casella accanto a «Scarica PDF»; per i fogli già distribuiti senza stampa finale c'è «Crea gli elaborati delle varianti stampate inutilizzate»;
+- «Uno per ogni studente della tabella» crea gli elaborati della variante unica per tutti gli studenti della tabella che non ne hanno uno, senza filtro della vista; con varianti con codice non è disponibile;
+- lo stesso studente in due elaborati non si può scegliere a mano (è rifiutato se l'altro elaborato lo ha scelto a mano); negli altri casi i due elaborati sono esclusi dalla registrazione nella tabella con il motivo, ma l'elenco degli elaborati non li evidenzia ancora;
+- eliminare un elaborato con dati chiede conferma elencando le conseguenze: risposte e punti persi, fogli scansionati collegati da ricollegare, variante che può tornare inutilizzata, valori già registrati nella tabella che restano.
+
+#### Prospettive e questioni aperte
+
+In prospettiva, non ora: scansione degli elaborati di un compito a variante unica, che si distinguono soltanto dal nome scritto sul foglio; scansione degli esercizi a risposta aperta, con una valutazione proposta da un sistema di AI e confermata dai docenti. La struttura per esercizio dell'elaborato deve poterli accogliere.
+
+Questioni aperte:
+
+- formato del CSV degli elaborati;
+- evidenza delle anomalie (stesso studente in più elaborati, più elaborati della stessa variante con codice) nell'elenco degli elaborati;
+- creazione degli elaborati della variante unica limitata a una vista con filtro;
+- proposta: estendere la registrazione nella tabella ai punti dei singoli esercizi aperti, in colonne voto (oggi i punteggi dei singoli esercizi non si registrano).
+
+#### Correzione affidata ai tutor
+
+I compiti A3 a risposta aperta vengono corretti da tutor che non sono docenti del corso. I tutor per ora non accedono a Gradient: ricevono un CSV con cognome, nome e matricola degli studenti, per esempio quelli che hanno consegnato il quiz già scansionato, cioè con sì in una colonna flag della tabella. Lo restituiscono con i punti degli esercizi, e il docente lo carica. Il CSV restituito può contenere righe di studenti che nella tabella non ci sono, mai visti prima o non iscritti.
+
+Come primo passo il flusso si appoggia alle tabelle, non agli elaborati:
+
+- esportazione in CSV di una vista della tabella: righe del filtro, colonne visibili;
+- caricamento di un CSV in una tabella esistente anche su colonne personalizzate, esistenti o nuove. Ogni valore viene letto secondo il tipo e la configurazione della colonna di destinazione: per i voti i modificatori che la colonna ammette.
+
+I dettagli sono da concordare.
 
 ### Altre proposte sulle colonne
 

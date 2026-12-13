@@ -19,7 +19,7 @@ from gradient.exams import answer_key, copy_of
 from gradient.csv_import import FIELDS, Mapping, preview_csv
 from gradient.recording import FIELD_KINDS, FIELD_NAMES as FIELD_LABELS, ColumnChoice
 from gradient import formulas
-from gradient.services import UNCHANGED, ComputedCell, InputError, sheet_review, sheet_score, sheet_status
+from gradient.services import UNCHANGED, ComputedCell, InputError, link_issue, sheet_review, sheet_status, submission_score
 from gradient.typst_render import TypstRenderError, render_variant
 
 logger = logging.getLogger(__name__)
@@ -805,7 +805,7 @@ async def preview_variant(variant: ExerciseVariantInput) -> TypstPreview:
 
 
 @strawberry.type
-class ExamVariant:
+class ExamExerciseVariant:
     text: str
     options: list[str]
     correct: int | None = strawberry.field(description="Indice della risposta corretta nell'ordine scritto, da 0; null negli esercizi aperti.")
@@ -823,7 +823,7 @@ class ExamExercise:
     kind: ExerciseKind
     points: str | None
     fixed_options: bool = strawberry.field(description="Risposte stampate nell'ordine scritto, senza permutazione.")
-    variants: list[ExamVariant]
+    variants: list[ExamExerciseVariant]
 
 
 @strawberry.type
@@ -834,15 +834,67 @@ class ExamSheetItem:
 
 
 @strawberry.type
-class ExamCode:
-    id: strawberry.ID
-    code: int
-    personal: bool
+class ScanStudent:
+    row_id: strawberry.ID
     matricola: str | None
+    last_name: str
+    first_name: str
+
+
+@strawberry.type(description="Studente nuovo di un elaborato, con i dati corretti a mano.")
+class ScanNewStudent:
+    matricola: str | None
+    last_name: str
+    first_name: str
+
+
+@strawberry.input
+class ScanNewStudentDataInput:
+    matricola: str | None = None
+    last_name: str = ""
+    first_name: str = ""
+
+
+@strawberry.type(description="Variante del compito: composizione stampata, con un codice (vuoto soltanto se è l'unica).")
+class ExamVariant:
+    id: strawberry.ID
+    code: int | None
+    personal: bool
+    matricola: str | None = strawberry.field(description="Studente previsto dei codici personali, come stampato.")
     first_name: str | None
     last_name: str | None
     layout: list[ExamSheetItem] = strawberry.field(description="Composizione del foglio, una voce per posizione.")
     key: str = strawberry.field(description="Lettere corrette nell'ordine del foglio.")
+    printed_at: datetime | None = strawberry.field(description="Ultima stampa; null se mai stampata.")
+    in_use: bool = strawberry.field(description="Ha elaborati: non si elimina e si ristampa soltanto con le caselle nella stessa posizione.")
+
+
+@strawberry.type
+class ExamSubmissionPoints:
+    exercise_id: strawberry.ID
+    value: str
+
+
+@strawberry.type(description="Elaborato: il compito di uno studente, con la sua variante.")
+class ExamSubmission:
+    id: strawberry.ID
+    variant_id: strawberry.ID
+    code: int | None
+    personal: bool = strawberry.field(description="Variante personale: lo studente previsto è stampato sul foglio.")
+    student: ScanStudent | None = strawberry.field(description="Studente effettivo della tabella.")
+    student_match: str | None = strawberry.field(description="personal (studente previsto), auto (riconosciuto), review (proposta da confermare), manual (scelto a mano), new (studente nuovo); null da identificare.")
+    new_student: ScanNewStudent | None = strawberry.field(description="Dati corretti a mano dello studente nuovo (studentMatch new).")
+    student_update: ScanNewStudent | None = strawberry.field(description="Dati anagrafici da aggiornare nella tabella per lo studente.")
+    answers: str | None = strawberry.field(description="Risposte confermate della risposta multipla; null senza dati.")
+    key: str | None
+    score: str | None = strawberry.field(description="Punteggio della risposta multipla secondo lo schema del compito.")
+    points: list[ExamSubmissionPoints] = strawberry.field(description="Punti degli esercizi aperti.")
+    has_data: bool
+    sheet_id: strawberry.ID | None = strawberry.field(description="Foglio scansionato che alimenta l'elaborato.")
+    scan_id: strawberry.ID | None
+    page: int | None
+    created_at: datetime
+    updated_at: datetime
 
 
 @strawberry.type
@@ -864,7 +916,8 @@ class Exam:
     created_at: datetime
     updated_at: datetime
     exercises: list[ExamExercise]
-    codes: list[ExamCode]
+    variants: list[ExamVariant]
+    submissions: list[ExamSubmission]
 
 
 @strawberry.type
@@ -873,7 +926,8 @@ class ExamSummary:
     title: str
     updated_at: datetime
     exercise_count: int
-    code_count: int
+    variant_count: int
+    submission_count: int
 
 
 @strawberry.type
@@ -883,10 +937,17 @@ class ExamResult:
 
 
 @strawberry.type
-class GenerateExamCodesResult:
+class GenerateExamVariantsResult:
     exam: Exam | None = None
     created_count: int = 0
     warnings: list[str] = strawberry.field(default_factory=list)
+    errors: list[FieldError] = strawberry.field(default_factory=list)
+
+
+@strawberry.type
+class CreateSubmissionsResult:
+    exam: Exam | None = None
+    created_count: int = 0
     errors: list[FieldError] = strawberry.field(default_factory=list)
 
 
@@ -941,10 +1002,49 @@ class ReorderExamExercisesInput:
 
 
 @strawberry.input
-class GenerateExamCodesInput:
+class GenerateExamVariantsInput:
     exam_id: strawberry.ID
-    personal: bool = strawberry.field(default=False, description="Compiti personali per gli studenti della tabella collegata al compito.")
-    count: int | None = strawberry.field(default=None, description="Numero di compiti anonimi.")
+    personal: bool = strawberry.field(default=False, description="Varianti personali per gli studenti della tabella collegata al compito.")
+    count: int | None = strawberry.field(default=None, description="Numero di varianti anonime.")
+
+
+@strawberry.input
+class StudentChoiceInput:
+    row_id: strawberry.ID | None = strawberry.field(default=None, description="Studente della tabella del compito; null per nessuno.")
+    automatic: bool = strawberry.field(default=False, description="Torna allo studente previsto (codici personali) o alla proposta del riconoscimento; ignora rowId.")
+    new: bool = strawberry.field(default=False, description="Studente assente dalla tabella, da aggiungere quando si registrano i risultati.")
+    update: ScanNewStudentDataInput | None = strawberry.field(default=strawberry.UNSET, description="Con rowId: dati anagrafici da aggiornare nella tabella; null per toglierli, assente per lasciarli.")
+    new_student: ScanNewStudentDataInput | None = strawberry.field(default=None, description="Con new: matricola, cognome e nome corretti.")
+
+
+@strawberry.input
+class ExamSubmissionPointsInput:
+    exercise_id: strawberry.ID
+    value: str = strawberry.field(description="Voto, anche con +, - o L; vuoto per togliere i punti.")
+
+
+@strawberry.input
+class UpdateExamSubmissionInput:
+    id: strawberry.ID
+    student: StudentChoiceInput | None = strawberry.field(default=None, description="Assente per lasciarlo invariato.")
+    answers: str | None = strawberry.field(default=strawberry.UNSET, description="Una lettera per domanda, '-' per la vuota; null le toglie, assente le lascia.")
+    points: list[ExamSubmissionPointsInput] | None = strawberry.field(default=None, description="Punti degli esercizi indicati; gli altri restano.")
+
+
+@strawberry.input
+class DeleteExamSubmissionsInput:
+    exam_id: strawberry.ID
+    submission_ids: list[strawberry.ID]
+    with_data: bool = strawberry.field(default=False, description="Conferma l'eliminazione di elaborati con risposte o punti.")
+
+
+def student_choice(choice):
+    """Tupla per Store.apply_submission_student."""
+    data = choice.new_student
+    return (str(choice.row_id) if choice.row_id else None, choice.automatic, choice.new,
+            {"matricola": data.matricola, "last_name": data.last_name, "first_name": data.first_name} if data else None,
+            UNCHANGED if choice.update is strawberry.UNSET else None if choice.update is None else
+            {"matricola": choice.update.matricola, "last_name": choice.update.last_name, "first_name": choice.update.first_name})
 
 
 def given(value):
@@ -952,9 +1052,35 @@ def given(value):
     return None if value is strawberry.UNSET else value
 
 
+def new_student_type(data):
+    return ScanNewStudent(matricola=data.get("matricola"), last_name=data.get("last_name") or "", first_name=data.get("first_name") or "") if data else None
+
+
+def student_update_type(submission):
+    update = submission.student_update
+    return new_student_type(update) if update and update.get("row_id") == submission.row_id else None
+
+
 def exam_type(data):
     exam = data.exam
     copies = {item.id: copy_of(item) for item in data.exercises}
+    variants = {variant.id: variant for variant in data.variants}
+    used = {item.variant_id for item in data.submissions}
+    submissions = []
+    for item in data.submissions:
+        variant = variants[item.variant_id]
+        answers, key, score = submission_score(exam, variant, copies, item.answers)
+        sheet_id, scan_id, page = data.sources.get(item.id, (None, None, None))
+        submissions.append(ExamSubmission(
+            id=strawberry.ID(item.id), variant_id=strawberry.ID(variant.id), code=variant.code, personal=variant.first_name is not None,
+            student=scan_student(data.rows.get(item.row_id)) if item.row_id else None, student_match=item.student_match,
+            new_student=new_student_type(item.new_student), student_update=student_update_type(item),
+            answers=answers, key=key or None, score=None if score is None else format_decimal(score),
+            points=[ExamSubmissionPoints(exercise_id=strawberry.ID(exercise_id), value=value) for exercise_id, value in (item.points or {}).items()],
+            has_data=item.answers is not None or bool(item.points),
+            sheet_id=strawberry.ID(sheet_id) if sheet_id else None, scan_id=strawberry.ID(scan_id) if scan_id else None, page=page,
+            created_at=item.created_at, updated_at=item.updated_at,
+        ))
     return Exam(
         id=strawberry.ID(exam.id), course_id=strawberry.ID(exam.course_id), title=exam.title,
         points_correct=format_decimal(exam.points_correct), points_wrong=format_decimal(exam.points_wrong),
@@ -965,18 +1091,20 @@ def exam_type(data):
             course_source_id=strawberry.ID(item.course_source_id) if item.course_source_id else None, title=item.title,
             revision_id=strawberry.ID(item.revision_id), newer_count=item.newer_count,
             kind=ExerciseKind(item.kind), points=optional_decimal(item.points), fixed_options=item.fixed_options,
-            variants=[ExamVariant(text=v["text"], options=list(v["options"]), correct=v["correct"], solution=v.get("solution")) for v in item.variants],
+            variants=[ExamExerciseVariant(text=v["text"], options=list(v["options"]), correct=v["correct"], solution=v.get("solution")) for v in item.variants],
         ) for item in data.exercises],
-        codes=[ExamCode(
-            id=strawberry.ID(code.id), code=code.code, personal=code.first_name is not None, matricola=code.matricola,
-            first_name=code.first_name, last_name=code.last_name, key=answer_key(code.layout, copies),
-            layout=[ExamSheetItem(exercise_id=strawberry.ID(item["exercise"]), variant=item["variant"], options=list(item["options"])) for item in code.layout],
-        ) for code in data.codes],
+        variants=[ExamVariant(
+            id=strawberry.ID(variant.id), code=variant.code, personal=variant.first_name is not None, matricola=variant.matricola,
+            first_name=variant.first_name, last_name=variant.last_name, key=answer_key(variant.layout, copies),
+            layout=[ExamSheetItem(exercise_id=strawberry.ID(item["exercise"]), variant=item["variant"], options=list(item["options"])) for item in variant.layout],
+            printed_at=variant.printed_at, in_use=variant.id in used,
+        ) for variant in data.variants],
+        submissions=submissions,
     )
 
 
 def generated_type(generated):
-    return GenerateExamCodesResult(exam=exam_type(generated.data), created_count=generated.created, warnings=generated.warnings)
+    return GenerateExamVariantsResult(exam=exam_type(generated.data), created_count=generated.created, warnings=generated.warnings)
 
 
 @strawberry.type
@@ -986,32 +1114,10 @@ class ScanQuestion:
 
 
 @strawberry.type
-class ScanStudent:
-    row_id: strawberry.ID
-    matricola: str | None
-    last_name: str
-    first_name: str
-
-
-@strawberry.type
 class ScanHandwriting:
     last_name: str
     first_name: str
     matricola: str
-
-
-@strawberry.type(description="Studente nuovo di un foglio anonimo, con i dati corretti a mano.")
-class ScanNewStudent:
-    matricola: str | None
-    last_name: str
-    first_name: str
-
-
-@strawberry.input
-class ScanNewStudentDataInput:
-    matricola: str | None = None
-    last_name: str = ""
-    first_name: str = ""
 
 
 @strawberry.type
@@ -1019,12 +1125,12 @@ class ScanSheet:
     id: strawberry.ID
     page: int
     code: int | None
-    status: str = strawberry.field(description="ok, review (risposte o studente da rivedere), reviewed (rivisto a mano), error (pagina non leggibile).")
+    status: str = strawberry.field(description="ok, review (elaborato, risposte o studente da rivedere), reviewed (rivisto a mano), error (pagina non leggibile), discarded (scartato).")
     answers_to_review: bool = strawberry.field(description="Lettura delle risposte incerta, non ancora confermata.")
     student_to_confirm: bool = strawberry.field(description="Codice anonimo il cui studente è soltanto proposto o non ancora scelto.")
     read_answers: str | None = strawberry.field(description="Una lettera per domanda; '-' vuota o annullata, '*' multipla, '?' incerta.")
-    reviewed_answers: str | None
-    answers: str | None = strawberry.field(description="Risposte finali: quelle confermate a mano, altrimenti quelle lette.")
+    reviewed_answers: str | None = strawberry.field(description="Risposte dell'elaborato confermate a mano dopo la lettura.")
+    answers: str | None = strawberry.field(description="Risposte dell'elaborato del foglio, se confermate, altrimenti quelle lette.")
     key: str | None
     score: str | None = strawberry.field(description="Punteggio secondo lo schema del compito; assente se restano risposte multiple o incerte.")
     last_name: str | None
@@ -1034,12 +1140,23 @@ class ScanSheet:
     warnings: list[str]
     error: str | None
     questions: list[ScanQuestion]
-    student: ScanStudent | None = strawberry.field(description="Studente della tabella abbinato al foglio di un codice anonimo.")
+    student: ScanStudent | None = strawberry.field(description="Studente della tabella dell'elaborato del foglio.")
     student_match: str | None = strawberry.field(description="auto (abbinato dal riconoscimento), review (proposta da confermare), manual (scelto a mano).")
     match_margin: float | None = strawberry.field(description="Scarto del riconoscimento tra il primo e il secondo candidato; più è grande, più l'abbinamento è sicuro.")
     handwriting: ScanHandwriting | None = strawberry.field(description="Lettura libera della scrittura a mano, se riconosciuta.")
     new_student: ScanNewStudent | None = strawberry.field(default=None, description="Dati corretti a mano dello studente nuovo (studentMatch new).")
     student_update: ScanNewStudent | None = strawberry.field(default=None, description="Dati anagrafici da aggiornare nella tabella per lo studente abbinato.")
+    submission_id: strawberry.ID | None = strawberry.field(default=None, description="Elaborato alimentato dal foglio.")
+    link_issue: str | None = strawberry.field(default=None, description="Perché il foglio non alimenta un elaborato: unknown (codice non del compito), unused (variante inutilizzata), taken (l'elaborato del codice ha già dati o un altro foglio).")
+    link_choices: list["ScanSheetLinkChoice"] = strawberry.field(default_factory=list, description="Elaborati del codice del foglio, per scegliere a quale appartiene.")
+
+
+@strawberry.type
+class ScanSheetLinkChoice:
+    submission_id: strawberry.ID
+    student: str = strawberry.field(description="Studente effettivo, o previsto, dell'elaborato; vuoto se da identificare.")
+    has_data: bool
+    page: int | None = strawberry.field(description="Pagina del foglio che lo alimenta, se è di questa scansione.")
 
 
 @strawberry.type
@@ -1074,8 +1191,8 @@ class AssignScanSheetStudentInput:
     new_student: ScanNewStudentDataInput | None = strawberry.field(default=None, description="Con new: matricola, cognome e nome corretti; assente per lasciare quelli salvati.")
 
 
-@strawberry.enum(description="Dati di una scansione registrabili nella tabella.")
-class ScanRecordField(Enum):
+@strawberry.enum(description="Dati degli elaborati registrabili nella tabella.")
+class RecordField(Enum):
     CODE = "code"
     ANSWERS = "answers"
     KEY = "key"
@@ -1086,15 +1203,15 @@ class ScanRecordField(Enum):
 
 
 @strawberry.input
-class ScanRecordColumnInput:
-    field: ScanRecordField
+class RecordColumnInput:
+    field: RecordField
     column_id: strawberry.ID | None = strawberry.field(default=None, description="Colonna esistente della tabella del compito, del tipo del dato.")
     new_name: str | None = strawberry.field(default=None, description="Nome di una nuova colonna; ignorato con columnId.")
 
 
 @strawberry.type
-class ScanRecordColumn:
-    field: ScanRecordField
+class RecordColumn:
+    field: RecordField
     label: str
     kind: ColumnKind = strawberry.field(description="Tipo della colonna: CODE (accetta anche colonne TEXT), GRADE oppure NUMBER (accetta anche colonne GRADE).")
     column_id: strawberry.ID | None
@@ -1102,80 +1219,78 @@ class ScanRecordColumn:
 
 
 @strawberry.type
-class ScanRecordValue:
-    field: ScanRecordField
+class RecordValue:
+    field: RecordField
     value: str
     current: str | None = strawberry.field(description="Valore già nella cella; null se vuota o se lo studente è nuovo.")
     status: str = strawberry.field(description="new (cella vuota), same (valore uguale), different (si sovrascrive soltanto con conferma).")
 
 
 @strawberry.type
-class ScanRecordEntry:
-    sheet_id: strawberry.ID
-    page: int
-    code: int
+class RecordEntry:
+    submission_id: strawberry.ID
+    code: int | None
     row_id: strawberry.ID | None = strawberry.field(description="Riga della tabella; null per uno studente nuovo, da aggiungere.")
     matricola: str | None
     last_name: str
     first_name: str
-    values: list[ScanRecordValue]
-    student_changes: list["ScanRecordStudentChange"] = strawberry.field(description="Dati anagrafici da aggiornare nella riga, indicati sul foglio.")
+    values: list[RecordValue]
+    student_changes: list["RecordStudentChange"] = strawberry.field(description="Dati anagrafici da aggiornare nella riga, indicati sull'elaborato.")
 
 
 @strawberry.type
-class ScanRecordStudentChange:
+class RecordStudentChange:
     field: str = strawberry.field(description="matricola, lastName o firstName.")
     current: str | None
     value: str | None
 
 
 @strawberry.type
-class ScanRecordSkipped:
-    sheet_id: strawberry.ID
-    page: int
+class RecordSkipped:
+    submission_id: strawberry.ID
     code: int | None
     reason: str
 
 
 @strawberry.type
-class ScanRecordPreview:
+class RecordPreview:
     table_id: strawberry.ID
-    columns: list[ScanRecordColumn] = strawberry.field(description="Colonne scelte o proposte, nell'ordine dei dati; i dati senza colonna non si registrano.")
-    entries: list[ScanRecordEntry]
-    skipped: list[ScanRecordSkipped]
+    columns: list[RecordColumn] = strawberry.field(description="Colonne scelte o proposte, nell'ordine dei dati; i dati senza colonna non si registrano.")
+    entries: list[RecordEntry]
+    skipped: list[RecordSkipped]
 
 
 @strawberry.input
-class ScanNewStudentInput:
-    sheet_id: strawberry.ID
+class RecordNewStudentInput:
+    submission_id: strawberry.ID
     matricola: str | None = None
     last_name: str = ""
     first_name: str = ""
 
 
 @strawberry.input
-class RecordScanResultsInput:
-    scan_id: strawberry.ID
-    columns: list[ScanRecordColumnInput] = strawberry.field(description="Dati da registrare e loro colonne; i dati assenti non si registrano.")
+class RecordExamResultsInput:
+    exam_id: strawberry.ID
+    columns: list[RecordColumnInput] = strawberry.field(description="Dati da registrare e loro colonne; i dati assenti non si registrano.")
     overwrite: bool = strawberry.field(default=False, description="Sovrascrive le celle con un valore diverso; altrimenti restano invariate.")
-    new_students: list[ScanNewStudentInput] = strawberry.field(default_factory=list, description="Studenti nuovi da aggiungere, con i dati confermati; gli altri non si registrano.")
-    update_students: list[strawberry.ID] = strawberry.field(default_factory=list, description="Fogli i cui dati anagrafici indicati si applicano alla riga della tabella.")
+    new_students: list[RecordNewStudentInput] = strawberry.field(default_factory=list, description="Studenti nuovi da aggiungere, con i dati confermati; gli altri non si registrano.")
+    update_students: list[strawberry.ID] = strawberry.field(default_factory=list, description="Elaborati i cui dati anagrafici indicati si applicano alla riga della tabella.")
 
 
 @strawberry.type
-class ScanRecordSummary:
+class RecordSummary:
     written: int = strawberry.field(description="Celle scritte, comprese quelle sovrascritte.")
     overwritten: int
     kept: int = strawberry.field(description="Celle con un valore diverso lasciate invariate.")
     added_students: int
     created_columns: int
-    skipped: int = strawberry.field(description="Fogli non registrati.")
+    skipped: int = strawberry.field(description="Elaborati non registrati.")
     updated_students: int = strawberry.field(description="Righe della tabella con i dati anagrafici aggiornati.")
 
 
 @strawberry.type
-class ScanRecordResult:
-    summary: ScanRecordSummary | None = None
+class RecordResult:
+    summary: RecordSummary | None = None
     errors: list[FieldError] = strawberry.field(default_factory=list)
 
 
@@ -1186,24 +1301,24 @@ def record_choices(columns):
 
 
 def record_preview_type(plan):
-    return ScanRecordPreview(
+    return RecordPreview(
         table_id=strawberry.ID(plan.table_id),
-        columns=[ScanRecordColumn(field=ScanRecordField(choice.field), label=FIELD_LABELS[choice.field],
+        columns=[RecordColumn(field=RecordField(choice.field), label=FIELD_LABELS[choice.field],
                                   kind=ColumnKind(FIELD_KINDS[choice.field]), column_id=strawberry.ID(choice.column_id) if choice.column_id else None,
                                   new_name=choice.new_name) for choice in plan.columns],
-        entries=[ScanRecordEntry(sheet_id=strawberry.ID(entry.sheet_id), page=entry.page, code=entry.code,
+        entries=[RecordEntry(submission_id=strawberry.ID(entry.submission_id), code=entry.code,
                                  row_id=strawberry.ID(entry.row_id) if entry.row_id else None, matricola=entry.matricola,
                                  last_name=entry.last_name, first_name=entry.first_name,
-                                 values=[ScanRecordValue(field=ScanRecordField(item.field), value=item.value, current=item.current, status=item.status) for item in entry.values],
-                                 student_changes=[ScanRecordStudentChange(field={"last_name": "lastName", "first_name": "firstName"}.get(change.field, change.field),
+                                 values=[RecordValue(field=RecordField(item.field), value=item.value, current=item.current, status=item.status) for item in entry.values],
+                                 student_changes=[RecordStudentChange(field={"last_name": "lastName", "first_name": "firstName"}.get(change.field, change.field),
                                                                           current=change.current, value=change.value) for change in entry.changes])
                  for entry in plan.entries],
-        skipped=[ScanRecordSkipped(sheet_id=strawberry.ID(item.sheet_id), page=item.page, code=item.code, reason=item.reason) for item in plan.skipped],
+        skipped=[RecordSkipped(submission_id=strawberry.ID(item.submission_id), code=item.code, reason=item.reason) for item in plan.skipped],
     )
 
 
 def record_summary_type(summary):
-    return ScanRecordSummary(written=summary.written, overwritten=summary.overwritten, kept=summary.kept,
+    return RecordSummary(written=summary.written, overwritten=summary.overwritten, kept=summary.kept,
                              added_students=summary.added_students, created_columns=summary.created_columns, skipped=summary.skipped,
                              updated_students=summary.updated_students)
 
@@ -1215,18 +1330,18 @@ class ReviewScanSheetInput:
 
 
 @strawberry.input
-class ConfirmScanSheetStudentInput:
-    row_id: strawberry.ID | None = strawberry.field(default=None, description="Studente della tabella della scansione; null per nessuno.")
-    new: bool = strawberry.field(default=False, description="Studente assente dalla tabella, da aggiungere quando si registrano i risultati.")
-    update: ScanNewStudentDataInput | None = strawberry.field(default=strawberry.UNSET, description="Con rowId: dati anagrafici da aggiornare nella tabella; null per toglierli, assente per lasciarli.")
-    new_student: ScanNewStudentDataInput | None = strawberry.field(default=None, description="Con new: matricola, cognome e nome corretti.")
+class ScanSheetLinkInput:
+    submission_id: strawberry.ID | None = strawberry.field(default=None, description="Elaborato con lo stesso codice: lo stesso foglio letto di nuovo, i cui dati si sostituiscono.")
+    new: bool = strawberry.field(default=False, description="Nuovo elaborato della variante del codice: per esempio una fotocopia data a un altro studente.")
+    discard: bool = strawberry.field(default=False, description="Scarta il foglio: non alimenta nessun elaborato.")
 
 
 @strawberry.input
 class ConfirmScanSheetInput:
     id: strawberry.ID
-    answers: str | None = strawberry.field(default=strawberry.UNSET, description="Risposte confermate; assenti per lasciarle invariate.")
-    student: ConfirmScanSheetStudentInput | None = strawberry.field(default=None, description="Studente del foglio anonimo; assente per lasciarlo invariato.")
+    link: ScanSheetLinkInput | None = strawberry.field(default=None, description="Elaborato a cui appartiene il foglio; assente per lasciarlo invariato.")
+    answers: str | None = strawberry.field(default=strawberry.UNSET, description="Risposte confermate; assenti per lasciarle invariate, null per tornare alla lettura ottica.")
+    student: StudentChoiceInput | None = strawberry.field(default=None, description="Studente dell'elaborato; assente per lasciarlo invariato.")
 
 
 def scan_summary_type(scan, total, review, errors, sheets=None):
@@ -1242,31 +1357,44 @@ def scan_student(row):
 
 
 def scan_type(data):
+    context = data.context
     sheets = []
+    pages = {sheet.submission_id: sheet.page for sheet in data.sheets if sheet.submission_id}
     for sheet in data.sheets:
-        answers, key, score = sheet_score(data, sheet)
-        code = data.codes.get(sheet.code) if sheet.code is not None else None
-        anonymous = code is not None and code.first_name is None
-        answers_pending, student_pending = sheet_review(sheet, data.scan.table_id, anonymous)
+        variant = context.variant(sheet)
+        submission = context.submission(sheet)
+        link, answers_pending, student_pending = sheet_review(sheet, context)
+        answers = submission.answers if submission is not None and submission.answers is not None else sheet.read_answers
+        key = score = None
+        if variant is not None:
+            _, key, score = submission_score(data.exam, variant, data.copies, answers)
+        issue = link_issue(sheet, context)
+        choices = []
+        if issue == "taken":
+            for item in context.by_variant.get(variant.id, []):
+                row = data.rows.get(item.row_id) if item.row_id else None
+                name = f"{row.last_name} {row.first_name}".strip() if row else (f"{variant.last_name or ''} {variant.first_name or ''}".strip() if item.student_match == "personal" else "")
+                choices.append(ScanSheetLinkChoice(submission_id=strawberry.ID(item.id), student=name, has_data=item.answers is not None or bool(item.points),
+                                                   page=pages.get(item.id)))
         sheets.append(ScanSheet(
-            id=strawberry.ID(sheet.id), page=sheet.page, code=sheet.code, status=sheet_status(sheet, data.scan.table_id, anonymous),
+            id=strawberry.ID(sheet.id), page=sheet.page, code=sheet.code, status=sheet_status(sheet, context),
             answers_to_review=answers_pending, student_to_confirm=student_pending,
-            read_answers=sheet.read_answers, reviewed_answers=sheet.reviewed_answers, answers=answers, key=key,
-            score=None if score is None else format_decimal(score),
-            last_name=code.last_name if code else None, first_name=code.first_name if code else None,
-            matricola=code.matricola if code else None, personal=bool(code and code.first_name is not None),
+            read_answers=sheet.read_answers, reviewed_answers=submission.answers if submission is not None and sheet.status == "reviewed" else None,
+            answers=answers, key=key, score=None if score is None else format_decimal(score),
+            last_name=variant.last_name if variant else None, first_name=variant.first_name if variant else None,
+            matricola=variant.matricola if variant else None, personal=bool(variant and variant.first_name is not None),
             warnings=list(sheet.warnings or []), error=sheet.error,
             questions=[ScanQuestion(status=item["status"], levels=list(item["levels"])) for item in sheet.details or []],
-            student=scan_student(data.rows.get(sheet.student_row_id)) if sheet.student_row_id else None,
-            student_match=sheet.student_match, match_margin=sheet.match_margin,
+            student=scan_student(data.rows.get(submission.row_id)) if submission is not None and submission.row_id else None,
+            student_match=submission.student_match if submission is not None else None,
+            match_margin=submission.match_margin if submission is not None else None,
             handwriting=ScanHandwriting(**{key: (sheet.handwriting.get(field) or {}).get("text", "") for key, field in
                                            (("last_name", "last_name"), ("first_name", "first_name"), ("matricola", "matricola"))})
             if sheet.handwriting else None,
-            new_student=ScanNewStudent(matricola=sheet.new_student.get("matricola"), last_name=sheet.new_student.get("last_name") or "",
-                                       first_name=sheet.new_student.get("first_name") or "") if sheet.new_student else None,
-            student_update=ScanNewStudent(matricola=sheet.student_update.get("matricola"), last_name=sheet.student_update.get("last_name") or "",
-                                          first_name=sheet.student_update.get("first_name") or "")
-            if sheet.student_update and sheet.student_update.get("row_id") == sheet.student_row_id else None,
+            new_student=new_student_type(submission.new_student) if submission is not None else None,
+            student_update=student_update_type(submission) if submission is not None else None,
+            submission_id=strawberry.ID(submission.id) if submission is not None else None,
+            link_issue=issue, link_choices=choices,
         ))
     review = sum(1 for sheet in sheets if sheet.status == "review")
     errors = sum(1 for sheet in sheets if sheet.status == "error")
@@ -1465,8 +1593,9 @@ class Query:
     @strawberry.field(description="Compiti a risposta multipla del corso, dal più recente.")
     async def exams(self, info: Info, course_id: strawberry.ID) -> list[ExamSummary]:
         rows = await execute(info.context["store"].exams(str(course_id)))
-        return [ExamSummary(id=strawberry.ID(exam.id), title=exam.title, updated_at=exam.updated_at, exercise_count=exercises, code_count=codes)
-                for exam, exercises, codes in rows]
+        return [ExamSummary(id=strawberry.ID(exam.id), title=exam.title, updated_at=exam.updated_at, exercise_count=exercises,
+                            variant_count=variants, submission_count=submissions)
+                for exam, exercises, variants, submissions in rows]
 
     @strawberry.field
     async def exam(self, info: Info, id: strawberry.ID) -> Exam:
@@ -1485,10 +1614,10 @@ class Query:
         image = await execute(info.context["store"].scan_sheet_image(str(id)))
         return base64.b64encode(image).decode() if image else None
 
-    @strawberry.field(description="Anteprima della registrazione dei risultati della scansione nella tabella del compito: valori per foglio, "
-                                  "confronto con le celle esistenti e fogli esclusi. Senza columns propone le colonne dell'ultima registrazione o nuove colonne.")
-    async def scan_record_preview(self, info: Info, scan_id: strawberry.ID, columns: list[ScanRecordColumnInput] | None = None) -> ScanRecordPreview:
-        return record_preview_type(await execute(info.context["store"].scan_record_preview(str(scan_id), record_choices(columns))))
+    @strawberry.field(description="Anteprima della registrazione dei risultati degli elaborati nella tabella del compito: valori per elaborato, "
+                               "confronto con le celle esistenti ed elaborati esclusi. Senza columns propone le colonne.")
+    async def exam_record_preview(self, info: Info, exam_id: strawberry.ID, columns: list[RecordColumnInput] | None = None) -> RecordPreview:
+        return record_preview_type(await execute(info.context["store"].exam_record_preview(str(exam_id), record_choices(columns))))
 
     @strawberry.field(description="Ritaglio JPEG dell'intestazione del foglio con cognome, nome e matricola scritti a mano, in base64.")
     async def scan_sheet_header_image(self, info: Info, id: strawberry.ID) -> str | None:
@@ -1702,35 +1831,59 @@ class Mutation:
         operation = info.context["store"].reorder_exam_exercises(str(input.exam_id), [str(item) for item in input.exercise_ids])
         return await mutate(operation, ExamResult, "exam", exam_type)
 
-    @strawberry.mutation(description="Genera codici compito personali (da una tabella) o anonimi. Tutto o niente.")
-    async def generate_exam_codes(self, info: Info, input: GenerateExamCodesInput) -> GenerateExamCodesResult:
-        operation = info.context["store"].generate_exam_codes(str(input.exam_id), input.personal, input.count)
-        result = await mutate(operation, GenerateExamCodesResult, "exam", lambda generated: generated)
+    @strawberry.mutation(description="Genera varianti del compito personali (per gli studenti della tabella del compito) o anonime, "
+                                     "con i codici liberi più bassi da 101. Tutto o niente.")
+    async def generate_exam_variants(self, info: Info, input: GenerateExamVariantsInput) -> GenerateExamVariantsResult:
+        operation = info.context["store"].generate_exam_variants(str(input.exam_id), input.personal, input.count)
+        result = await mutate(operation, GenerateExamVariantsResult, "exam", lambda generated: generated)
         return generated_type(result.exam) if result.exam is not None else result
 
-    @strawberry.mutation(description="Elimina tutti i codici del compito: si possono di nuovo aggiungere, togliere e riordinare gli esercizi.")
-    async def delete_exam_codes(self, info: Info, exam_id: strawberry.ID) -> ExamResult:
-        return await mutate(info.context["store"].delete_exam_codes(str(exam_id)), ExamResult, "exam", exam_type)
+    @strawberry.mutation(description="Elimina varianti inutilizzate (senza elaborati): quelle indicate, oppure tutte. Le varianti in uso non si eliminano.")
+    async def delete_exam_variants(self, info: Info, exam_id: strawberry.ID, variant_ids: list[strawberry.ID] | None = None) -> ExamResult:
+        operation = info.context["store"].delete_exam_variants(str(exam_id), None if variant_ids is None else [str(item) for item in variant_ids])
+        return await mutate(operation, ExamResult, "exam", exam_type)
+
+    @strawberry.mutation(description="Crea un elaborato senza dati per ogni variante stampata e inutilizzata, come la stampa finale.")
+    async def create_variant_submissions(self, info: Info, exam_id: strawberry.ID) -> CreateSubmissionsResult:
+        result = await mutate(info.context["store"].create_variant_submissions(str(exam_id)), CreateSubmissionsResult, "exam", lambda pair: pair)
+        return CreateSubmissionsResult(exam=exam_type(result.exam[0]), created_count=result.exam[1]) if result.exam is not None else result
+
+    @strawberry.mutation(description="Compito a variante unica: crea un elaborato per ogni studente della tabella del compito che non ne ha uno.")
+    async def create_table_submissions(self, info: Info, exam_id: strawberry.ID) -> CreateSubmissionsResult:
+        result = await mutate(info.context["store"].create_table_submissions(str(exam_id)), CreateSubmissionsResult, "exam", lambda pair: pair)
+        return CreateSubmissionsResult(exam=exam_type(result.exam[0]), created_count=result.exam[1]) if result.exam is not None else result
+
+    @strawberry.mutation(description="Aggiunge un elaborato senza dati della variante indicata; senza variante, della variante unica.")
+    async def add_exam_submission(self, info: Info, exam_id: strawberry.ID, variant_id: strawberry.ID | None = None) -> ExamResult:
+        operation = info.context["store"].add_exam_submission(str(exam_id), str(variant_id) if variant_id else None)
+        return await mutate(operation, ExamResult, "exam", exam_type)
+
+    @strawberry.mutation(description="Inserimento a mano nell'elaborato: studente, risposte della risposta multipla, punti degli esercizi aperti.")
+    async def update_exam_submission(self, info: Info, input: UpdateExamSubmissionInput) -> ExamResult:
+        answers = UNCHANGED if input.answers is strawberry.UNSET else input.answers
+        points = None if input.points is None else {str(item.exercise_id): item.value for item in input.points}
+        operation = info.context["store"].update_exam_submission(str(input.id), student_choice(input.student) if input.student else None, answers, points)
+        return await mutate(operation, ExamResult, "exam", exam_type)
+
+    @strawberry.mutation(description="Elimina elaborati: quelli con risposte o punti soltanto con withData.")
+    async def delete_exam_submissions(self, info: Info, input: DeleteExamSubmissionsInput) -> ExamResult:
+        operation = info.context["store"].delete_exam_submissions(str(input.exam_id), [str(item) for item in input.submission_ids], input.with_data)
+        return await mutate(operation, ExamResult, "exam", exam_type)
 
     @strawberry.mutation(description="Conferma a mano le risposte di un foglio scansionato, o torna alla lettura ottica.")
     async def review_scan_sheet(self, info: Info, input: ReviewScanSheetInput) -> ExamScanResult:
         return await mutate(info.context["store"].review_scan_sheet(str(input.id), input.answers), ExamScanResult, "scan", scan_type)
 
-    @strawberry.mutation(description="Conferma la revisione di un foglio scansionato in un'unica operazione: risposte e, nei codici anonimi, "
-                                     "studente. Modifica soltanto la scansione: la tabella cambia con recordScanResults.")
+    @strawberry.mutation(description="Conferma la revisione di un foglio scansionato in un'unica operazione: elaborato a cui appartiene, "
+                                     "risposte e studente, scritti sull'elaborato. La tabella cambia con recordExamResults.")
     async def confirm_scan_sheet(self, info: Info, input: ConfirmScanSheetInput) -> ExamScanResult:
-        student = None
-        if input.student is not None:
-            data = input.student.new_student
-            student = (str(input.student.row_id) if input.student.row_id else None, False, input.student.new,
-                       {"matricola": data.matricola, "last_name": data.last_name, "first_name": data.first_name} if data else None,
-                       UNCHANGED if input.student.update is strawberry.UNSET else None if input.student.update is None else
-                       {"matricola": input.student.update.matricola, "last_name": input.student.update.last_name, "first_name": input.student.update.first_name})
+        student = student_choice(input.student) if input.student is not None else None
+        link = (str(input.link.submission_id) if input.link.submission_id else None, input.link.new, input.link.discard) if input.link else None
         answers = UNCHANGED if input.answers is strawberry.UNSET else input.answers
-        return await mutate(info.context["store"].confirm_scan_sheet(str(input.id), answers, student), ExamScanResult, "scan", scan_type)
+        return await mutate(info.context["store"].confirm_scan_sheet(str(input.id), answers, student, link), ExamScanResult, "scan", scan_type)
 
-    @strawberry.mutation(description="Sceglie a mano lo studente di un foglio scansionato, o torna alla proposta del riconoscimento; "
-                                     "gli altri fogli non scelti a mano si riabbinano.")
+    @strawberry.mutation(description="Sceglie a mano lo studente dell'elaborato di un foglio scansionato, o torna allo studente previsto o "
+                                     "alla proposta del riconoscimento; gli altri elaborati non scelti a mano si riabbinano.")
     async def assign_scan_sheet_student(self, info: Info, input: AssignScanSheetStudentInput) -> ExamScanResult:
         operation = info.context["store"].assign_scan_sheet_student(
             str(input.id), str(input.row_id) if input.row_id else None, input.automatic, input.new,
@@ -1738,15 +1891,15 @@ class Mutation:
             if input.new_student else None)
         return await mutate(operation, ExamScanResult, "scan", scan_type)
 
-    @strawberry.mutation(description="Registra i risultati della scansione nella tabella del compito, in modo atomico: crea le nuove colonne, "
+    @strawberry.mutation(description="Registra i risultati degli elaborati nella tabella del compito, in modo atomico: crea le nuove colonne, "
                                      "aggiunge gli studenti nuovi indicati e scrive le celle vuote; quelle con un valore diverso soltanto con overwrite.")
-    async def record_scan_results(self, info: Info, input: RecordScanResultsInput) -> ScanRecordResult:
-        students = {str(item.sheet_id): (item.matricola, item.last_name, item.first_name) for item in input.new_students}
-        operation = info.context["store"].record_scan_results(str(input.scan_id), record_choices(input.columns), input.overwrite, students,
-                                                                  {str(item) for item in input.update_students})
-        return await mutate(operation, ScanRecordResult, "summary", record_summary_type)
+    async def record_exam_results(self, info: Info, input: RecordExamResultsInput) -> RecordResult:
+        students = {str(item.submission_id): (item.matricola, item.last_name, item.first_name) for item in input.new_students}
+        operation = info.context["store"].record_exam_results(str(input.exam_id), record_choices(input.columns), input.overwrite, students,
+                                                              {str(item) for item in input.update_students})
+        return await mutate(operation, RecordResult, "summary", record_summary_type)
 
-    @strawberry.mutation(description="Elimina una scansione con i fogli letti; non durante l'elaborazione.")
+    @strawberry.mutation(description="Elimina una scansione con i fogli letti; gli elaborati conservano i dati. Non durante l'elaborazione.")
     async def delete_exam_scan(self, info: Info, id: strawberry.ID) -> ExamScanResult:
         return await mutate(info.context["store"].delete_exam_scan(str(id)), ExamScanResult, "scan", scan_type)
 
