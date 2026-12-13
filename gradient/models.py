@@ -258,37 +258,61 @@ class ExamExercise(Base):
     fixed_options: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
 
 
-class ExamPrint(Base):
-    """Stampa di un compito: coordinate delle caselle di ogni codice, come sono finite sulla carta.
+class ExamVariant(Base):
+    """Variante del compito: composizione stampata (ordine degli esercizi, variante di ciascuno,
+    ordine delle risposte), con un codice; il codice è vuoto soltanto se la variante è l'unica.
 
-    La lettura ottica usa l'ultima stampa; le precedenti restano memorizzate."""
-    __tablename__ = "exam_prints"
-
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
-    exam_id: Mapped[str] = mapped_column(ForeignKey("exams.id", ondelete="CASCADE"), index=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime().with_variant(DATETIME(fsp=6), "mysql", "mariadb"))
-    # Identificatori dei codici stampati: numeri uguali dopo una nuova generazione non coincidono.
-    code_ids: Mapped[list] = mapped_column(JSON)
-    # Per ogni numero di codice (come stringa) le sue caselle: kind, question/option o digit/value, x, y in mm.
-    layout: Mapped[dict] = mapped_column(JSON)
-
-
-class ExamCode(Base):
-    """Codice compito: composizione esplicita del foglio, personale o anonima."""
-    __tablename__ = "exam_codes"
-    __table_args__ = (UniqueConstraint("exam_id", "code", name="uq_exam_codes_exam_code"),)
+    Lo stato si ricava dagli elaborati: senza elaborati è inutilizzata (si ristampa, si elimina e
+    il codice si riassegna), con elaborati è in uso."""
+    __tablename__ = "exam_variants"
+    __table_args__ = (UniqueConstraint("exam_id", "code", name="uq_exam_variants_exam_code"),)
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     exam_id: Mapped[str] = mapped_column(ForeignKey("exams.id", ondelete="CASCADE"), index=True)
-    code: Mapped[int] = mapped_column(Integer)
-    # Riga della tabella da cui è stato generato il compito personale; dati anagrafici copiati.
+    code: Mapped[int | None] = mapped_column(Integer)
+    # Studente previsto dei codici personali: riga d'origine e dati copiati e stampati, che non cambiano.
     row_id: Mapped[str | None] = mapped_column(ForeignKey("student_rows.id", ondelete="SET NULL"), index=True)
     matricola: Mapped[str | None] = mapped_column(String(64, collation="utf8mb4_bin"))
     first_name: Mapped[str | None] = mapped_column(String(200))
     last_name: Mapped[str | None] = mapped_column(String(200))
     # Per ogni posizione del foglio: {"exercise": id, "variant": n, "options": [indici originali]}.
     layout: Mapped[list] = mapped_column(JSON)
+    # Caselle come sono finite sulla carta nell'ultima stampa (kind, question/option o digit/value, x, y
+    # in mm), per la lettura ottica; assenti se mai stampata o per i modelli senza caselle.
+    bubbles: Mapped[list | None] = mapped_column(JSON)
+    printed_at: Mapped[datetime | None] = mapped_column(DateTime().with_variant(DATETIME(fsp=6), "mysql", "mariadb"))
     created_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class ExamSubmission(Base):
+    """Elaborato: il compito di uno studente, con la sua variante. Si crea senza dati (stampa
+    finale, a mano) e si riempie dalla scansione o a mano. È l'unico punto in cui si associa lo
+    studente al compito; i fogli scansionati sono soltanto fonti."""
+    __tablename__ = "exam_submissions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    exam_id: Mapped[str] = mapped_column(ForeignKey("exams.id", ondelete="CASCADE"), index=True)
+    # In cascata soltanto per l'eliminazione del compito: una variante in uso non si elimina (Store).
+    variant_id: Mapped[str] = mapped_column(ForeignKey("exam_variants.id", ondelete="CASCADE"), index=True)
+    # Studente effettivo: riga della tabella del compito.
+    row_id: Mapped[str | None] = mapped_column(ForeignKey("student_rows.id", ondelete="SET NULL"), index=True)
+    # Origine: personal (studente previsto del codice personale), auto (riconosciuto), review (proposta
+    # da confermare), manual (scelto a mano), new (studente assente dalla tabella); None da identificare.
+    student_match: Mapped[str | None] = mapped_column(String(16))
+    # Scarto in log-probabilità tra il migliore e il secondo candidato del riconoscimento.
+    match_margin: Mapped[float | None] = mapped_column(Float)
+    # Studente nuovo (student_match = new): matricola, last_name, first_name corretti a mano;
+    # assente per usare la lettura della scrittura del foglio.
+    new_student: Mapped[dict | None] = mapped_column(JSON)
+    # Studente della tabella: row_id, matricola, last_name, first_name da aggiornare nella riga
+    # quando si registrano i risultati; vale soltanto se row_id è ancora lo studente dell'elaborato.
+    student_update: Mapped[dict | None] = mapped_column(JSON)
+    # Risposte confermate della risposta multipla: una lettera per domanda, '-' vuota; None senza dati.
+    answers: Mapped[str | None] = mapped_column(String(200))
+    # Punti degli esercizi aperti, per identificativo dell'esercizio del compito: voti come «7+».
+    points: Mapped[dict | None] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+    updated_at: Mapped[datetime] = mapped_column(DateTime)
 
 
 class ExamScan(Base):
@@ -299,8 +323,6 @@ class ExamScan(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     exam_id: Mapped[str] = mapped_column(ForeignKey("exams.id", ondelete="CASCADE"), index=True)
-    # Stampa le cui coordinate sono state usate per leggere i fogli.
-    print_id: Mapped[str | None] = mapped_column(ForeignKey("exam_prints.id", ondelete="SET NULL"))
     # Tabella i cui studenti sono stati candidati nel riconoscimento della scrittura.
     table_id: Mapped[str | None] = mapped_column(ForeignKey("course_tables.id", ondelete="SET NULL"))
     filename: Mapped[str] = mapped_column(String(255))
@@ -313,7 +335,8 @@ class ExamScan(Base):
 
 
 class ExamScanSheet(Base):
-    """Foglio letto da una scansione: risposte lette, eventuale revisione manuale e ritaglio della griglia."""
+    """Foglio letto da una scansione: una fonte dei dati degli elaborati. Conserva lettura, ritagli e
+    riconoscimento della scrittura; la conferma, automatica nei casi sicuri, scrive sull'elaborato."""
     __tablename__ = "exam_scan_sheets"
     __table_args__ = (UniqueConstraint("scan_id", "page", name="uq_exam_scan_sheets_scan_page"),)
 
@@ -321,11 +344,11 @@ class ExamScanSheet(Base):
     scan_id: Mapped[str] = mapped_column(ForeignKey("exam_scans.id", ondelete="CASCADE"), index=True)
     page: Mapped[int] = mapped_column(Integer)
     code: Mapped[int | None] = mapped_column(Integer)
-    # ok, review (da rivedere), reviewed (risposte confermate a mano), error (pagina non leggibile)
+    # ok, review (lettura incerta o elaborato da scegliere), reviewed (confermato a mano),
+    # error (pagina non leggibile), discarded (scartato: non alimenta nessun elaborato)
     status: Mapped[str] = mapped_column(String(16))
     # Una lettera per domanda, '-' vuota o annullata, '*' multipla, '?' incerta.
     read_answers: Mapped[str | None] = mapped_column(String(200))
-    reviewed_answers: Mapped[str | None] = mapped_column(String(200))
     # Per domanda: stato e livelli di annerimento normalizzati.
     details: Mapped[list | None] = mapped_column(JSON)
     warnings: Mapped[list] = mapped_column(JSON)
@@ -337,19 +360,9 @@ class ExamScanSheet(Base):
     # Riconoscimento della scrittura (codici anonimi): per campo, lettura libera e log-probabilità
     # dei valori della tabella valutati. Assente se il servizio non è configurato o non ha risposto.
     handwriting: Mapped[dict | None] = mapped_column(JSON)
-    # Studente della tabella del compito: proposto dal riconoscimento o scelto a mano.
-    student_row_id: Mapped[str | None] = mapped_column(ForeignKey("student_rows.id", ondelete="SET NULL"), index=True)
-    # auto (abbinato dal riconoscimento), review (proposta da confermare), manual (scelto a mano),
-    # new (studente assente dalla tabella, da aggiungere alla registrazione dei risultati).
-    student_match: Mapped[str | None] = mapped_column(String(16))
-    # Studente nuovo (student_match = new): matricola, last_name, first_name corretti a mano;
-    # assente per usare la lettura della scrittura.
-    new_student: Mapped[dict | None] = mapped_column(JSON)
-    # Studente della tabella: row_id, matricola, last_name, first_name da aggiornare nella riga
-    # quando si registrano i risultati; vale soltanto se row_id è ancora lo studente del foglio.
-    student_update: Mapped[dict | None] = mapped_column(JSON)
-    # Scarto in log-probabilità tra il migliore e il secondo candidato.
-    match_margin: Mapped[float | None] = mapped_column(Float)
+    # Elaborato alimentato dal foglio; assente se il codice non è del compito, se l'elaborato del
+    # codice ha già dati o se la variante è inutilizzata, finché non si sceglie a mano.
+    submission_id: Mapped[str | None] = mapped_column(ForeignKey("exam_submissions.id", ondelete="SET NULL"), index=True)
 
 
 class HistoryEntry(Base):

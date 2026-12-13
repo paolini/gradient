@@ -10,11 +10,11 @@ from uuid import uuid4
 import pytest
 import typst
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, select
 
 from gradient.app import create_app
 from gradient.auth import COOKIE, save_login
-from gradient.models import ContainerRef, Course, CourseTeacher, CourseTable, ExamPrint, LoginSession, StudentRow, User, HistoryEntry
+from gradient.models import ContainerRef, Course, CourseTeacher, CourseTable, ExamVariant, LoginSession, StudentRow, User, HistoryEntry
 from gradient.services import InputError, Store, digest
 from revision_cleanup import delete_user_exercises
 
@@ -25,7 +25,8 @@ pytestmark = [
 
 EXAM = ("id courseId title pointsCorrect pointsWrong pointsBlank"
         " exercises { id sourceId title fixedOptions variants { text options correct } }"
-        " codes { id code personal matricola firstName lastName key layout { exerciseId variant options } }")
+        " variants { id code personal matricola firstName lastName key layout { exerciseId variant options } printedAt inUse }"
+        " submissions { id variantId code hasData answers key score points { exerciseId value } student { rowId } studentMatch }")
 RESULT = f"exam {{ {EXAM} }} errors {{ field code message }}"
 
 
@@ -55,7 +56,7 @@ def users():
                 tables = select(CourseTable.id).where(CourseTable.course_id.in_(courses))
                 await session.execute(delete(StudentRow).where(StudentRow.table_id.in_(tables)))
                 await session.execute(delete(CourseTable).where(CourseTable.course_id.in_(courses)))
-                # Compiti, esercizi copiati e codici sono eliminati in cascata con il corso.
+                # Compiti, esercizi copiati, varianti ed elaborati sono eliminati in cascata con il corso.
                 await session.execute(delete(HistoryEntry).where(HistoryEntry.course_id.in_(courses)))
                 await session.execute(delete(Course).where(Course.id.in_(courses)))
                 await delete_user_exercises(session, ids)
@@ -114,14 +115,34 @@ def link_table(client, exam_id, table_id):
 
 
 def generate(client, exam_id, table_id=None, count=None, personal=None):
-    """Con table_id collega prima la tabella al compito e genera i codici personali."""
+    """Con table_id collega prima la tabella al compito e genera le varianti personali."""
     if table_id is not None:
         linked = link_table(client, exam_id, table_id)
         if linked["errors"]:
             return linked
         personal = True if personal is None else personal
-    return gql(client, f"mutation($input: GenerateExamCodesInput!) {{ generateExamCodes(input: $input) {{ createdCount warnings {RESULT} }} }}",
-               input={"examId": exam_id, "personal": bool(personal), "count": count})["generateExamCodes"]
+    return gql(client, f"mutation($input: GenerateExamVariantsInput!) {{ generateExamVariants(input: $input) {{ createdCount warnings {RESULT} }} }}",
+               input={"examId": exam_id, "personal": bool(personal), "count": count})["generateExamVariants"]
+
+
+def delete_variants(client, exam_id, variant_ids=None):
+    return gql(client, f"mutation($id: ID!, $ids: [ID!]) {{ deleteExamVariants(examId: $id, variantIds: $ids) {{ {RESULT} }} }}",
+               id=exam_id, ids=variant_ids)["deleteExamVariants"]
+
+
+def add_submission(client, exam_id, variant_id=None):
+    return gql(client, f"mutation($id: ID!, $v: ID) {{ addExamSubmission(examId: $id, variantId: $v) {{ {RESULT} }} }}",
+               id=exam_id, v=variant_id)["addExamSubmission"]
+
+
+def update_submission(client, submission_id, **values):
+    return gql(client, f"mutation($input: UpdateExamSubmissionInput!) {{ updateExamSubmission(input: $input) {{ {RESULT} }} }}",
+               input={"id": submission_id, **values})["updateExamSubmission"]
+
+
+def delete_submissions(client, exam_id, ids, with_data=False):
+    return gql(client, f"mutation($input: DeleteExamSubmissionsInput!) {{ deleteExamSubmissions(input: $input) {{ {RESULT} }} }}",
+               input={"examId": exam_id, "submissionIds": ids, "withData": with_data})["deleteExamSubmissions"]
 
 
 def read_exam(client, exam_id):
@@ -135,14 +156,14 @@ def pair(item):
 
 def check_keys(exam):
     exercises = {item["id"]: item for item in exam["exercises"]}
-    for code in exam["codes"]:
+    for code in exam["variants"]:
         assert len(code["key"]) == len(exam["exercises"])
         for letter, item in zip(code["key"], code["layout"]):
             written = exercises[item["exerciseId"]]["variants"][item["variant"]]
             assert item["options"]["ABCDEFGHIJ".index(letter)] == written["correct"]
 
 
-def test_prepare_exam_and_generate_codes(users):
+def test_prepare_exam_and_generate_variants(users):
     client, owner, _ = users
     client.cookies.set(COOKIE, owner)
     course_id = create_course(client)
@@ -174,7 +195,7 @@ def test_prepare_exam_and_generate_codes(users):
     personal = generate(client, exam["id"], table_id=table_id)
     assert personal["errors"] == [] and personal["createdCount"] == 2
     assert any("senza matricola" in warning for warning in personal["warnings"])
-    codes = personal["exam"]["codes"]
+    codes = personal["exam"]["variants"]
     assert [(code["code"], code["lastName"], code["matricola"], code["personal"]) for code in codes] == [(101, "Bianchi", None, True), (102, "Rossi", "100", True)]
     series_item = next(item for item in codes[0]["layout"] if item["exerciseId"] == ids[1])
     assert series_item["options"] == [0, 1, 2]
@@ -184,26 +205,48 @@ def test_prepare_exam_and_generate_codes(users):
     assert again["errors"][0]["code"] == "NOTHING_TO_GENERATE"
     add_student(client, table_id, "200", "Verdi")
     late = generate(client, exam["id"], table_id=table_id)
-    assert late["createdCount"] == 1 and late["exam"]["codes"][-1]["code"] == 103
-    assert any("già un codice" in warning for warning in late["warnings"])
+    assert late["createdCount"] == 1 and late["exam"]["variants"][-1]["code"] == 103
+    assert any("già una variante" in warning for warning in late["warnings"])
     anonymous = generate(client, exam["id"], count=3)
-    assert [code["code"] for code in anonymous["exam"]["codes"][-3:]] == [104, 105, 106]
-    assert not any(code["personal"] for code in anonymous["exam"]["codes"][-3:])
+    assert [code["code"] for code in anonymous["exam"]["variants"][-3:]] == [104, 105, 106]
+    assert not any(code["personal"] for code in anonymous["exam"]["variants"][-3:])
     check_keys(read_exam(client, exam["id"]))
 
-    # Con codici generati gli esercizi sono bloccati; titolo e punteggi no.
+    # I codici delle varianti eliminate si riassegnano: le nuove prendono i più bassi liberi.
+    variants = {code["code"]: code["id"] for code in anonymous["exam"]["variants"]}
+    assert [code["code"] for code in delete_variants(client, exam["id"], [variants[104], variants[105]])["exam"]["variants"]] == [101, 102, 103, 106]
+    assert [code["code"] for code in generate(client, exam["id"], count=3)["exam"]["variants"]] == [101, 102, 103, 104, 105, 106, 107]
+
+    # Una variante con un elaborato è in uso: gli esercizi sono bloccati, la variante non si elimina; titolo e punteggi no.
+    variants = {code["code"]: code["id"] for code in read_exam(client, exam["id"])["variants"]}
+    added = add_submission(client, exam["id"], variants[101])["exam"]
+    assert [(item["code"], item["hasData"]) for item in added["submissions"]] == [(101, False)]
+    assert [code["inUse"] for code in added["variants"]] == [True] + [False] * 6
     assert add_exercises(client, exam["id"], [save_exercise(client, "Altro", [variant("x", ["a", "b"], 0)])])["errors"][0]["code"] == "EXAM_LOCKED"
     assert update_item(client, ids[0], fixedOptions=True)["errors"][0]["code"] == "EXAM_LOCKED"
     removed = gql(client, f"mutation($id: ID!) {{ removeExamExercise(id: $id) {{ {RESULT} }} }}", id=ids[0])["removeExamExercise"]
     assert removed["errors"][0]["code"] == "EXAM_LOCKED"
-    cleared = gql(client, f"mutation($id: ID!) {{ deleteExamCodes(examId: $id) {{ {RESULT} }} }}", id=exam["id"])["deleteExamCodes"]["exam"]
-    assert cleared["codes"] == []
-    removed = gql(client, f"mutation($id: ID!) {{ removeExamExercise(id: $id) {{ {RESULT} }} }}", id=ids[0])["removeExamExercise"]["exam"]
-    assert [item["title"] for item in removed["exercises"]] == ["Serie"]
-    assert generate(client, exam["id"], count=1)["exam"]["codes"][0]["code"] == 101
+    assert delete_variants(client, exam["id"], [variants[101]])["errors"][0]["code"] == "IN_USE"
+    # Senza indicare varianti si eliminano tutte le inutilizzate.
+    assert [code["code"] for code in delete_variants(client, exam["id"])["exam"]["variants"]] == [101]
 
-    listed = gql(client, "query($id: ID!) { exams(courseId: $id) { id title exerciseCount codeCount } }", id=course_id)["exams"]
-    assert listed == [{"id": exam["id"], "title": "Scritto", "exerciseCount": 1, "codeCount": 1}]
+    # Un elaborato con dati si elimina soltanto con conferma esplicita.
+    submission = added["submissions"][0]["id"]
+    answered = update_submission(client, submission, answers="ab")
+    assert answered["errors"] == [] and answered["exam"]["submissions"][0]["answers"] == "AB"
+    assert update_submission(client, submission, answers="A")["errors"][0]["field"] == "answers"
+    assert update_submission(client, submission, answers="AZ")["errors"][0]["field"] == "answers"
+    assert delete_submissions(client, exam["id"], [submission])["errors"][0]["code"] == "HAS_DATA"
+    assert delete_submissions(client, exam["id"], [submission], with_data=True)["exam"]["submissions"] == []
+    assert read_exam(client, exam["id"])["variants"][0]["inUse"] is False
+
+    # Varianti tutte inutilizzate: cambiando la struttura degli esercizi si eliminano.
+    removed = gql(client, f"mutation($id: ID!) {{ removeExamExercise(id: $id) {{ {RESULT} }} }}", id=ids[0])["removeExamExercise"]["exam"]
+    assert [item["title"] for item in removed["exercises"]] == ["Serie"] and removed["variants"] == []
+    assert generate(client, exam["id"], count=1)["exam"]["variants"][0]["code"] == 101
+
+    listed = gql(client, "query($id: ID!) { exams(courseId: $id) { id title exerciseCount variantCount submissionCount } }", id=course_id)["exams"]
+    assert listed == [{"id": exam["id"], "title": "Scritto", "exerciseCount": 1, "variantCount": 1, "submissionCount": 0}]
     gql(client, "mutation($id: ID!) { deleteExam(id: $id) { errors { code } } }", id=exam["id"])
     assert gql(client, "query($id: ID!) { exams(courseId: $id) { id } }", id=course_id)["exams"] == []
 
@@ -287,7 +330,7 @@ def test_public_answers_link(users):
     add_exercises(client, exam_id, [save_exercise(client, "Limiti", [variant("x", ["a", "b", "c"], 1)]),
                                     save_exercise(client, "Serie", [variant("y", ["a", "b"], 0)])])
     exam = generate(client, exam_id, table_id=table_id)["exam"]
-    key = exam["codes"][0]["key"]
+    key = exam["variants"][0]["key"]
     assert answers_link(client, exam_id, False)["exam"] == {"answersToken": None, "answersEnabled": False}
     assert client.get(f"/exams/{exam_id}/answers-qr").json()["code"] == "NO_ANSWERS_LINK"
 
@@ -352,9 +395,11 @@ async def session_user(client, token):
         return await session.scalar(select(LoginSession.user_id).where(LoginSession.token_hash == digest(token)))
 
 
-async def count_prints(client, exam_id):
+async def printed_variants(client, exam_id):
+    """Coordinate delle caselle e data di stampa delle varianti stampate, per codice."""
     async with client.app.state.store.database.sessions() as session:
-        return await session.scalar(select(func.count()).select_from(ExamPrint).where(ExamPrint.exam_id == exam_id))
+        variants = await session.scalars(select(ExamVariant).where(ExamVariant.exam_id == exam_id, ExamVariant.printed_at.is_not(None)))
+        return {variant.code: (variant.bubbles, variant.printed_at) for variant in variants}
 
 
 def compile_zip(content: bytes) -> bytes:
@@ -397,14 +442,13 @@ def test_print_pdf(users):
     assert 'filename="scritto-di-prova.pdf"' in response.headers["content-disposition"]
     assert response.headers["cache-control"] == "no-store"
 
-    # Ogni stampa riuscita memorizza le coordinate delle caselle; la lettura usa l'ultima.
+    # Ogni stampa riuscita memorizza nelle varianti le coordinate delle caselle, usate dalla lettura.
     assert client.get(url).status_code == 200
-    store = Store(client.app.state.store.database, client.portal.call(session_user, client, owner))
-    layout = client.portal.call(store.latest_exam_print, exam_id)
-    assert sorted(layout) == [101, 102, 103]
-    assert {bubble["kind"] for bubble in layout[101]} == {"answer", "code"}
-    assert len([bubble for bubble in layout[101] if bubble["kind"] == "answer"]) == 2
-    assert client.portal.call(count_prints, client, exam_id) == 2
+    printed = client.portal.call(printed_variants, client, exam_id)
+    assert sorted(printed) == [101, 102, 103]
+    assert {bubble["kind"] for bubble in printed[101][0]} == {"answer", "code"}
+    assert len([bubble for bubble in printed[101][0] if bubble["kind"] == "answer"]) == 2
+    assert read_exam(client, exam_id)["submissions"] == []
     assert client.get(url, headers={"X-Gradient-Request": ""}).status_code == 403
 
     # Il sorgente Typst si compila da solo e non registra stampe.
@@ -412,22 +456,42 @@ def test_print_pdf(users):
     assert source.status_code == 200 and source.headers["content-type"] == "application/zip"
     assert 'filename="scritto-di-prova-typst.zip"' in source.headers["content-disposition"]
     assert compile_zip(source.content).startswith(b"%PDF")
-    assert client.portal.call(count_prints, client, exam_id) == 2
+    assert client.portal.call(printed_variants, client, exam_id) == printed
     assert client.get(f"/exams/{exam_id}/typst", headers={"X-Gradient-Request": ""}).status_code == 403
+
+    # Stampa finale: un elaborato senza dati per variante; le varianti in uso si ristampano soltanto con le stesse caselle.
+    assert client.get(url, params={"final": "true"}).status_code == 200
+    exam = read_exam(client, exam_id)
+    assert sorted(item["code"] for item in exam["submissions"]) == [101, 102, 103] and all(code["inUse"] for code in exam["variants"])
+    assert [item["studentMatch"] for item in exam["submissions"] if item["code"] == 101] == ["personal"]
+    assert client.get(url, params={"unused": "true"}).json()["code"] == "NO_CODES"
+    assert client.get(url).status_code == 200
+    assert len(read_exam(client, exam_id)["submissions"]) == 3
+    gql(client, f"mutation($input: UpdateExamInput!) {{ updateExam(input: $input) {{ errors {{ code }} }} }}",
+        input={"id": exam_id, "title": "Scritto di prova con un titolo così lungo da andare a capo e spostare la griglia delle risposte più in basso", "pointsCorrect": "1", "pointsWrong": "0", "pointsBlank": "0"})
+    moved = client.get(url)
+    assert moved.status_code == 409 and moved.json()["code"] == "LAYOUT_CHANGED"
+    assert {code: bubbles for code, (bubbles, _) in client.portal.call(printed_variants, client, exam_id).items()} == {code: bubbles for code, (bubbles, _) in printed.items()}
+    # Una variante nuova si stampa da sola, con le caselle nella nuova posizione.
+    generate(client, exam_id, count=1)
+    assert client.get(url, params={"unused": "true"}).status_code == 200
+    assert sorted(client.portal.call(printed_variants, client, exam_id)) == [101, 102, 103, 104]
+
     gql(client, f"mutation($input: UpdateExamInput!) {{ updateExam(input: $input) {{ errors {{ code }} }} }}",
         input={"id": exam_id, "title": "Scritto di prova", "pointsCorrect": "1", "pointsWrong": "0", "pointsBlank": "0", "header": "#rotto("})
     broken = client.get(url)
     assert broken.status_code == 422 and broken.json()["code"] == "TYPST_ERROR" and "intestazione" in broken.json()["detail"]
-    gql(client, f"mutation($id: ID!) {{ deleteExamCodes(examId: $id) {{ {RESULT} }} }}", id=exam_id)
-    assert client.portal.call(count_prints, client, exam_id) == 0
-    assert client.portal.call(store.latest_exam_print, exam_id) is None
+    assert delete_variants(client, exam_id)["exam"]["variants"] != []
+    assert delete_submissions(client, exam_id, [item["id"] for item in read_exam(client, exam_id)["submissions"]])["errors"] == []
+    assert delete_variants(client, exam_id)["exam"]["variants"] == []
+    assert client.portal.call(printed_variants, client, exam_id) == {}
     client.cookies.set(COOKIE, other)
     assert client.get(url).status_code == 404
     client.cookies.clear()
     assert client.get(url).status_code == 401
 
 
-def test_deleting_table_keeps_personal_codes(users):
+def test_deleting_table_keeps_personal_variants(users):
     client, owner, _ = users
     client.cookies.set(COOKIE, owner)
     course_id = create_course(client)
@@ -439,14 +503,14 @@ def test_deleting_table_keeps_personal_codes(users):
 
     result = gql(client, "mutation($id: ID!) { deleteTable(id: $id) { errors { code } } }", id=table_id)["deleteTable"]
     assert result["errors"] == []
-    # I codici personali conservano i dati anagrafici copiati alla generazione.
-    codes = read_exam(client, exam["id"])["codes"]
+    # Le varianti personali conservano i dati anagrafici copiati alla generazione.
+    codes = read_exam(client, exam["id"])["variants"]
     assert sorted((code["matricola"], code["lastName"], code["personal"]) for code in codes) == [("100", "Rossi", True), ("200", "Bianchi", True)]
 
 
 SAVE = "mutation($input: SaveExerciseInput!) { saveExercise(input: $input) { exercise { id kind points variants { options correct solution } } errors { field message } } }"
 OPEN_EXAM = ("template exercises { id kind points variants { text options correct solution } }"
-             " codes { key layout { exerciseId variant options } }")
+             " variants { code key layout { exerciseId variant options } printedAt inUse } submissions { id code studentMatch student { rowId } points { exerciseId value } hasData }")
 
 
 def open_exercise(client, title, points="8", solution="Si integra.", exercise_id=None):
@@ -499,21 +563,49 @@ def test_open_exercises_and_a3_print(users):
     with zipfile.ZipFile(io.BytesIO(client.get(f"/exams/{exam_id}/typst?flip_back=true").content)) as archive:
         assert json.loads(archive.read("data.json"))["flip_back"] is True
     assert client.get(f"/exams/{exam_id}/typst?paper=a5").json()["code"] == "INVALID_INPUT"
-    generate(client, exam_id, count=3)
-    codes = gql(client, f"query($id: ID!) {{ exam(id: $id) {{ {OPEN_EXAM} }} }}", id=exam_id)["exam"]["codes"]
     ids = [item["id"] for item in exam["exercises"]]
+    # La prima stampa senza codici crea la variante unica, senza codice e ancora inutilizzata.
+    single = gql(client, f"query($id: ID!) {{ exam(id: $id) {{ {OPEN_EXAM} }} }}", id=exam_id)["exam"]["variants"]
+    assert [(code["code"], code["key"], code["inUse"]) for code in single] == [(None, "", False)] and single[0]["printedAt"]
+    assert [item["exerciseId"] for item in single[0]["layout"]] == ids
+
+    # Elaborati della variante unica: uno per studente della tabella, più quelli aggiunti a mano.
+    table_id = create_table(client, course_id, [("100", "Rossi"), ("200", "Bianchi")])
+    link_table(client, exam_id, table_id)
+    created = gql(client, f"mutation($id: ID!) {{ createTableSubmissions(examId: $id) {{ createdCount exam {{ {OPEN_EXAM} }} errors {{ code }} }} }}", id=exam_id)["createTableSubmissions"]
+    assert created["createdCount"] == 2 and {item["studentMatch"] for item in created["exam"]["submissions"]} == {"manual"}
+    again = gql(client, f"mutation($id: ID!) {{ createTableSubmissions(examId: $id) {{ createdCount }} }}", id=exam_id)["createTableSubmissions"]
+    assert again["createdCount"] == 0
+    extra = add_submission(client, exam_id)
+    assert extra["errors"] == [] and len(extra["exam"]["submissions"]) == 3 and {item["code"] for item in extra["exam"]["submissions"]} == {None}
+    # Punti degli esercizi aperti con i modificatori, entro il massimo dell'esercizio.
+    submission = created["exam"]["submissions"][0]["id"]
+    scored = update_submission(client, submission, points=[{"exerciseId": ids[0], "value": "7+"}, {"exerciseId": ids[1], "value": "12"}])
+    assert scored["errors"] == []
+    assert {item["exerciseId"]: item["value"] for item in next(entry for entry in scored["exam"]["submissions"] if entry["id"] == submission)["points"]} == {ids[0]: "7+", ids[1]: "12"}
+    assert update_submission(client, submission, points=[{"exerciseId": ids[0], "value": "8+"}])["errors"][0]["field"] == "points"
+    assert update_submission(client, submission, answers="A")["errors"][0]["field"] == "answers"
+    cleared = update_submission(client, submission, points=[{"exerciseId": ids[1], "value": ""}])["exam"]
+    assert [item["value"] for entry in cleared["submissions"] if entry["id"] == submission for item in entry["points"]] == ["7+"]
+    # La variante unica è in uso: non si generano varianti con codice.
+    assert generate(client, exam_id, count=3)["errors"][0]["code"] == "EXAM_LOCKED"
+    delete_submissions(client, exam_id, [item["id"] for item in cleared["submissions"]], with_data=True)
+
+    # Senza elaborati, generando varianti con codice la variante unica si elimina.
+    generate(client, exam_id, count=3)
+    codes = gql(client, f"query($id: ID!) {{ exam(id: $id) {{ {OPEN_EXAM} }} }}", id=exam_id)["exam"]["variants"]
+    assert [code["code"] for code in codes] == [101, 102, 103]
     assert [code["key"] for code in codes] == ["", "", ""]
     assert all([item["exerciseId"] for item in code["layout"]] == ids for code in codes)
     assert client.get(url).status_code == 200
     # Il modello A3 non registra coordinate: la lettura ottica non si applica.
-    store = Store(client.app.state.store.database, client.portal.call(session_user, client, owner))
-    assert client.portal.call(store.latest_exam_print, exam_id) is None
+    assert all(bubbles is None for bubbles, _ in client.portal.call(printed_variants, client, exam_id).values())
 
     # Controlli del modello: A4 solo risposta multipla, A3 esattamente due esercizi aperti.
     assert set_template(client, exam_id, "A4")["exam"]["template"] == "A4"
     assert client.get(url).json()["code"] == "TEMPLATE_MISMATCH"
     set_template(client, exam_id, "A3")
-    gql(client, f"mutation($id: ID!) {{ deleteExamCodes(examId: $id) {{ {RESULT} }} }}", id=exam_id)
+    delete_variants(client, exam_id)
     add_exercises(client, exam_id, [choice_id])
     assert client.get(url).json()["code"] == "TEMPLATE_MISMATCH"
 
@@ -583,14 +675,14 @@ def test_revisions_archive_and_exam(users):
     assert call(store.exam, exam_id).exercises[0].source_id is None
     with pytest.raises(InputError):
         call(store.exercise, ref.id)
-    # Con codici generati la struttura dell'esercizio del compito è bloccata.
-    generate(client, exam_id, count=1)
+    # Con varianti in uso la struttura dell'esercizio del compito è bloccata.
+    add_submission(client, exam_id, generate(client, exam_id, count=1)["exam"]["variants"][0]["id"])
     with pytest.raises(InputError):
         call(store.revise_exam_exercise, item_id, "x", [choice("y", options=("a", "b", "c"))])
 
 
-def test_correct_exercises_after_codes(users):
-    """Con codici generati si correggono testi e risposta giusta: la chiave segue, i layout no;
+def test_correct_exercises_after_variants(users):
+    """Con varianti in uso si correggono testi e risposta giusta: la chiave segue, i layout no;
     tipo, numero di varianti e di risposte restano bloccati, anche scegliendo una versione."""
     client, owner, _ = users
     client.cookies.set(COOKIE, owner)
@@ -601,15 +693,16 @@ def test_correct_exercises_after_codes(users):
     item_id = add_exercises(client, exam_id, [ref.id])["exam"]["exercises"][0]["id"]
     before = generate(client, exam_id, count=4)["exam"]
     check_keys(before)
+    before = add_submission(client, exam_id, before["variants"][0]["id"])["exam"]
 
     # Corretta la risposta giusta della seconda variante, e ritoccato un testo.
     corrected = call(store.revise_exam_exercise, item_id, "Limite corretto", [choice("Uno, ritoccato", ("a", "b", "c"), 0), choice("Due", ("a", "b", "c"), 2)])
     assert corrected.exercises[0].title == "Limite corretto"
     after = read_exam(client, exam_id)
-    assert [code["layout"] for code in after["codes"]] == [code["layout"] for code in before["codes"]]
+    assert [code["layout"] for code in after["variants"]] == [code["layout"] for code in before["variants"]]
     check_keys(after)
-    changed = [code["code"] for old, code in zip(before["codes"], after["codes"]) if old["key"] != code["key"]]
-    assert changed == [code["code"] for code in after["codes"] if code["layout"][0]["variant"] == 1] and changed
+    changed = [code["code"] for old, code in zip(before["variants"], after["variants"]) if old["key"] != code["key"]]
+    assert changed == [code["code"] for code in after["variants"] if code["layout"][0]["variant"] == 1] and changed
 
     # Struttura diversa: tipo, varianti, risposte.
     for kind, variants in ((None, [choice("Uno", ("a", "b", "c"))]),
@@ -629,7 +722,7 @@ def test_correct_exercises_after_codes(users):
     with pytest.raises(InputError):
         call(store.update_exam_exercise, item_id, None, False, incompatible.id)
     assert update_item(client, item_id, fixedOptions=True)["errors"][0]["code"] == "EXAM_LOCKED"
-    assert [code["layout"] for code in read_exam(client, exam_id)["codes"]] == [code["layout"] for code in before["codes"]]
+    assert [code["layout"] for code in read_exam(client, exam_id)["variants"]] == [code["layout"] for code in before["variants"]]
 
 
 def test_revisions_do_not_leak(users):

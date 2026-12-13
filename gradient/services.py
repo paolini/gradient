@@ -8,13 +8,13 @@ from uuid import UUID
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import delete, exists, func, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import aliased, defer
+from sqlalchemy.orm import defer
 
 from gradient.cells import (
     BUILTIN_KINDS, BUILTIN_NAMES, CUSTOM_KINDS, NUMBER_KINDS, TEXT_KINDS, CellError, GradeScale,
-    grade_violation, parse_decimal, parse_flag, parse_grade, parse_number, parse_text,
+    format_grade, grade_violation, parse_decimal, parse_flag, parse_grade, parse_number, parse_text,
 )
 from gradient.database import Database
 from gradient.handwriting import Candidate, match_sheets
@@ -25,7 +25,7 @@ from gradient.recording import (
     RecordSummary, Skipped, StudentChange, compatible, current_text, new_column_scale, proposed_name, same_value, sheet_values,
 )
 from gradient.models import (
-    ApiToken, Cell, Container, ContainerRef, Course, CourseInvitation, CourseTable, CourseTeacher, Exam, ExamCode, ExamExercise, ExamPrint, ExamScan, ExamScanSheet, Revision,
+    ApiToken, Cell, Container, ContainerRef, Course, CourseInvitation, CourseTable, CourseTeacher, Exam, ExamExercise, ExamScan, ExamScanSheet, ExamSubmission, ExamVariant, Revision,
     StudentRow, TableColumn, TableView, User, new_id,
 )
 from gradient.csv_import import ImportedStudent, Preview
@@ -145,11 +145,16 @@ class HistoryNode:
 class ExamData:
     exam: Exam
     exercises: list[ExamItem]
-    codes: list[ExamCode]
+    variants: list[ExamVariant]
+    submissions: list[ExamSubmission]
+    # Studenti effettivi degli elaborati, per identificativo della riga.
+    rows: dict[str, StudentRow] = field(default_factory=dict)
+    # Foglio scansionato che alimenta ogni elaborato: elaborato → (foglio, scansione, pagina).
+    sources: dict[str, tuple[str, str, int]] = field(default_factory=dict)
 
 
 @dataclass
-class GeneratedCodes:
+class GeneratedVariants:
     data: ExamData
     created: int
     warnings: list[str]
@@ -168,13 +173,13 @@ class PublicAnswers:
 
 @dataclass
 class ScanData:
-    """Elaborazione con i suoi fogli e i dati del compito per chiavi, punteggi e studenti."""
+    """Elaborazione con i suoi fogli e i dati del compito per chiavi, punteggi, elaborati e studenti."""
     scan: ExamScan
     sheets: list[ExamScanSheet]
     exam: Exam
-    codes: dict[int, ExamCode]
+    context: "SheetContext"
     copies: dict[str, ExerciseCopy]
-    # Studenti abbinati ai fogli, per identificativo della riga.
+    # Studenti effettivi degli elaborati, per identificativo della riga.
     rows: dict[str, StudentRow]
 
 
@@ -1242,24 +1247,29 @@ class Store:
         return await self.require_exam(session, item.exam_id, "id"), item
 
     @staticmethod
-    async def has_codes(session, exam: Exam) -> bool:
-        return bool(await session.scalar(select(func.count()).select_from(ExamCode).where(ExamCode.exam_id == exam.id)))
+    async def variants_in_use(session, exam_id: str) -> set[str]:
+        """Varianti con almeno un elaborato: non si eliminano e fissano la struttura del compito."""
+        return set(await session.scalars(select(ExamSubmission.variant_id).where(ExamSubmission.exam_id == exam_id).distinct()))
+
+    @staticmethod
+    async def release_variants(session, exam: Exam, field: str = "examId"):
+        """Prima di cambiare la struttura del compito (esercizi aggiunti, tolti, riordinati, ordine
+        fisso delle risposte, revisioni con un'altra struttura): con varianti in uso rifiuta, perché i
+        fogli distribuiti resterebbero incoerenti; altrimenti elimina le varianti, tutte inutilizzate,
+        che si possono rigenerare (l'interfaccia avvisa prima)."""
+        if await Store.variants_in_use(session, exam.id):
+            raise InputError(field, "Il compito ha elaborati: non si possono aggiungere, togliere o riordinare esercizi, né cambiare il tipo, "
+                             "il numero di varianti o di risposte degli esercizi. Eliminare prima gli elaborati.", "EXAM_LOCKED")
+        await session.execute(delete(ExamVariant).where(ExamVariant.exam_id == exam.id))
 
     @staticmethod
     async def ensure_compatible(session, exam: Exam, current: Revision, kind: str, variants: list[dict], field: str):
-        """Con codici generati un esercizio del compito può passare soltanto a una revisione con la
-        stessa struttura (same_structure): i codici conservano indice della variante e permutazione
-        delle risposte, mentre chiave, punteggi e risposte pubbliche si ricavano dalla revisione."""
-        if await Store.has_codes(session, exam) and not same_structure(current, kind, variants):
-            raise InputError(field, "Il compito ha già dei codici: non si possono cambiare il tipo, il numero di varianti "
-                             "né il numero di risposte delle varianti.", "EXAM_LOCKED")
-
-    @staticmethod
-    async def ensure_without_codes(session, exam: Exam):
-        """Con codici generati gli esercizi non si aggiungono, tolgono, riordinano né cambiano
-        l'ordine fisso delle risposte: i fogli già composti resterebbero incoerenti."""
-        if await Store.has_codes(session, exam):
-            raise InputError("examId", "Il compito ha già dei codici: eliminarli prima di modificare gli esercizi.", "EXAM_LOCKED")
+        """Un esercizio del compito passa a una revisione con un'altra struttura (same_structure)
+        soltanto se nessuna variante è in uso, e allora le varianti si eliminano: le varianti
+        conservano indice della variante e permutazione delle risposte, mentre chiave, punteggi e
+        risposte pubbliche si ricavano dalla revisione."""
+        if not same_structure(current, kind, variants):
+            await Store.release_variants(session, exam, field)
 
     async def exam_items(self, session, exam_id: str) -> list[ExamItem]:
         """Esercizi del compito con il contenuto delle loro revisioni e i riferimenti dello stesso
@@ -1284,16 +1294,27 @@ class Store:
                 for item, revision in rows]
 
     async def load_exam(self, session, exam: Exam) -> ExamData:
-        codes = list(await session.scalars(select(ExamCode).where(ExamCode.exam_id == exam.id).order_by(ExamCode.code)))
-        return ExamData(exam, await self.exam_items(session, exam.id), codes)
+        variants = list(await session.scalars(select(ExamVariant).where(ExamVariant.exam_id == exam.id)
+                                              .order_by(ExamVariant.code.is_(None), ExamVariant.code).options(defer(ExamVariant.bubbles))))
+        submissions = list(await session.scalars(select(ExamSubmission).where(ExamSubmission.exam_id == exam.id)
+                                                 .order_by(ExamSubmission.created_at, ExamSubmission.id)))
+        row_ids = {item.row_id for item in submissions if item.row_id}
+        rows = {row.id: row for row in await session.scalars(select(StudentRow).where(StudentRow.id.in_(row_ids)))} if row_ids else {}
+        sources = {}
+        if submissions:
+            query = (select(ExamScanSheet.submission_id, ExamScanSheet.id, ExamScanSheet.scan_id, ExamScanSheet.page)
+                     .join(ExamScan, ExamScan.id == ExamScanSheet.scan_id).where(ExamScan.exam_id == exam.id, ExamScanSheet.submission_id.is_not(None)))
+            sources = {submission_id: (sheet_id, scan_id, page) for submission_id, sheet_id, scan_id, page in await session.execute(query)}
+        return ExamData(exam, await self.exam_items(session, exam.id), variants, submissions, rows, sources)
 
     async def exams(self, course_id: str):
         course_id = identifier(course_id, "courseId")
         exercises = select(func.count()).where(ExamExercise.exam_id == Exam.id).correlate(Exam).scalar_subquery()
-        codes = select(func.count()).where(ExamCode.exam_id == Exam.id).correlate(Exam).scalar_subquery()
+        variants = select(func.count()).where(ExamVariant.exam_id == Exam.id).correlate(Exam).scalar_subquery()
+        submissions = select(func.count()).where(ExamSubmission.exam_id == Exam.id).correlate(Exam).scalar_subquery()
         async with self.sessions() as session:
             await self.require(session, Course, course_id, "courseId")
-            query = select(Exam, exercises, codes).where(Exam.course_id == course_id).order_by(Exam.created_at.desc(), Exam.id)
+            query = select(Exam, exercises, variants, submissions).where(Exam.course_id == course_id).order_by(Exam.created_at.desc(), Exam.id)
             return [tuple(row) for row in await session.execute(query)]
 
     async def exam(self, exam_id: str) -> ExamData:
@@ -1309,7 +1330,7 @@ class Store:
         async with self.sessions.begin() as session:
             await self.require(session, Course, course_id, "courseId")
             session.add(exam)
-        return ExamData(exam, [], [])
+        return ExamData(exam, [], [], [])
 
     @staticmethod
     def points(value: str, field: str) -> Decimal:
@@ -1373,7 +1394,7 @@ class Store:
             raise InputError("exerciseIds", "Esercizi ripetuti nella scelta.")
         async with self.sessions.begin() as session:
             exam = await self.require_exam(session, exam_id)
-            await self.ensure_without_codes(session, exam)
+            await self.release_variants(session, exam)
             present = list(await session.scalars(select(ExamExercise).where(ExamExercise.exam_id == exam.id)))
             if len(present) + len(ids) > MAX_EXAM_EXERCISES:
                 raise InputError("exerciseIds", f"Al massimo {MAX_EXAM_EXERCISES} esercizi per compito.")
@@ -1413,8 +1434,8 @@ class Store:
         sceglie una revisione visibile dello stesso esercizio, refresh la discendente visibile più recente."""
         async with self.sessions.begin() as session:
             exam, item = await self.require_exam_exercise(session, item_id)
-            if fixed_options is not None:
-                await self.ensure_without_codes(session, exam)
+            if fixed_options is not None and fixed_options != item.fixed_options:
+                await self.release_variants(session, exam)
                 item.fixed_options = fixed_options
             current = await session.get(Revision, item.revision_id)
             target = None
@@ -1440,7 +1461,7 @@ class Store:
                                    kind: str | None = None) -> ExamData:
         """Ritocco per il compito: una revisione figlia su cui si sposta soltanto il riferimento del
         compito, visibile soltanto a chi vede il compito e non a chi vede l'esercizio di partenza.
-        Anche il tipo può cambiare, ma non con codici generati (vedi ensure_compatible)."""
+        Anche il tipo può cambiare, ma non con varianti in uso (vedi ensure_compatible)."""
         kind = exercise_kind(kind) if kind is not None else None
         async with self.sessions.begin() as session:
             exam, item = await self.require_exam_exercise(session, item_id)
@@ -1460,7 +1481,7 @@ class Store:
     async def remove_exam_exercise(self, item_id: str) -> ExamData:
         async with self.sessions.begin() as session:
             exam, item = await self.require_exam_exercise(session, item_id)
-            await self.ensure_without_codes(session, exam)
+            await self.release_variants(session, exam)
             await session.delete(item)
             exam.updated_at = now()
             await session.flush()
@@ -1471,24 +1492,27 @@ class Store:
         ids = [identifier(item, "exerciseIds") for item in item_ids]
         async with self.sessions.begin() as session:
             exam = await self.require_exam(session, exam_id)
-            await self.ensure_without_codes(session, exam)
             items = {item.id: item for item in await session.scalars(select(ExamExercise).where(ExamExercise.exam_id == exam.id))}
             if sorted(ids) != sorted(items):
                 raise InputError("exerciseIds", "L'ordine deve contenere tutti gli esercizi del compito. Ricaricare la pagina.", "NOT_FOUND")
+            if [item_id for item_id, _ in sorted(items.items(), key=lambda pair: (pair[1].position, pair[0]))] != ids:
+                await self.release_variants(session, exam)
             for position, item_id in enumerate(ids):
                 items[item_id].position = position
             exam.updated_at = now()
             await session.flush()
             return await self.load_exam(session, exam)
 
-    async def generate_exam_codes(self, exam_id: str, personal: bool, count: int | None) -> GeneratedCodes:
-        """Genera compiti personali (uno per studente della tabella collegata al compito) oppure count compiti anonimi.
+    # Varianti del compito
 
-        Gli studenti che hanno già un codice in questo compito non ne ricevono un altro."""
+    async def generate_exam_variants(self, exam_id: str, personal: bool, count: int | None) -> GeneratedVariants:
+        """Genera varianti personali (una per studente della tabella collegata al compito) oppure count
+        varianti anonime. Gli studenti che hanno già una variante personale non ne ricevono un'altra.
+        I codici sono i più bassi liberi da 101: quelli delle varianti eliminate si riassegnano."""
         if personal == (count is not None):
-            raise InputError("count", "Indicare compiti personali oppure il numero di compiti anonimi.")
+            raise InputError("count", "Indicare varianti personali oppure il numero di varianti anonime.")
         if count is not None and not 1 <= count <= MAX_ANONYMOUS_CODES:
-            raise InputError("count", f"Il numero di compiti deve essere fra 1 e {MAX_ANONYMOUS_CODES}.")
+            raise InputError("count", f"Il numero di varianti deve essere fra 1 e {MAX_ANONYMOUS_CODES}.")
         warnings: list[str] = []
         try:
             async with self.sessions.begin() as session:
@@ -1496,87 +1520,373 @@ class Store:
                 exercises = await self.exam_items(session, exam.id)
                 if not exercises:
                     raise InputError("examId", "Il compito non contiene esercizi.")
+                single = await session.scalar(select(ExamVariant).where(ExamVariant.exam_id == exam.id, ExamVariant.code.is_(None)))
+                if single is not None:
+                    if single.id in await self.variants_in_use(session, exam.id):
+                        raise InputError("examId", "Il compito ha già elaborati della variante unica, senza codice: non si possono generare varianti con codice.", "EXAM_LOCKED")
+                    await session.delete(single)
+                    await session.flush()
                 students: list[StudentRow | None]
                 if personal:
                     table = await session.get(CourseTable, exam.table_id) if exam.table_id else None
                     if table is None or table.course_id != exam.course_id:
-                        raise InputError("tableId", "Collegare una tabella al compito, nelle impostazioni, per generare i codici personali.", "NO_TABLE")
+                        raise InputError("tableId", "Collegare una tabella al compito, nelle impostazioni, per generare le varianti personali.", "NO_TABLE")
                     rows = list(await session.scalars(select(StudentRow).where(StudentRow.table_id == table.id).order_by(StudentRow.last_name, StudentRow.first_name, StudentRow.id)))
                     if not rows:
                         raise InputError("tableId", "La tabella non contiene studenti.")
-                    done = set(await session.scalars(select(ExamCode.row_id).where(ExamCode.exam_id == exam.id, ExamCode.row_id.is_not(None))))
+                    done = set(await session.scalars(select(ExamVariant.row_id).where(ExamVariant.exam_id == exam.id, ExamVariant.row_id.is_not(None))))
                     students = [row for row in rows if row.id not in done]
                     if len(students) < len(rows):
-                        warnings.append(f"{len(rows) - len(students)} studenti avevano già un codice e sono stati saltati.")
+                        warnings.append(f"{len(rows) - len(students)} studenti avevano già una variante e sono stati saltati.")
                     if not students:
-                        raise InputError("tableId", "Tutti gli studenti della tabella hanno già un codice.", "NOTHING_TO_GENERATE")
+                        raise InputError("tableId", "Tutti gli studenti della tabella hanno già una variante.", "NOTHING_TO_GENERATE")
                     missing = sum(1 for row in students if not row.matricola)
                     if missing:
-                        warnings.append(f"{missing} studenti senza matricola: il codice è associato soltanto al nome.")
+                        warnings.append(f"{missing} studenti senza matricola: la variante è associata soltanto al nome.")
                 else:
                     students = [None] * count
-                existing = await session.scalar(select(func.count()).select_from(ExamCode).where(ExamCode.exam_id == exam.id))
-                if existing + len(students) > MAX_CODES_PER_EXAM:
-                    raise InputError("count", f"Al massimo {MAX_CODES_PER_EXAM} codici per compito.")
-                last = await session.scalar(select(func.max(ExamCode.code)).where(ExamCode.exam_id == exam.id))
-                first = FIRST_CODE if last is None else last + 1
+                used = set(await session.scalars(select(ExamVariant.code).where(ExamVariant.exam_id == exam.id, ExamVariant.code.is_not(None))))
+                if len(used) + len(students) > MAX_CODES_PER_EXAM:
+                    raise InputError("count", f"Al massimo {MAX_CODES_PER_EXAM} varianti per compito.")
+                codes, candidate = [], FIRST_CODE
+                while len(codes) < len(students):
+                    if candidate not in used:
+                        codes.append(candidate)
+                    candidate += 1
                 copies = [copy_of(item) for item in exercises]
                 created = now()
-                for offset, (student, layout) in enumerate(zip(students, generate_layouts(copies, len(students)))):
-                    session.add(ExamCode(
-                        id=new_id(), exam_id=exam.id, code=first + offset, layout=layout, created_at=created,
+                for code, student, layout in zip(codes, students, generate_layouts(copies, len(students))):
+                    session.add(ExamVariant(
+                        id=new_id(), exam_id=exam.id, code=code, layout=layout, created_at=created,
                         row_id=student.id if student else None, matricola=student.matricola if student else None,
                         first_name=student.first_name if student else None, last_name=student.last_name if student else None,
                     ))
                 exam.updated_at = created
                 await session.flush()
-                return GeneratedCodes(await self.load_exam(session, exam), len(students), warnings)
+                return GeneratedVariants(await self.load_exam(session, exam), len(students), warnings)
         except IntegrityError as error:
             if duplicate_key(error):
-                raise InputError("examId", "Codici generati contemporaneamente da un'altra richiesta: riprovare.", "CONFLICT") from None
+                raise InputError("examId", "Varianti generate contemporaneamente da un'altra richiesta: riprovare.", "CONFLICT") from None
             raise
 
+    async def delete_exam_variants(self, exam_id: str, variant_ids: list[str] | None = None) -> ExamData:
+        """Elimina varianti inutilizzate: quelle indicate, oppure tutte. Le varianti in uso (con
+        elaborati) non si eliminano: prima vanno eliminati i loro elaborati."""
+        async with self.sessions.begin() as session:
+            exam = await self.require_exam(session, exam_id)
+            used = await self.variants_in_use(session, exam.id)
+            query = select(ExamVariant).where(ExamVariant.exam_id == exam.id)
+            if variant_ids is not None:
+                ids = {identifier(item, "variantIds") for item in variant_ids}
+                variants = list(await session.scalars(query.where(ExamVariant.id.in_(ids))))
+                if len(variants) != len(ids):
+                    raise InputError("variantIds", "Variante non trovata nel compito.", "NOT_FOUND")
+                busy = sorted(variant.code for variant in variants if variant.id in used and variant.code is not None)
+                if busy or any(variant.id in used for variant in variants):
+                    listed = ", ".join(str(code) for code in busy[:10])
+                    raise InputError("variantIds", f"Varianti in uso, con elaborati: {listed or 'variante unica'}. Eliminare prima gli elaborati.", "IN_USE")
+            else:
+                variants = [variant for variant in await session.scalars(query) if variant.id not in used]
+            for variant in variants:
+                await session.delete(variant)
+            exam.updated_at = now()
+            await session.flush()
+            return await self.load_exam(session, exam)
+
     async def exam_print(self, exam_id: str) -> tuple[Course, ExamData]:
-        """Dati per la stampa: il compito con tutti i suoi codici e il corso. I controlli che
+        """Dati per la stampa: il compito con le sue varianti e il corso. I controlli che
         dipendono dal modello di stampa (codici obbligatori, tipi di esercizio) sono in printing."""
         async with self.sessions() as session:
             exam = await self.require_exam(session, exam_id, "id")
             data = await self.load_exam(session, exam)
             return await session.get(Course, exam.course_id), data
 
-    async def save_exam_print(self, exam_id: str, code_ids: list[str], bubbles: list[dict]) -> ExamPrint:
-        """Memorizza le coordinate delle caselle di una stampa appena prodotta.
+    @staticmethod
+    def same_bubbles(old: list[dict] | None, new: list[dict] | None) -> bool:
+        """Coordinate uguali a meno di un centesimo di millimetro: i fogli si leggono allo stesso modo."""
+        if old is None or new is None:
+            return old is None and new is None
+        if len(old) != len(new):
+            return False
+        for first, second in zip(old, new):
+            if {key: value for key, value in first.items() if key not in ("x", "y")} != {key: value for key, value in second.items() if key not in ("x", "y")}:
+                return False
+            if abs(first["x"] - second["x"]) > 0.01 or abs(first["y"] - second["y"]) > 0.01:
+                return False
+        return True
 
-        Se nel frattempo i codici sono cambiati la stampa non corrisponde più al compito."""
-        layout: dict[str, list[dict]] = {}
+    @staticmethod
+    def new_submission(variant: ExamVariant, created: datetime) -> ExamSubmission:
+        """Elaborato senza dati della variante; nei codici personali lo studente è quello previsto."""
+        personal = variant.first_name is not None
+        return ExamSubmission(id=new_id(), exam_id=variant.exam_id, variant_id=variant.id, row_id=variant.row_id if personal else None,
+                              student_match="personal" if personal else None, created_at=created, updated_at=created)
+
+    async def add_variant_submissions(self, session, exam: Exam, variants: list[ExamVariant]) -> int:
+        """Un elaborato senza dati per ogni variante con codice che non ne ha; poi i fogli scansionati
+        rimasti senza elaborato si ricollegano."""
+        used = await self.variants_in_use(session, exam.id)
+        created = now()
+        added = 0
+        for variant in variants:
+            if variant.code is not None and variant.id not in used:
+                session.add(self.new_submission(variant, created))
+                added += 1
+        await session.flush()
+        if added:
+            await self.link_pending_sheets(session, exam)
+        return added
+
+    async def save_exam_print(self, exam_id: str, variant_ids: list[str], bubbles: list[dict], final: bool = False,
+                              single_layout: list[dict] | None = None) -> int:
+        """Registra una stampa appena prodotta: le coordinate delle caselle delle varianti stampate.
+
+        Le varianti inutilizzate prendono le nuove coordinate; quelle in uso si ristampano soltanto se
+        le coordinate sono identiche, perché i fogli già distribuiti si leggono con quelle. Con final
+        (stampa finale) ogni variante stampata con codice riceve un elaborato senza dati. single_layout:
+        stampa senza varianti del modello A3, che crea la variante unica senza codice. Restituisce il
+        numero di elaborati creati."""
+        by_code: dict[int | None, list[dict]] = {}
         for bubble in bubbles:
-            layout.setdefault(str(bubble["code"]), []).append({key: value for key, value in bubble.items() if key != "code"})
+            by_code.setdefault(bubble["code"], []).append({key: value for key, value in bubble.items() if key != "code"})
         async with self.sessions.begin() as session:
             exam = await self.require_exam(session, exam_id, "id")
-            current = set(await session.scalars(select(ExamCode.id).where(ExamCode.exam_id == exam.id)))
-            if current != set(code_ids):
-                raise InputError("id", "I codici del compito sono cambiati durante la stampa: riprovare.", "CONFLICT")
-            record = ExamPrint(id=new_id(), exam_id=exam.id, created_at=datetime.now(UTC).replace(tzinfo=None), code_ids=code_ids, layout=layout)
-            session.add(record)
-        return record
+            printed = now()
+            if single_layout is not None:
+                if await session.scalar(select(func.count()).select_from(ExamVariant).where(ExamVariant.exam_id == exam.id)):
+                    raise InputError("id", "Le varianti del compito sono cambiate durante la stampa: riprovare.", "CONFLICT")
+                session.add(ExamVariant(id=new_id(), exam_id=exam.id, code=None, layout=single_layout, printed_at=printed, created_at=printed))
+                return 0
+            variants = list(await session.scalars(select(ExamVariant).where(ExamVariant.exam_id == exam.id, ExamVariant.id.in_(variant_ids))))
+            if len(variants) != len(set(variant_ids)):
+                raise InputError("id", "Le varianti del compito sono cambiate durante la stampa: riprovare.", "CONFLICT")
+            used = await self.variants_in_use(session, exam.id)
+            changed = sorted(variant.code for variant in variants if variant.id in used and variant.code is not None
+                             and variant.bubbles is not None and not self.same_bubbles(variant.bubbles, by_code.get(variant.code)))
+            if changed:
+                listed = ", ".join(str(code) for code in changed[:10]) + ("…" if len(changed) > 10 else "")
+                raise InputError("id", f"Le caselle non sarebbero nella stessa posizione dei fogli già distribuiti (codici {listed}): "
+                                 "il titolo, le istruzioni o il numero di domande sono cambiati. Ristampare soltanto le varianti inutilizzate, "
+                                 "oppure ripristinare il compito com'era.", "LAYOUT_CHANGED")
+            for variant in variants:
+                if variant.id not in used or variant.bubbles is None:
+                    variant.bubbles = by_code.get(variant.code)
+                variant.printed_at = printed
+            return await self.add_variant_submissions(session, exam, variants) if final else 0
 
-    async def latest_exam_print(self, exam_id: str) -> dict[int, list[dict]] | None:
-        """Coordinate dell'ultima stampa, nel formato di omr.read_sheet; None se mai stampato."""
-        async with self.sessions() as session:
-            exam = await self.require_exam(session, exam_id, "id")
-            record = await session.scalar(select(ExamPrint).where(ExamPrint.exam_id == exam.id).order_by(ExamPrint.created_at.desc()).limit(1))
-        if record is None:
-            return None
-        return {int(code): [{"code": int(code), **bubble} for bubble in items] for code, items in record.layout.items()}
+    # Elaborati
 
-    async def delete_exam_codes(self, exam_id: str) -> ExamData:
+    @staticmethod
+    def has_data(submission: ExamSubmission) -> bool:
+        return submission.answers is not None or bool(submission.points)
+
+    async def require_submission(self, session, submission_id: str, field: str = "id") -> tuple[Exam, ExamSubmission]:
+        submission = await session.get(ExamSubmission, identifier(submission_id, field))
+        if submission is None:
+            raise InputError(field, "Elaborato non trovato.", "NOT_FOUND")
+        return await self.require_exam(session, submission.exam_id, field), submission
+
+    @staticmethod
+    async def single_variant(session, exam: Exam, items: list[ExamItem], create: bool) -> ExamVariant:
+        """Variante unica senza codice: esercizi nell'ordine del compito, prima variante di ciascuno,
+        risposte nell'ordine scritto. Non esiste se il compito ha varianti con codice."""
+        variants = list(await session.scalars(select(ExamVariant).where(ExamVariant.exam_id == exam.id)))
+        if any(variant.code is not None for variant in variants):
+            raise InputError("variantId", "Il compito ha varianti con codice: scegliere il codice dell'elaborato.", "VARIANT_REQUIRED")
+        if variants:
+            return variants[0]
+        if not create or not items:
+            raise InputError("examId", "Il compito non contiene esercizi.")
+        variant = ExamVariant(id=new_id(), exam_id=exam.id, code=None, created_at=now(),
+                              layout=[{"exercise": item.id, "variant": 0, "options": list(range(len(item.variants[0]["options"])))} for item in items])
+        session.add(variant)
+        await session.flush()
+        return variant
+
+    async def create_variant_submissions(self, exam_id: str) -> tuple[ExamData, int]:
+        """Elaborati senza dati per le varianti stampate e ancora inutilizzate, come dopo una stampa
+        finale: per i fogli distribuiti senza aver scelto la stampa finale."""
         async with self.sessions.begin() as session:
             exam = await self.require_exam(session, exam_id)
-            # Le stampe si riferiscono ai codici eliminati: i loro fogli non sono più correggibili.
-            await session.execute(delete(ExamPrint).where(ExamPrint.exam_id == exam.id))
-            await session.execute(delete(ExamCode).where(ExamCode.exam_id == exam.id))
-            exam.updated_at = now()
+            variants = list(await session.scalars(select(ExamVariant).where(ExamVariant.exam_id == exam.id, ExamVariant.printed_at.is_not(None))))
+            added = await self.add_variant_submissions(session, exam, variants)
+            return await self.load_exam(session, exam), added
+
+    async def create_table_submissions(self, exam_id: str) -> tuple[ExamData, int]:
+        """Compito a variante unica: un elaborato per ogni studente della tabella del compito che non
+        ne ha già uno, con lo studente scelto."""
+        async with self.sessions.begin() as session:
+            exam = await self.require_exam(session, exam_id)
+            if exam.table_id is None:
+                raise InputError("examId", "Collegare una tabella al compito, nelle impostazioni.", "NO_TABLE")
+            variant = await self.single_variant(session, exam, await self.exam_items(session, exam.id), create=True)
+            done = set(await session.scalars(select(ExamSubmission.row_id).where(ExamSubmission.exam_id == exam.id, ExamSubmission.row_id.is_not(None))))
+            rows = [row for row in await session.scalars(select(StudentRow).where(StudentRow.table_id == exam.table_id)) if row.id not in done]
+            created = now()
+            for row in rows:
+                session.add(ExamSubmission(id=new_id(), exam_id=exam.id, variant_id=variant.id, row_id=row.id, student_match="manual",
+                                           created_at=created, updated_at=created))
+            exam.updated_at = created
+            await session.flush()
+            return await self.load_exam(session, exam), len(rows)
+
+    async def add_exam_submission(self, exam_id: str, variant_id: str | None) -> ExamData:
+        """Elaborato senza dati, per esempio di una fotocopia o di uno studente non previsto; senza
+        variante, l'elaborato della variante unica (creata se il compito non ha varianti)."""
+        async with self.sessions.begin() as session:
+            exam = await self.require_exam(session, exam_id)
+            if variant_id is not None:
+                variant = await session.get(ExamVariant, identifier(variant_id, "variantId"))
+                if variant is None or variant.exam_id != exam.id:
+                    raise InputError("variantId", "Variante non trovata nel compito.", "NOT_FOUND")
+            else:
+                variant = await self.single_variant(session, exam, await self.exam_items(session, exam.id), create=True)
+            created = now()
+            session.add(ExamSubmission(id=new_id(), exam_id=exam.id, variant_id=variant.id, created_at=created, updated_at=created))
+            exam.updated_at = created
+            await session.flush()
             return await self.load_exam(session, exam)
+
+    async def variant_questions(self, session, exam: Exam, variant: ExamVariant) -> tuple[list[dict], dict[str, ExamItem]]:
+        items = {item.id: item for item in await self.exam_items(session, exam.id)}
+        return choice_items(variant.layout, {item_id: copy_of(item) for item_id, item in items.items()}), items
+
+    async def checked_answers(self, session, exam: Exam, variant: ExamVariant, answers: str) -> str:
+        """Risposte di un elaborato: una lettera valida per domanda a risposta multipla, '-' per la vuota."""
+        questions, items = await self.variant_questions(session, exam, variant)
+        if not questions:
+            raise InputError("answers", "Il compito non ha domande a risposta multipla.")
+        answers = answers.strip().upper()
+        if len(answers) != len(questions):
+            raise InputError("answers", f"Indicare {len(questions)} risposte, una per domanda ('-' per la vuota).")
+        for position, (letter, item) in enumerate(zip(answers, questions), start=1):
+            options = len(items[item["exercise"]].variants[item["variant"]]["options"])
+            if letter != "-" and letter not in LETTERS[:options]:
+                raise InputError("answers", f"Domanda {position}: risposta «{letter}» non valida (da A a {LETTERS[options - 1]}, oppure -).")
+        return answers
+
+    async def checked_points(self, session, exam: Exam, points: dict[str, str]) -> dict[str, str]:
+        """Punti degli esercizi aperti: voti con i modificatori +, - e L, entro il punteggio massimo
+        dell'esercizio se indicato; un valore vuoto toglie i punti."""
+        items = {item.id: item for item in await self.exam_items(session, exam.id)}
+        result = {}
+        for exercise_id, value in points.items():
+            item = items.get(exercise_id)
+            if item is None or item.kind != OPEN:
+                raise InputError("points", "Esercizio aperto non trovato nel compito.", "NOT_FOUND")
+            try:
+                grade = parse_grade(value, GradeScale(maximum=item.points, modifiers=["+", "-", "L"]))
+            except CellError as error:
+                raise InputError("points", f"«{item.title}»: {error}") from None
+            if grade is not None:
+                result[exercise_id] = format_grade(*grade)
+        return result
+
+    async def update_exam_submission(self, submission_id: str, student: tuple | None = None, answers=UNCHANGED,
+                                     points: dict[str, str] | None = None) -> ExamData:
+        """Inserimento a mano: studente (come in confirm_scan_sheet), risposte della risposta multipla
+        (None le toglie) e punti degli esercizi aperti (sostituiti per gli esercizi indicati)."""
+        async with self.sessions.begin() as session:
+            exam, submission = await self.require_submission(session, submission_id)
+            variant = await session.get(ExamVariant, submission.variant_id)
+            if answers is not UNCHANGED:
+                submission.answers = None if answers is None else await self.checked_answers(session, exam, variant, answers)
+            if points is not None:
+                current = dict(submission.points or {})
+                checked = await self.checked_points(session, exam, points)
+                for exercise_id in points:
+                    current.pop(exercise_id, None)
+                current.update(checked)
+                submission.points = current or None
+            if student is not None:
+                await self.apply_submission_student(session, exam, submission, variant, *student)
+            submission.updated_at = now()
+            await session.flush()
+            return await self.load_exam(session, exam)
+
+    async def delete_exam_submissions(self, exam_id: str, submission_ids: list[str], with_data: bool = False) -> ExamData:
+        """Elimina elaborati: liberamente quelli senza dati (fogli avanzati o di assenti, distrutti),
+        quelli con dati soltanto con with_data. I fogli scansionati collegati restano, da ricollegare."""
+        ids = {identifier(item, "submissionIds") for item in submission_ids}
+        async with self.sessions.begin() as session:
+            exam = await self.require_exam(session, exam_id)
+            submissions = list(await session.scalars(select(ExamSubmission).where(ExamSubmission.exam_id == exam.id, ExamSubmission.id.in_(ids))))
+            if len(submissions) != len(ids):
+                raise InputError("submissionIds", "Elaborato non trovato nel compito.", "NOT_FOUND")
+            full = sum(1 for item in submissions if self.has_data(item))
+            if full and not with_data:
+                raise InputError("withData", f"{full} elaborati hanno risposte o punti: confermare per eliminarli.", "HAS_DATA")
+            linked = list(await session.scalars(select(ExamScanSheet).where(ExamScanSheet.submission_id.in_(ids))))
+            for sheet in linked:
+                sheet.submission_id = None
+            for item in submissions:
+                await session.delete(item)
+            exam.updated_at = now()
+            await session.flush()
+            return await self.load_exam(session, exam)
+
+    async def apply_submission_student(self, session, exam: Exam, submission: ExamSubmission, variant: ExamVariant,
+                                       row_id: str | None, automatic: bool, new: bool, new_student: dict | None, update=UNCHANGED):
+        """Studente effettivo dell'elaborato: row_id (None: nessuno), oppure automatic (lo studente
+        previsto dei codici personali, o la proposta del riconoscimento), oppure new (studente assente
+        dalla tabella, con i dati corretti in new_student). update: dati anagrafici da aggiornare nella
+        riga, applicati alla registrazione. Gli altri elaborati non scelti a mano si riabbinano."""
+        if new and new_student is not None:
+            new_student = {
+                "matricola": text(new_student.get("matricola") or "", "matricola", 64, required=False) or None,
+                "last_name": text(new_student.get("last_name") or "", "lastName", required=False),
+                "first_name": text(new_student.get("first_name") or "", "firstName", required=False),
+            }
+        if not new:
+            submission.new_student = None
+        if automatic or new:
+            submission.student_update = None
+        if automatic:
+            personal = variant.first_name is not None
+            submission.row_id = variant.row_id if personal else None
+            submission.student_match = "personal" if personal else None
+            submission.match_margin = None
+        elif new:
+            submission.row_id, submission.student_match, submission.match_margin = None, "new", None
+            if new_student is not None:
+                submission.new_student = new_student
+        else:
+            if row_id is not None:
+                row = await session.get(StudentRow, identifier(row_id, "rowId"))
+                if row is None or row.table_id != exam.table_id:
+                    raise InputError("rowId", "Studente non trovato nella tabella del compito.", "NOT_FOUND")
+                other = await session.scalar(select(ExamSubmission).where(
+                    ExamSubmission.exam_id == exam.id, ExamSubmission.id != submission.id,
+                    ExamSubmission.row_id == row.id, ExamSubmission.student_match == "manual"))
+                if other is not None:
+                    raise InputError("rowId", f"Studente già scelto per un altro elaborato{await self.submission_label(session, other)}.", "CONFLICT")
+                row_id = row.id
+            submission.row_id, submission.student_match, submission.match_margin = row_id, "manual", None
+            if row_id is None or update is None:
+                submission.student_update = None
+            elif update is UNCHANGED:
+                if submission.student_update and submission.student_update.get("row_id") != row_id:
+                    submission.student_update = None
+            else:
+                matricola = text(update.get("matricola") or "", "matricola", 64, required=False) or None
+                if matricola is not None:
+                    other = await session.scalar(select(StudentRow).where(
+                        StudentRow.table_id == exam.table_id, StudentRow.matricola == matricola, StudentRow.id != row_id))
+                    if other is not None:
+                        raise InputError("update", f"La matricola {matricola} è già di {other.last_name} {other.first_name} nella tabella.", "DUPLICATE_MATRICOLA")
+                submission.student_update = {
+                    "row_id": row_id, "matricola": matricola,
+                    "last_name": text(update.get("last_name") or "", "lastName", required=False),
+                    "first_name": text(update.get("first_name") or "", "firstName", required=False),
+                }
+        submission.updated_at = now()
+        await session.flush()
+        await self.match_exam(session, exam)
+
+    @staticmethod
+    async def submission_label(session, submission: ExamSubmission) -> str:
+        code = await session.scalar(select(ExamVariant.code).where(ExamVariant.id == submission.variant_id))
+        return f" (codice {code})" if code is not None else ""
 
     # Link pubblico con le risposte giuste
 
@@ -1634,13 +1944,13 @@ class Store:
             result = PublicAnswers(course.name, course.academic_year, exam.title, exam.date, code)
             if code is None:
                 return result
-            sheet = await session.scalar(select(ExamCode).where(ExamCode.exam_id == exam.id, ExamCode.code == code))
-            if sheet is None:
+            variant = await session.scalar(select(ExamVariant).where(ExamVariant.exam_id == exam.id, ExamVariant.code == code))
+            if variant is None:
                 return result
             items = await session.execute(select(ExamExercise, Revision.variants, Revision.kind)
                                           .join(Revision, Revision.id == ExamExercise.revision_id).where(ExamExercise.exam_id == exam.id))
             copies = {item.id: ExerciseCopy(item.id, variants, item.fixed_options, kind) for item, variants, kind in items}
-            result.key = answer_key(sheet.layout, copies)
+            result.key = answer_key(variant.layout, copies)
             return result
 
     # Lettura ottica delle scansioni
@@ -1652,20 +1962,21 @@ class Store:
         return await self.require_exam(session, scan.exam_id, "id"), scan
 
     async def create_exam_scan(self, exam_id: str, filename: str) -> "ScanJob":
-        """Registra una scansione da elaborare con le coordinate dell'ultima stampa del compito e,
+        """Registra una scansione da elaborare con le coordinate delle varianti stampate e,
         se il compito ha una tabella, gli studenti candidati per i codici anonimi."""
         filename = (filename.strip() or "scansione.pdf")[:255]
         async with self.sessions.begin() as session:
             exam = await self.require_exam(session, exam_id, "id")
-            record = await session.scalar(select(ExamPrint).where(ExamPrint.exam_id == exam.id).order_by(ExamPrint.created_at.desc()).limit(1))
-            if record is None:
+            variants = list(await session.scalars(select(ExamVariant).where(
+                ExamVariant.exam_id == exam.id, ExamVariant.code.is_not(None), ExamVariant.bubbles.is_not(None))))
+            if not variants:
                 raise InputError("id", "Il compito non è mai stato stampato: scaricare il PDF prima di leggere le scansioni.", "NOT_PRINTED")
-            scan = ExamScan(id=new_id(), exam_id=exam.id, print_id=record.id, table_id=exam.table_id, filename=filename,
+            scan = ExamScan(id=new_id(), exam_id=exam.id, table_id=exam.table_id, filename=filename,
                             status="queued", pages_done=0, created_at=now())
             session.add(scan)
-            anonymous = set(await session.scalars(select(ExamCode.code).where(ExamCode.exam_id == exam.id, ExamCode.first_name.is_(None))))
             candidates = await self.scan_candidates(session, exam.table_id)
-        layout = {int(code): [{"code": int(code), **bubble} for bubble in items] for code, items in record.layout.items()}
+        layout = {variant.code: [{"code": variant.code, **bubble} for bubble in variant.bubbles] for variant in variants}
+        anonymous = {variant.code for variant in variants if variant.first_name is None}
         return ScanJob(scan, layout, exam.complement_correction, anonymous, candidates)
 
     @staticmethod
@@ -1676,19 +1987,25 @@ class Store:
         return [Candidate(row.id, row.matricola, row.last_name, row.first_name) for row in rows]
 
     @staticmethod
-    async def match_scan(session, scan: ExamScan):
-        """Abbina agli studenti della tabella della scansione i fogli riconosciuti e non scelti a
-        mano; gli studenti scelti a mano non si propongono ad altri fogli."""
-        sheets = list(await session.scalars(select(ExamScanSheet).where(ExamScanSheet.scan_id == scan.id).options(
-            defer(ExamScanSheet.image), defer(ExamScanSheet.header_image))))
-        taken = {sheet.student_row_id for sheet in sheets if sheet.student_match == "manual" and sheet.student_row_id}
-        pending = {sheet.id: sheet.handwriting for sheet in sheets if sheet.handwriting and sheet.student_match not in ("manual", "new")}
-        matches = match_sheets(pending, await Store.scan_candidates(session, scan.table_id), taken)
-        for sheet in sheets:
-            if sheet.id in matches:
-                match = matches[sheet.id]
-                sheet.student_row_id, sheet.match_margin = match.row_id, match.margin
-                sheet.student_match = "auto" if match.automatic else "review" if match.row_id else None
+    async def match_exam(session, exam: Exam):
+        """Abbina agli studenti della tabella del compito gli elaborati anonimi dei fogli riconosciuti
+        e non scelti a mano; gli studenti scelti a mano non si propongono ad altri elaborati."""
+        rows = list(await session.execute(
+            select(ExamScanSheet.id, ExamScanSheet.handwriting, ExamSubmission)
+            .join(ExamSubmission, ExamSubmission.id == ExamScanSheet.submission_id)
+            .join(ExamVariant, ExamVariant.id == ExamSubmission.variant_id)
+            .where(ExamSubmission.exam_id == exam.id, ExamVariant.first_name.is_(None), ExamScanSheet.handwriting.is_not(None))))
+        taken = set(await session.scalars(select(ExamSubmission.row_id).where(
+            ExamSubmission.exam_id == exam.id, ExamSubmission.student_match == "manual", ExamSubmission.row_id.is_not(None))))
+        pending = {sheet_id: handwriting for sheet_id, handwriting, submission in rows if submission.student_match not in ("manual", "new", "personal")}
+        if not pending:
+            return
+        matches = match_sheets(pending, await Store.scan_candidates(session, exam.table_id), taken)
+        for sheet_id, _, submission in rows:
+            if sheet_id in matches:
+                match = matches[sheet_id]
+                submission.row_id, submission.match_margin = match.row_id, match.margin
+                submission.student_match = "auto" if match.automatic else "review" if match.row_id else None
 
     async def save_sheet_handwriting(self, sheet_id: str, handwriting: dict):
         async with self.sessions.begin() as session:
@@ -1700,106 +2017,135 @@ class Store:
         async with self.sessions.begin() as session:
             scan = await session.get(ExamScan, scan_id)
             if scan is not None:
-                await self.match_scan(session, scan)
+                await self.match_exam(session, await session.get(Exam, scan.exam_id))
 
-    async def assign_scan_sheet_student(self, sheet_id: str, row_id: str | None, automatic: bool = False, new: bool = False,
-                                        new_student: dict | None = None) -> ScanData:
-        """Sceglie a mano lo studente del foglio (None: nessuno), oppure con automatic torna alla
-        proposta del riconoscimento, oppure con new lo segna come studente assente dalla tabella, da
-        aggiungere alla registrazione dei risultati, con i dati corretti in new_student (matricola,
-        last_name, first_name). Gli altri fogli non scelti a mano si riabbinano."""
-        return await self.confirm_scan_sheet(sheet_id, UNCHANGED, (row_id, automatic, new, new_student))
+    @staticmethod
+    def sheet_answers(sheet: ExamScanSheet) -> str | None:
+        """Risposte lette senza incertezze di un foglio letto bene: le si scrive sull'elaborato senza conferma."""
+        answers = sheet.read_answers
+        if sheet.status != "ok" or not answers or any(letter in "*?" for letter in answers):
+            return None
+        return answers
 
-    async def apply_sheet_student(self, session, scan: ExamScan, sheet: ExamScanSheet, row_id: str | None, automatic: bool,
-                                  new: bool, new_student: dict | None, update=UNCHANGED):
-        if new and new_student is not None:
-            new_student = {
-                "matricola": text(new_student.get("matricola") or "", "matricola", 64, required=False) or None,
-                "last_name": text(new_student.get("last_name") or "", "lastName", required=False),
-                "first_name": text(new_student.get("first_name") or "", "firstName", required=False),
-            }
-        if not new:
-            sheet.new_student = None
-        if automatic or new:
-            sheet.student_update = None
-        if automatic:
-            sheet.student_row_id, sheet.student_match, sheet.match_margin = None, None, None
-        elif new:
-            sheet.student_row_id, sheet.student_match, sheet.match_margin = None, "new", None
-            if new_student is not None:
-                sheet.new_student = new_student
-        else:
-            if row_id is not None:
-                row = await session.get(StudentRow, identifier(row_id, "rowId"))
-                if row is None or row.table_id != scan.table_id:
-                    raise InputError("rowId", "Studente non trovato nella tabella della scansione.", "NOT_FOUND")
-                others = await session.scalars(select(ExamScanSheet.page).where(
-                    ExamScanSheet.scan_id == scan.id, ExamScanSheet.id != sheet.id,
-                    ExamScanSheet.student_row_id == row.id, ExamScanSheet.student_match == "manual"))
-                if pages := list(others):
-                    raise InputError("rowId", f"Studente già scelto per la pagina {pages[0]}.", "CONFLICT")
-                row_id = row.id
-            sheet.student_row_id, sheet.student_match, sheet.match_margin = row_id, "manual", None
-            if row_id is None or update is None:
-                sheet.student_update = None
-            elif update is UNCHANGED:
-                if sheet.student_update and sheet.student_update.get("row_id") != row_id:
-                    sheet.student_update = None
-            else:
-                matricola = text(update.get("matricola") or "", "matricola", 64, required=False) or None
-                if matricola is not None:
-                    other = await session.scalar(select(StudentRow).where(
-                        StudentRow.table_id == scan.table_id, StudentRow.matricola == matricola, StudentRow.id != row_id))
-                    if other is not None:
-                        raise InputError("update", f"La matricola {matricola} è già di {other.last_name} {other.first_name} nella tabella.", "DUPLICATE_MATRICOLA")
-                sheet.student_update = {
-                    "row_id": row_id, "matricola": matricola,
-                    "last_name": text(update.get("last_name") or "", "lastName", required=False),
-                    "first_name": text(update.get("first_name") or "", "firstName", required=False),
-                }
-        await session.flush()
-        await self.match_scan(session, scan)
+    async def link_sheet(self, session, exam_id: str, sheet: ExamScanSheet) -> bool:
+        """Collega il foglio all'elaborato senza dati del suo codice, non alimentato da altri fogli, e
+        con una lettura sicura ne scrive le risposte. Restano da scegliere a mano i fogli con un codice
+        non del compito, di una variante inutilizzata o il cui elaborato ha già dati o un altro foglio."""
+        if sheet.code is None or sheet.status in ("error", "discarded") or sheet.submission_id is not None:
+            return False
+        variant = await session.scalar(select(ExamVariant).where(ExamVariant.exam_id == exam_id, ExamVariant.code == sheet.code))
+        if variant is None:
+            return False
+        submissions = list(await session.scalars(select(ExamSubmission).where(ExamSubmission.variant_id == variant.id)
+                                                 .order_by(ExamSubmission.created_at, ExamSubmission.id)))
+        fed = set(await session.scalars(select(ExamScanSheet.submission_id).where(
+            ExamScanSheet.submission_id.in_([item.id for item in submissions])))) if submissions else set()
+        free = [item for item in submissions if not self.has_data(item) and item.id not in fed]
+        if not free:
+            return False
+        target = free[0]
+        sheet.submission_id = target.id
+        target.answers = self.sheet_answers(sheet)
+        target.updated_at = now()
+        return True
 
-    async def apply_sheet_answers(self, session, exam: Exam, sheet: ExamScanSheet, answers: str | None):
-        if answers is not None:
-            code = await session.scalar(select(ExamCode).where(ExamCode.exam_id == exam.id, ExamCode.code == sheet.code))
-            if code is None:
-                raise InputError("id", "Il foglio non ha un codice del compito: non si può correggere.", "NOT_FOUND")
-            items = {item.id: item for item in await self.exam_items(session, exam.id)}
-            # Soltanto le domande a risposta multipla: gli esercizi aperti non hanno caselle.
-            questions = choice_items(code.layout, {item_id: copy_of(item) for item_id, item in items.items()})
-            answers = answers.strip().upper()
-            if len(answers) != len(questions):
-                raise InputError("answers", f"Indicare {len(questions)} risposte, una per domanda ('-' per la vuota).")
-            for position, (letter, item) in enumerate(zip(answers, questions), start=1):
-                options = len(items[item["exercise"]].variants[item["variant"]]["options"])
-                if letter != "-" and letter not in LETTERS[:options]:
-                    raise InputError("answers", f"Domanda {position}: risposta «{letter}» non valida (da A a {LETTERS[options - 1]}, oppure -).")
-        sheet.reviewed_answers = answers
+    async def link_scan_sheet(self, sheet_id: str):
+        """Durante l'elaborazione: collega il foglio appena letto, se possibile."""
+        async with self.sessions.begin() as session:
+            sheet = await session.get(ExamScanSheet, sheet_id)
+            if sheet is not None:
+                scan = await session.get(ExamScan, sheet.scan_id)
+                await self.link_sheet(session, scan.exam_id, sheet)
 
-    async def confirm_scan_sheet(self, sheet_id: str, answers, student: tuple | None) -> ScanData:
-        """Revisione di un foglio in un'unica transazione: risposte (UNCHANGED per lasciarle, None per
-        tornare alla lettura ottica) e studente (None per lasciarlo; altrimenti row_id, automatic,
-        new, new_student come in assign_scan_sheet_student)."""
+    async def link_pending_sheets(self, session, exam: Exam):
+        """Ricollega i fogli delle scansioni del compito rimasti senza elaborato, nell'ordine di lettura."""
+        sheets = list(await session.scalars(
+            select(ExamScanSheet).join(ExamScan, ExamScan.id == ExamScanSheet.scan_id)
+            .where(ExamScan.exam_id == exam.id, ExamScanSheet.submission_id.is_(None), ExamScanSheet.code.is_not(None),
+                   ExamScanSheet.status.not_in(("error", "discarded")))
+            .order_by(ExamScan.created_at, ExamScanSheet.page).options(defer(ExamScanSheet.image), defer(ExamScanSheet.header_image))))
+        linked = False
+        for sheet in sheets:
+            linked = await self.link_sheet(session, exam.id, sheet) or linked
+            await session.flush()
+        if linked:
+            await self.match_exam(session, exam)
+
+    async def confirm_scan_sheet(self, sheet_id: str, answers, student: tuple | None, link: tuple | None = None) -> ScanData:
+        """Revisione di un foglio in un'unica transazione: elaborato a cui appartiene (link: submission_id
+        di un elaborato con lo stesso codice, i cui dati si sostituiscono, oppure new per un nuovo
+        elaborato della variante, oppure discard per scartare il foglio), risposte (UNCHANGED per
+        lasciarle, None per tornare alla lettura ottica) e studente (None per lasciarlo; altrimenti
+        row_id, automatic, new, new_student, update come in apply_submission_student). Risposte e
+        studente si scrivono sull'elaborato del foglio."""
         async with self.sessions.begin() as session:
             sheet = await session.get(ExamScanSheet, identifier(sheet_id, "id"))
             if sheet is None:
                 raise InputError("id", "Foglio non trovato.", "NOT_FOUND")
             exam, scan = await self.require_scan(session, sheet.scan_id)
-            if answers is not UNCHANGED:
-                await self.apply_sheet_answers(session, exam, sheet, answers)
-            if student is not None:
-                await self.apply_sheet_student(session, scan, sheet, *student)
+            if link is not None:
+                await self.apply_sheet_link(session, exam, sheet, *link)
+                if sheet.status == "discarded":
+                    await session.flush()
+                    return await self.load_scan(session, exam, scan)
+            submission = await session.get(ExamSubmission, sheet.submission_id) if sheet.submission_id else None
+            if submission is None and (answers is not UNCHANGED or student is not None):
+                raise InputError("link", "Scegliere prima a quale elaborato appartiene il foglio.", "LINK_REQUIRED")
+            if submission is not None:
+                variant = await session.get(ExamVariant, submission.variant_id)
+                if answers is None:
+                    sheet.status = "review" if sheet.warnings or not self.clean_reading(sheet) else "ok"
+                    submission.answers = self.sheet_answers(sheet)
+                elif answers is not UNCHANGED:
+                    submission.answers = await self.checked_answers(session, exam, variant, answers)
+                    sheet.status = "reviewed"
+                if student is not None:
+                    await self.apply_submission_student(session, exam, submission, variant, *student)
+                    if sheet.status in ("ok", "review") and submission.answers is not None:
+                        sheet.status = "reviewed"
+                submission.updated_at = now()
             await session.flush()
             return await self.load_scan(session, exam, scan)
 
+    @staticmethod
+    def clean_reading(sheet: ExamScanSheet) -> bool:
+        return bool(sheet.read_answers) and not any(letter in "*?" for letter in sheet.read_answers)
+
+    async def apply_sheet_link(self, session, exam: Exam, sheet: ExamScanSheet, submission_id: str | None, new: bool, discard: bool):
+        if discard:
+            sheet.status, sheet.submission_id = "discarded", None
+            return
+        if sheet.status == "discarded":
+            sheet.status = "review" if sheet.warnings or not self.clean_reading(sheet) else "ok"
+        variant = await session.scalar(select(ExamVariant).where(ExamVariant.exam_id == exam.id, ExamVariant.code == sheet.code)) if sheet.code is not None else None
+        if variant is None:
+            raise InputError("link", "Il codice del foglio non è una variante del compito: si può soltanto scartare.", "NOT_FOUND")
+        if new:
+            target = self.new_submission(variant, now())
+            session.add(target)
+            await session.flush()
+        elif submission_id is not None:
+            target = await session.get(ExamSubmission, identifier(submission_id, "link"))
+            if target is None or target.variant_id != variant.id:
+                raise InputError("link", "Elaborato non trovato fra quelli del codice del foglio.", "NOT_FOUND")
+            # Lo stesso foglio letto di nuovo: i fogli che alimentavano l'elaborato si scartano.
+            for other in await session.scalars(select(ExamScanSheet).where(ExamScanSheet.submission_id == target.id, ExamScanSheet.id != sheet.id)):
+                other.submission_id, other.status = None, "discarded"
+        else:
+            return
+        sheet.submission_id = target.id
+        target.answers = self.sheet_answers(sheet)
+        target.updated_at = now()
+        await session.flush()
+        await self.match_exam(session, exam)
+
     # Registrazione dei risultati nella tabella
 
-    async def scan_record_plan(self, session, exam: Exam, scan: ExamScan, choices: list[ColumnChoice] | None) -> RecordPlan:
-        """Valori da registrare per ogni foglio, confrontati con le celle esistenti, e fogli esclusi.
-        Senza choices propone le colonne dell'ultima registrazione o nuove colonne."""
+    async def exam_record_plan(self, session, exam: Exam, choices: list[ColumnChoice] | None) -> RecordPlan:
+        """Valori da registrare per ogni elaborato con risposte, confrontati con le celle esistenti, ed
+        elaborati esclusi. Senza choices propone le colonne dell'ultima registrazione o nuove colonne."""
         if exam.table_id is None:
-            raise InputError("scanId", "Collegare una tabella al compito, nelle impostazioni, prima di registrare i risultati.", "NO_TABLE")
+            raise InputError("examId", "Collegare una tabella al compito, nelle impostazioni, prima di registrare i risultati.", "NO_TABLE")
         table_id = exam.table_id
         columns = {column.id: column for column in await session.scalars(select(TableColumn).where(TableColumn.table_id == table_id))}
         taken_names = {column.name.casefold() for column in columns.values()}
@@ -1836,72 +2182,78 @@ class Store:
                     names.add(choice.new_name.casefold())
         choices = [choice for choice in choices if choice.column_id or choice.new_name]
 
-        data = await self.load_scan(session, exam, scan)
+        data = await self.load_exam(session, exam)
+        copies = {item.id: copy_of(item) for item in data.exercises}
+        variants = {variant.id: variant for variant in data.variants}
+        handwriting = {}
+        fed = [sheet_id for sheet_id, _, _ in data.sources.values()]
+        if fed:
+            handwriting = {submission_id: reading for submission_id, reading in await session.execute(
+                select(ExamScanSheet.submission_id, ExamScanSheet.handwriting).where(ExamScanSheet.id.in_(fed)))}
         rows = list(await session.scalars(select(StudentRow).where(StudentRow.table_id == table_id)))
         by_id = {row.id: row for row in rows}
         by_matricola = {row.matricola: row for row in rows if row.matricola}
         entries: list[Entry] = []
         skipped: list[Skipped] = []
-        for sheet in data.sheets:
+        for submission in data.submissions:
+            variant = variants[submission.variant_id]
+
             def skip(reason: str):
-                skipped.append(Skipped(sheet.id, sheet.page, sheet.code, reason))
-            code = data.codes.get(sheet.code) if sheet.code is not None else None
-            if sheet.status == "error" or sheet.code is None:
-                skip("Foglio illeggibile.")
+                skipped.append(Skipped(submission.id, variant.code, reason))
+            if submission.answers is None:
+                if submission.id in data.sources:
+                    skip("Da rivedere: risposte incerte.")
                 continue
-            if code is None:
-                skip("Il codice non appartiene più al compito.")
+            answers, key, score = submission_score(exam, variant, copies, submission.answers)
+            if score is None or key is None:
+                skip("Le risposte non corrispondono alle domande del compito.")
                 continue
-            answers, key, score = sheet_score(data, sheet)
-            if score is None or answers is None or key is None:
-                skip("Da rivedere: risposte incerte.")
-                continue
-            if code.first_name is not None:
-                row = by_id.get(code.row_id) or (by_matricola.get(code.matricola) if code.matricola else None)
-                student = (row.id, row.matricola, row.last_name, row.first_name) if row else (None, code.matricola, code.last_name or "", code.first_name or "")
-            elif sheet.student_match == "new" and sheet.new_student:
-                given = sheet.new_student
+            if submission.student_match == "personal":
+                row = by_id.get(submission.row_id) or (by_matricola.get(variant.matricola) if variant.matricola else None)
+                student = (row.id, row.matricola, row.last_name, row.first_name) if row else (None, variant.matricola, variant.last_name or "", variant.first_name or "")
+            elif submission.student_match == "new" and submission.new_student:
+                given = submission.new_student
                 student = (None, given.get("matricola"), given.get("last_name") or "", given.get("first_name") or "")
-            elif sheet.student_match == "new":
-                reading = sheet.handwriting or {}
+            elif submission.student_match == "new":
+                reading = handwriting.get(submission.id) or {}
                 read = {name: (reading.get(name) or {}).get("text", "") for name in ("last_name", "first_name", "matricola")}
                 matricola = "".join(char for char in read["matricola"] if char.isdigit()) or None
                 student = (None, matricola, read["last_name"].strip(), read["first_name"].strip())
-            elif sheet.student_match in ("auto", "manual") and sheet.student_row_id in by_id:
-                row = by_id[sheet.student_row_id]
+            elif submission.student_match in ("auto", "manual") and submission.row_id in by_id:
+                row = by_id[submission.row_id]
                 student = (row.id, row.matricola, row.last_name, row.first_name)
-            elif sheet.student_match == "review":
+            elif submission.student_match == "review":
                 skip("Da rivedere: studente da confermare.")
                 continue
-            elif sheet.student_row_id:
+            elif submission.row_id:
                 skip("Lo studente scelto non è nella tabella del compito.")
                 continue
-            elif sheet.student_match is None:
+            elif submission.student_match is None:
                 skip("Da rivedere: studente da scegliere.")
                 continue
             else:
                 skip("Nessuno studente scelto.")
                 continue
-            entry = Entry(sheet.id, sheet.page, sheet.code, *student)
-            update = sheet.student_update
+            entry = Entry(submission.id, variant.code, *student)
+            update = submission.student_update
             if entry.row_id and update and update.get("row_id") == entry.row_id:
                 row = by_id[entry.row_id]
                 entry.changes = [StudentChange(name, getattr(row, name), update.get(name)) for name in ("matricola", "last_name", "first_name")
                                  if (update.get(name) or None) != (getattr(row, name) or None)]
-            values = sheet_values(sheet.code, answers, key, score)
-            entry.values = [EntryValue(choice.field, values[choice.field], None, "new") for choice in choices]
+            values = sheet_values(variant.code, answers, key, score)
+            # La variante unica non ha codice: il dato non si registra (status same).
+            entry.values = [EntryValue(choice.field, values[choice.field], None, "new" if values[choice.field] else "same") for choice in choices]
             entries.append(entry)
 
-        # Più fogli per lo stesso studente: nessuno si registra.
-        pages: dict[str, list[int]] = {}
+        # Più elaborati per lo stesso studente: nessuno si registra.
+        codes: dict[str, list[str]] = {}
         for entry in entries:
             if entry.row_id:
-                pages.setdefault(entry.row_id, []).append(entry.page)
+                codes.setdefault(entry.row_id, []).append(str(entry.code) if entry.code is not None else "senza codice")
         kept = []
         for entry in entries:
-            if entry.row_id and len(pages[entry.row_id]) > 1:
-                others = ", ".join(str(page) for page in pages[entry.row_id])
-                skipped.append(Skipped(entry.sheet_id, entry.page, entry.code, f"Lo stesso studente è in più fogli (pagine {others})."))
+            if entry.row_id and len(codes[entry.row_id]) > 1:
+                skipped.append(Skipped(entry.submission_id, entry.code, f"Lo stesso studente è in più elaborati (codici {', '.join(codes[entry.row_id])})."))
             else:
                 kept.append(entry)
         entries = kept
@@ -1912,40 +2264,39 @@ class Store:
             select(Cell).where(Cell.column_id.in_(existing), Cell.row_id.in_(row_ids)))} if existing and row_ids else {}
         for entry in entries:
             for item, choice in zip(entry.values, choices):
-                if choice.column_id and entry.row_id:
+                if choice.column_id and entry.row_id and item.value:
                     cell = cells.get((entry.row_id, choice.column_id))
                     kind = FIELD_KINDS[choice.field]
                     item.current = current_text(kind, cell)
                     item.status = "new" if cell is None else "same" if same_value(kind, cell, item.value) else "different"
-        skipped.sort(key=lambda item: item.page)
+        skipped.sort(key=lambda item: (item.code is None, item.code or 0))
         return RecordPlan(table_id, choices, entries, skipped)
 
-    async def scan_record_preview(self, scan_id: str, choices: list[ColumnChoice] | None) -> RecordPlan:
+    async def exam_record_preview(self, exam_id: str, choices: list[ColumnChoice] | None) -> RecordPlan:
         async with self.sessions() as session:
-            exam, scan = await self.require_scan(session, scan_id)
-            return await self.scan_record_plan(session, exam, scan, choices)
+            exam = await self.require_exam(session, exam_id)
+            return await self.exam_record_plan(session, exam, choices)
 
-    async def record_scan_results(self, scan_id: str, choices: list[ColumnChoice], overwrite: bool,
+    async def record_exam_results(self, exam_id: str, choices: list[ColumnChoice], overwrite: bool,
                                   new_students: dict[str, tuple[str | None, str, str]], update_students: set[str] | None = None) -> RecordSummary:
         """Registra nella tabella del compito, in modo atomico e tramite l'ORM (storico), i valori
-        della scansione: crea le nuove colonne, aggiunge gli studenti nuovi confermati
-        (new_students: foglio → matricola, cognome, nome) e scrive le celle. Le celle con un valore
-        diverso si sovrascrivono soltanto con overwrite. update_students: fogli i cui dati anagrafici
-        indicati si applicano alla riga della tabella."""
+        degli elaborati: crea le nuove colonne, aggiunge gli studenti nuovi confermati
+        (new_students: elaborato → matricola, cognome, nome) e scrive le celle. Le celle con un valore
+        diverso si sovrascrivono soltanto con overwrite. update_students: elaborati i cui dati
+        anagrafici indicati si applicano alla riga della tabella."""
         summary = RecordSummary()
         update_students = update_students or set()
         try:
             async with self.sessions.begin() as session:
-                exam, scan = await self.require_scan(session, scan_id)
-                if scan.status in ("queued", "running"):
-                    raise InputError("scanId", "La scansione è in elaborazione: attendere la fine.", "BUSY")
-                plan = await self.scan_record_plan(session, exam, scan, choices)
+                exam = await self.require_exam(session, exam_id)
+                plan = await self.exam_record_plan(session, exam, choices)
                 summary.skipped = len(plan.skipped)
                 last = await session.scalar(select(func.max(TableColumn.position)).where(TableColumn.table_id == plan.table_id))
                 position = (last if last is not None else -1) + 1
-                # Domande a risposta multipla: la lunghezza della chiave, uguale per tutti i codici.
-                data = await self.load_scan(session, exam, scan)
-                questions = max((len(answer_key(code.layout, data.copies)) for code in data.codes.values()), default=0)
+                # Domande a risposta multipla: la lunghezza della chiave, uguale per tutte le varianti.
+                data = await self.load_exam(session, exam)
+                copies = {item.id: copy_of(item) for item in data.exercises}
+                questions = max((len(answer_key(variant.layout, copies)) for variant in data.variants), default=0)
                 targets: dict[str, TableColumn] = {}
                 for choice in plan.columns:
                     if choice.column_id:
@@ -1962,11 +2313,12 @@ class Store:
                         summary.created_columns += 1
                 await session.flush()
                 for entry in plan.entries:
+                    label = f"Codice {entry.code}" if entry.code is not None else f"{entry.last_name} {entry.first_name}".strip() or "Elaborato"
                     if entry.row_id is None:
-                        if entry.sheet_id not in new_students:
+                        if entry.submission_id not in new_students:
                             summary.skipped += 1
                             continue
-                        matricola, last_name, first_name = new_students[entry.sheet_id]
+                        matricola, last_name, first_name = new_students[entry.submission_id]
                         row = StudentRow(id=new_id(), table_id=plan.table_id,
                                          matricola=text(matricola or "", "newStudents", 64, required=False) or None,
                                          last_name=text(last_name, "newStudents", 200, required=False),
@@ -1975,19 +2327,20 @@ class Store:
                         await session.flush()
                         entry.row_id = row.id
                         summary.added_students += 1
-                        # Il foglio anonimo dello studente nuovo resta collegato alla riga aggiunta:
+                        # L'elaborato dello studente nuovo resta collegato alla riga aggiunta:
                         # alle registrazioni successive non si ripropone.
-                        sheet = await session.get(ExamScanSheet, entry.sheet_id)
-                        if sheet is not None and sheet.student_match == "new":
-                            sheet.student_row_id, sheet.student_match, sheet.new_student = row.id, "manual", None
-                    elif entry.changes and entry.sheet_id in update_students:
+                        submission = await session.get(ExamSubmission, entry.submission_id)
+                        if submission is not None and submission.student_match in ("new", "personal"):
+                            submission.row_id, submission.new_student = row.id, None
+                            submission.student_match = "manual" if submission.student_match == "new" else "personal"
+                    elif entry.changes and entry.submission_id in update_students:
                         row = await session.get(StudentRow, entry.row_id)
                         for change in entry.changes:
                             if change.field == "matricola" and change.value is not None:
                                 other = await session.scalar(select(StudentRow).where(
                                     StudentRow.table_id == plan.table_id, StudentRow.matricola == change.value, StudentRow.id != row.id))
                                 if other is not None:
-                                    raise InputError("updateStudents", f"Pagina {entry.page}: la matricola {change.value} è già di {other.last_name} {other.first_name} nella tabella.", "DUPLICATE_MATRICOLA")
+                                    raise InputError("updateStudents", f"{label}: la matricola {change.value} è già di {other.last_name} {other.first_name} nella tabella.", "DUPLICATE_MATRICOLA")
                             setattr(row, change.field, change.value if change.field == "matricola" else change.value or "")
                         await session.flush()
                         summary.updated_students += 1
@@ -2000,13 +2353,13 @@ class Store:
                         try:
                             await self.set_custom(session, entry.row_id, targets[item.field], item.value)
                         except CellError as error:
-                            raise InputError("columns", f"Pagina {entry.page}, colonna «{targets[item.field].name}»: {error}") from None
+                            raise InputError("columns", f"{label}, colonna «{targets[item.field].name}»: {error}") from None
                         summary.written += 1
                         summary.overwritten += item.status == "different"
                 exam.result_columns = {choice.field: targets[choice.field].id for choice in plan.columns}
         except IntegrityError as error:
             if duplicate_key(error):
-                raise InputError("newStudents", "Uno studente nuovo ha una matricola già presente nella tabella: sceglierlo come studente del foglio.", "DUPLICATE_MATRICOLA") from None
+                raise InputError("newStudents", "Uno studente nuovo ha una matricola già presente nella tabella: sceglierlo come studente dell'elaborato.", "DUPLICATE_MATRICOLA") from None
             raise
         return summary
 
@@ -2023,24 +2376,32 @@ class Store:
         async with self.sessions() as session:
             exam = await self.require_exam(session, exam_id)
             scans = list(await session.scalars(select(ExamScan).where(ExamScan.exam_id == exam.id).order_by(ExamScan.created_at.desc())))
+            context = await self.sheet_context(session, exam)
             counts = {}
-            tables = {scan.id: scan.table_id for scan in scans}
-            anonymous = set(await session.scalars(select(ExamCode.code).where(ExamCode.exam_id == exam.id, ExamCode.first_name.is_(None))))
-            for sheet in await session.scalars(select(ExamScanSheet).where(ExamScanSheet.scan_id.in_(list(tables))).options(
+            for sheet in await session.scalars(select(ExamScanSheet).where(ExamScanSheet.scan_id.in_([scan.id for scan in scans])).options(
                     defer(ExamScanSheet.image), defer(ExamScanSheet.header_image), defer(ExamScanSheet.details))):
-                status = sheet_status(sheet, tables[sheet.scan_id], sheet.code in anonymous)
+                status = sheet_status(sheet, context)
                 total, review, errors = counts.get(sheet.scan_id, (0, 0, 0))
                 counts[sheet.scan_id] = (total + 1, review + (status == "review"), errors + (status == "error"))
         return [(scan, *counts.get(scan.id, (0, 0, 0))) for scan in scans]
 
+    async def sheet_context(self, session, exam: Exam) -> "SheetContext":
+        variants = {variant.code: variant for variant in await session.scalars(
+            select(ExamVariant).where(ExamVariant.exam_id == exam.id, ExamVariant.code.is_not(None)).options(defer(ExamVariant.bubbles)))}
+        submissions = {item.id: item for item in await session.scalars(select(ExamSubmission).where(ExamSubmission.exam_id == exam.id))}
+        by_variant: dict[str, list[ExamSubmission]] = {}
+        for item in submissions.values():
+            by_variant.setdefault(item.variant_id, []).append(item)
+        return SheetContext(exam.table_id, variants, submissions, by_variant)
+
     async def load_scan(self, session, exam: Exam, scan: ExamScan) -> ScanData:
         sheets = list(await session.scalars(select(ExamScanSheet).where(ExamScanSheet.scan_id == scan.id)
                                             .order_by(ExamScanSheet.page).options(defer(ExamScanSheet.image), defer(ExamScanSheet.header_image))))
-        codes = {code.code: code for code in await session.scalars(select(ExamCode).where(ExamCode.exam_id == exam.id))}
+        context = await self.sheet_context(session, exam)
         copies = {item.id: copy_of(item) for item in await self.exam_items(session, exam.id)}
-        row_ids = {sheet.student_row_id for sheet in sheets if sheet.student_row_id}
+        row_ids = {item.row_id for item in context.submissions.values() if item.row_id}
         rows = {row.id: row for row in await session.scalars(select(StudentRow).where(StudentRow.id.in_(row_ids)))} if row_ids else {}
-        return ScanData(scan, sheets, exam, codes, copies, rows)
+        return ScanData(scan, sheets, exam, context, copies, rows)
 
     async def exam_scan(self, scan_id: str) -> ScanData:
         async with self.sessions() as session:
@@ -2060,7 +2421,15 @@ class Store:
         None annulla la revisione e torna alla lettura ottica."""
         return await self.confirm_scan_sheet(sheet_id, answers, None)
 
+    async def assign_scan_sheet_student(self, sheet_id: str, row_id: str | None, automatic: bool = False, new: bool = False,
+                                        new_student: dict | None = None) -> ScanData:
+        """Sceglie a mano lo studente dell'elaborato del foglio (None: nessuno), oppure con automatic
+        torna allo studente previsto o alla proposta del riconoscimento, oppure con new lo segna come
+        studente assente dalla tabella, con i dati corretti in new_student."""
+        return await self.confirm_scan_sheet(sheet_id, UNCHANGED, (row_id, automatic, new, new_student))
+
     async def delete_exam_scan(self, scan_id: str) -> ScanData:
+        """Elimina la scansione con i fogli letti; gli elaborati conservano i dati già confermati."""
         async with self.sessions.begin() as session:
             exam, scan = await self.require_scan(session, scan_id)
             if scan.status in ("queued", "running"):
@@ -2070,36 +2439,61 @@ class Store:
         return data
 
 
+@dataclass
+class SheetContext:
+    """Varianti per codice ed elaborati del compito, per lo stato dei fogli scansionati."""
+    table_id: str | None
+    variants: dict[int, ExamVariant]
+    submissions: dict[str, ExamSubmission]
+    by_variant: dict[str, list[ExamSubmission]]
 
-def sheet_review(sheet: ExamScanSheet, table_id: str | None, anonymous: bool) -> tuple[bool, bool]:
-    """Che cosa resta da rivedere in un foglio: le risposte (lettura incerta non ancora confermata) e,
-    nei codici anonimi con una tabella, lo studente (proposta incerta o nessuna scelta)."""
-    answers = sheet.status == "review" and not sheet.reviewed_answers
-    student = (anonymous and sheet.code is not None and table_id is not None and sheet.status != "error"
-               and sheet.student_match in (None, "review"))
-    return answers, student
+    def submission(self, sheet: ExamScanSheet) -> ExamSubmission | None:
+        return self.submissions.get(sheet.submission_id) if sheet.submission_id else None
+
+    def variant(self, sheet: ExamScanSheet) -> ExamVariant | None:
+        return self.variants.get(sheet.code) if sheet.code is not None else None
 
 
-def sheet_status(sheet: ExamScanSheet, table_id: str | None, anonymous: bool) -> str:
-    """Stato unico del foglio per chi rivede la scansione: error, review, reviewed (rivisto a mano), ok."""
-    if sheet.status == "error":
-        return "error"
-    if any(sheet_review(sheet, table_id, anonymous)):
+def link_issue(sheet: ExamScanSheet, context: SheetContext) -> str | None:
+    """Perché il foglio non alimenta nessun elaborato: unknown (codice non del compito), unused
+    (variante inutilizzata), taken (l'elaborato del codice ha già dati o un altro foglio)."""
+    if sheet.submission_id or sheet.code is None or sheet.status in ("error", "discarded"):
+        return None
+    variant = context.variant(sheet)
+    if variant is None:
+        return "unknown"
+    return "taken" if context.by_variant.get(variant.id) else "unused"
+
+
+def sheet_review(sheet: ExamScanSheet, context: SheetContext) -> tuple[bool, bool, bool]:
+    """Che cosa resta da rivedere in un foglio: l'elaborato a cui appartiene, le risposte (lettura
+    incerta non ancora confermata) e, nei codici anonimi con una tabella, lo studente."""
+    submission = context.submission(sheet)
+    variant = context.variant(sheet)
+    link = link_issue(sheet, context) is not None
+    answers = submission is not None and submission.answers is None
+    student = (submission is not None and variant is not None and variant.first_name is None and context.table_id is not None
+               and submission.student_match in (None, "review"))
+    return link, answers, student
+
+
+def sheet_status(sheet: ExamScanSheet, context: SheetContext) -> str:
+    """Stato unico del foglio per chi rivede la scansione: error, discarded, review, reviewed (rivisto a mano), ok."""
+    if sheet.status in ("error", "discarded"):
+        return sheet.status
+    if any(sheet_review(sheet, context)):
         return "review"
-    return "reviewed" if sheet.reviewed_answers or sheet.student_match in ("manual", "new") else "ok"
+    submission = context.submission(sheet)
+    return "reviewed" if sheet.status == "reviewed" or (submission and submission.student_match in ("manual", "new")) else "ok"
 
 
-def sheet_score(data: ScanData, sheet: ExamScanSheet) -> tuple[str | None, str | None, Decimal | None]:
-    """Risposte finali, chiave e punteggio di un foglio secondo lo schema del compito; il punteggio
-    manca se restano risposte multiple o incerte, o se il codice non appartiene più al compito."""
-    answers = sheet.reviewed_answers or sheet.read_answers
-    code = data.codes.get(sheet.code) if sheet.code is not None else None
-    if code is None or answers is None:
-        return answers, None, None
-    key = answer_key(code.layout, data.copies)
-    if len(answers) != len(key) or any(letter in "*?" for letter in answers):
+def submission_score(exam: Exam, variant: ExamVariant, copies: dict[str, ExerciseCopy], answers: str | None
+                     ) -> tuple[str | None, str | None, Decimal | None]:
+    """Risposte, chiave e punteggio di un elaborato secondo lo schema del compito; il punteggio manca
+    se mancano le risposte o se restano risposte multiple o incerte."""
+    key = answer_key(variant.layout, copies)
+    if answers is None or len(answers) != len(key) or any(letter in "*?" for letter in answers):
         return answers, key, None
-    exam = data.exam
     score = sum((exam.points_blank if given == "-" else exam.points_correct if given == right else exam.points_wrong
                  for given, right in zip(answers, key)), Decimal(0))
     return answers, key, score

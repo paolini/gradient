@@ -1,10 +1,10 @@
-"""Registrazione dei risultati di una scansione nella tabella del compito.
+"""Registrazione dei risultati degli elaborati nella tabella del compito.
 
 La registrazione copia valori nella tabella, che resta indipendente dal compito: codice, risposte,
 risposte attese (colonne codice, o testo), punteggio (colonna voto) e numero di risposte esatte, sbagliate
 e vuote (colonne numero, o voto). Per ogni dato il docente sceglie una colonna esistente, una nuova colonna o nessuna. Le
 celle vuote si scrivono; quelle con un valore diverso soltanto con la conferma di sovrascriverle.
-Qui stanno i dati e i confronti, senza accesso al database (vedi Store.scan_record_plan)."""
+Qui stanno i dati e i confronti, senza accesso al database (vedi Store.exam_record_plan)."""
 from dataclasses import dataclass, field
 from decimal import Decimal
 
@@ -32,12 +32,12 @@ def compatible(field_kind: str, column_kind: str) -> bool:
     return field_kind == "number" and column_kind in NUMBER_KINDS
 
 
-def sheet_values(code: int, answers: str, key: str, score: Decimal) -> dict[str, str]:
-    """Valori da registrare per un foglio con risposte complete ('-' vuota)."""
+def sheet_values(code: int | None, answers: str, key: str, score: Decimal) -> dict[str, str]:
+    """Valori da registrare per un elaborato con risposte complete ('-' vuota)."""
     correct = sum(1 for given, right in zip(answers, key) if given == right)
     blank = answers.count("-")
     return {
-        "code": str(code), "answers": answers, "key": key, "score": format_decimal(score),
+        "code": "" if code is None else str(code), "answers": answers, "key": key, "score": format_decimal(score),
         "correct": str(correct), "wrong": str(len(answers) - correct - blank), "blank": str(blank),
     }
 
@@ -105,22 +105,20 @@ class StudentChange:
 
 @dataclass
 class Entry:
-    sheet_id: str
-    page: int
-    code: int
+    submission_id: str
+    code: int | None
     row_id: str | None  # None: studente nuovo
     matricola: str | None
     last_name: str
     first_name: str
     values: list[EntryValue] = field(default_factory=list)
-    # Dati anagrafici da aggiornare nella riga, indicati sul foglio.
+    # Dati anagrafici da aggiornare nella riga, indicati sull'elaborato.
     changes: list[StudentChange] = field(default_factory=list)
 
 
 @dataclass
 class Skipped:
-    sheet_id: str
-    page: int
+    submission_id: str
     code: int | None
     reason: str
 

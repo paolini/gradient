@@ -93,29 +93,16 @@ type ColumnResult {
 input ConfirmScanSheetInput {
   id: ID!
 
-  """Risposte confermate; assenti per lasciarle invariate."""
+  """Elaborato a cui appartiene il foglio; assente per lasciarlo invariato."""
+  link: ScanSheetLinkInput = null
+
+  """
+  Risposte confermate; assenti per lasciarle invariate, null per tornare alla lettura ottica.
+  """
   answers: String
 
-  """Studente del foglio anonimo; assente per lasciarlo invariato."""
-  student: ConfirmScanSheetStudentInput = null
-}
-
-input ConfirmScanSheetStudentInput {
-  """Studente della tabella della scansione; null per nessuno."""
-  rowId: ID = null
-
-  """
-  Studente assente dalla tabella, da aggiungere quando si registrano i risultati.
-  """
-  new: Boolean! = false
-
-  """
-  Con rowId: dati anagrafici da aggiornare nella tabella; null per toglierli, assente per lasciarli.
-  """
-  update: ScanNewStudentDataInput
-
-  """Con new: matricola, cognome e nome corretti."""
-  newStudent: ScanNewStudentDataInput = null
+  """Studente dell'elaborato; assente per lasciarlo invariato."""
+  student: StudentChoiceInput = null
 }
 
 type Course {
@@ -189,6 +176,12 @@ input CreateCourseInput {
 input CreateExamInput {
   courseId: ID!
   title: String!
+}
+
+type CreateSubmissionsResult {
+  exam: Exam
+  createdCount: Int!
+  errors: [FieldError!]!
 }
 
 input CreateTableInput {
@@ -325,6 +318,14 @@ scalar Date
 """Date with time (isoformat)"""
 scalar DateTime
 
+input DeleteExamSubmissionsInput {
+  examId: ID!
+  submissionIds: [ID!]!
+
+  """Conferma l'eliminazione di elaborati con risposte o punti."""
+  withData: Boolean! = false
+}
+
 input DeleteStudentsInput {
   tableId: ID!
   rowIds: [ID!]!
@@ -371,22 +372,8 @@ type Exam {
   createdAt: DateTime!
   updatedAt: DateTime!
   exercises: [ExamExercise!]!
-  codes: [ExamCode!]!
-}
-
-type ExamCode {
-  id: ID!
-  code: Int!
-  personal: Boolean!
-  matricola: String
-  firstName: String
-  lastName: String
-
-  """Composizione del foglio, una voce per posizione."""
-  layout: [ExamSheetItem!]!
-
-  """Lettere corrette nell'ordine del foglio."""
-  key: String!
+  variants: [ExamVariant!]!
+  submissions: [ExamSubmission!]!
 }
 
 type ExamExercise {
@@ -415,7 +402,18 @@ type ExamExercise {
 
   """Risposte stampate nell'ordine scritto, senza permutazione."""
   fixedOptions: Boolean!
-  variants: [ExamVariant!]!
+  variants: [ExamExerciseVariant!]!
+}
+
+type ExamExerciseVariant {
+  text: String!
+  options: [String!]!
+
+  """
+  Indice della risposta corretta nell'ordine scritto, da 0; null negli esercizi aperti.
+  """
+  correct: Int
+  solution: String
 }
 
 type ExamResult {
@@ -462,12 +460,67 @@ type ExamSheetItem {
   options: [Int!]!
 }
 
+"""Elaborato: il compito di uno studente, con la sua variante."""
+type ExamSubmission {
+  id: ID!
+  variantId: ID!
+  code: Int
+
+  """Variante personale: lo studente previsto è stampato sul foglio."""
+  personal: Boolean!
+
+  """Studente effettivo della tabella."""
+  student: ScanStudent
+
+  """
+  personal (studente previsto), auto (riconosciuto), review (proposta da confermare), manual (scelto a mano), new (studente nuovo); null da identificare.
+  """
+  studentMatch: String
+
+  """Dati corretti a mano dello studente nuovo (studentMatch new)."""
+  newStudent: ScanNewStudent
+
+  """Dati anagrafici da aggiornare nella tabella per lo studente."""
+  studentUpdate: ScanNewStudent
+
+  """Risposte confermate della risposta multipla; null senza dati."""
+  answers: String
+  key: String
+
+  """Punteggio della risposta multipla secondo lo schema del compito."""
+  score: String
+
+  """Punti degli esercizi aperti."""
+  points: [ExamSubmissionPoints!]!
+  hasData: Boolean!
+
+  """Foglio scansionato che alimenta l'elaborato."""
+  sheetId: ID
+  scanId: ID
+  page: Int
+  createdAt: DateTime!
+  updatedAt: DateTime!
+}
+
+type ExamSubmissionPoints {
+  exerciseId: ID!
+  value: String!
+}
+
+input ExamSubmissionPointsInput {
+  exerciseId: ID!
+
+  """Voto, anche con +, - o L; vuoto per togliere i punti."""
+  value: String!
+}
+
 type ExamSummary {
   id: ID!
   title: String!
   updatedAt: DateTime!
   exerciseCount: Int!
-  codeCount: Int!
+  variantCount: Int!
+  submissionCount: Int!
 }
 
 """Modello di stampa del compito."""
@@ -481,15 +534,32 @@ enum ExamTemplate {
   A3
 }
 
+"""
+Variante del compito: composizione stampata, con un codice (vuoto soltanto se è l'unica).
+"""
 type ExamVariant {
-  text: String!
-  options: [String!]!
+  id: ID!
+  code: Int
+  personal: Boolean!
+
+  """Studente previsto dei codici personali, come stampato."""
+  matricola: String
+  firstName: String
+  lastName: String
+
+  """Composizione del foglio, una voce per posizione."""
+  layout: [ExamSheetItem!]!
+
+  """Lettere corrette nell'ordine del foglio."""
+  key: String!
+
+  """Ultima stampa; null se mai stampata."""
+  printedAt: DateTime
 
   """
-  Indice della risposta corretta nell'ordine scritto, da 0; null negli esercizi aperti.
+  Ha elaborati: non si elimina e si ristampa soltanto con le caselle nella stessa posizione.
   """
-  correct: Int
-  solution: String
+  inUse: Boolean!
 }
 
 type Exercise {
@@ -689,17 +759,19 @@ enum FormulaValueType {
   SAME
 }
 
-input GenerateExamCodesInput {
+input GenerateExamVariantsInput {
   examId: ID!
 
-  """Compiti personali per gli studenti della tabella collegata al compito."""
+  """
+  Varianti personali per gli studenti della tabella collegata al compito.
+  """
   personal: Boolean! = false
 
-  """Numero di compiti anonimi."""
+  """Numero di varianti anonime."""
   count: Int = null
 }
 
-type GenerateExamCodesResult {
+type GenerateExamVariantsResult {
   exam: Exam
   createdCount: Int!
   warnings: [String!]!
@@ -864,14 +936,37 @@ type Mutation {
   reorderExamExercises(input: ReorderExamExercisesInput!): ExamResult!
 
   """
-  Genera codici compito personali (da una tabella) o anonimi. Tutto o niente.
+  Genera varianti del compito personali (per gli studenti della tabella del compito) o anonime, con i codici liberi più bassi da 101. Tutto o niente.
   """
-  generateExamCodes(input: GenerateExamCodesInput!): GenerateExamCodesResult!
+  generateExamVariants(input: GenerateExamVariantsInput!): GenerateExamVariantsResult!
 
   """
-  Elimina tutti i codici del compito: si possono di nuovo aggiungere, togliere e riordinare gli esercizi.
+  Elimina varianti inutilizzate (senza elaborati): quelle indicate, oppure tutte. Le varianti in uso non si eliminano.
   """
-  deleteExamCodes(examId: ID!): ExamResult!
+  deleteExamVariants(examId: ID!, variantIds: [ID!] = null): ExamResult!
+
+  """
+  Crea un elaborato senza dati per ogni variante stampata e inutilizzata, come la stampa finale.
+  """
+  createVariantSubmissions(examId: ID!): CreateSubmissionsResult!
+
+  """
+  Compito a variante unica: crea un elaborato per ogni studente della tabella del compito che non ne ha uno.
+  """
+  createTableSubmissions(examId: ID!): CreateSubmissionsResult!
+
+  """
+  Aggiunge un elaborato senza dati della variante indicata; senza variante, della variante unica.
+  """
+  addExamSubmission(examId: ID!, variantId: ID = null): ExamResult!
+
+  """
+  Inserimento a mano nell'elaborato: studente, risposte della risposta multipla, punti degli esercizi aperti.
+  """
+  updateExamSubmission(input: UpdateExamSubmissionInput!): ExamResult!
+
+  """Elimina elaborati: quelli con risposte o punti soltanto con withData."""
+  deleteExamSubmissions(input: DeleteExamSubmissionsInput!): ExamResult!
 
   """
   Conferma a mano le risposte di un foglio scansionato, o torna alla lettura ottica.
@@ -879,21 +974,23 @@ type Mutation {
   reviewScanSheet(input: ReviewScanSheetInput!): ExamScanResult!
 
   """
-  Conferma la revisione di un foglio scansionato in un'unica operazione: risposte e, nei codici anonimi, studente. Modifica soltanto la scansione: la tabella cambia con recordScanResults.
+  Conferma la revisione di un foglio scansionato in un'unica operazione: elaborato a cui appartiene, risposte e studente, scritti sull'elaborato. La tabella cambia con recordExamResults.
   """
   confirmScanSheet(input: ConfirmScanSheetInput!): ExamScanResult!
 
   """
-  Sceglie a mano lo studente di un foglio scansionato, o torna alla proposta del riconoscimento; gli altri fogli non scelti a mano si riabbinano.
+  Sceglie a mano lo studente dell'elaborato di un foglio scansionato, o torna allo studente previsto o alla proposta del riconoscimento; gli altri elaborati non scelti a mano si riabbinano.
   """
   assignScanSheetStudent(input: AssignScanSheetStudentInput!): ExamScanResult!
 
   """
-  Registra i risultati della scansione nella tabella del compito, in modo atomico: crea le nuove colonne, aggiunge gli studenti nuovi indicati e scrive le celle vuote; quelle con un valore diverso soltanto con overwrite.
+  Registra i risultati degli elaborati nella tabella del compito, in modo atomico: crea le nuove colonne, aggiunge gli studenti nuovi indicati e scrive le celle vuote; quelle con un valore diverso soltanto con overwrite.
   """
-  recordScanResults(input: RecordScanResultsInput!): ScanRecordResult!
+  recordExamResults(input: RecordExamResultsInput!): RecordResult!
 
-  """Elimina una scansione con i fogli letti; non durante l'elaborazione."""
+  """
+  Elimina una scansione con i fogli letti; gli elaborati conservano i dati. Non durante l'elaborazione.
+  """
   deleteExamScan(id: ID!): ExamScanResult!
 
   """Crea un token API; il segreto è restituito una sola volta."""
@@ -973,9 +1070,9 @@ type Query {
   scanSheetImage(id: ID!): String
 
   """
-  Anteprima della registrazione dei risultati della scansione nella tabella del compito: valori per foglio, confronto con le celle esistenti e fogli esclusi. Senza columns propone le colonne dell'ultima registrazione o nuove colonne.
+  Anteprima della registrazione dei risultati degli elaborati nella tabella del compito: valori per elaborato, confronto con le celle esistenti ed elaborati esclusi. Senza columns propone le colonne.
   """
-  scanRecordPreview(scanId: ID!, columns: [ScanRecordColumnInput!] = null): ScanRecordPreview!
+  examRecordPreview(examId: ID!, columns: [RecordColumnInput!] = null): RecordPreview!
 
   """
   Ritaglio JPEG dell'intestazione del foglio con cognome, nome e matricola scritti a mano, in base64.
@@ -986,11 +1083,48 @@ type Query {
   apiTokens: [ApiToken!]!
 }
 
-input RecordScanResultsInput {
-  scanId: ID!
+type RecordColumn {
+  field: RecordField!
+  label: String!
+
+  """
+  Tipo della colonna: CODE (accetta anche colonne TEXT), GRADE oppure NUMBER (accetta anche colonne GRADE).
+  """
+  kind: ColumnKind!
+  columnId: ID
+  newName: String
+}
+
+input RecordColumnInput {
+  field: RecordField!
+
+  """Colonna esistente della tabella del compito, del tipo del dato."""
+  columnId: ID = null
+
+  """Nome di una nuova colonna; ignorato con columnId."""
+  newName: String = null
+}
+
+type RecordEntry {
+  submissionId: ID!
+  code: Int
+
+  """Riga della tabella; null per uno studente nuovo, da aggiungere."""
+  rowId: ID
+  matricola: String
+  lastName: String!
+  firstName: String!
+  values: [RecordValue!]!
+
+  """Dati anagrafici da aggiornare nella riga, indicati sull'elaborato."""
+  studentChanges: [RecordStudentChange!]!
+}
+
+input RecordExamResultsInput {
+  examId: ID!
 
   """Dati da registrare e loro colonne; i dati assenti non si registrano."""
-  columns: [ScanRecordColumnInput!]!
+  columns: [RecordColumnInput!]!
 
   """
   Sovrascrive le celle con un valore diverso; altrimenti restano invariate.
@@ -1000,12 +1134,89 @@ input RecordScanResultsInput {
   """
   Studenti nuovi da aggiungere, con i dati confermati; gli altri non si registrano.
   """
-  newStudents: [ScanNewStudentInput!]! = []
+  newStudents: [RecordNewStudentInput!]! = []
 
   """
-  Fogli i cui dati anagrafici indicati si applicano alla riga della tabella.
+  Elaborati i cui dati anagrafici indicati si applicano alla riga della tabella.
   """
   updateStudents: [ID!]! = []
+}
+
+"""Dati degli elaborati registrabili nella tabella."""
+enum RecordField {
+  CODE
+  ANSWERS
+  KEY
+  SCORE
+  CORRECT
+  WRONG
+  BLANK
+}
+
+input RecordNewStudentInput {
+  submissionId: ID!
+  matricola: String = null
+  lastName: String! = ""
+  firstName: String! = ""
+}
+
+type RecordPreview {
+  tableId: ID!
+
+  """
+  Colonne scelte o proposte, nell'ordine dei dati; i dati senza colonna non si registrano.
+  """
+  columns: [RecordColumn!]!
+  entries: [RecordEntry!]!
+  skipped: [RecordSkipped!]!
+}
+
+type RecordResult {
+  summary: RecordSummary
+  errors: [FieldError!]!
+}
+
+type RecordSkipped {
+  submissionId: ID!
+  code: Int
+  reason: String!
+}
+
+type RecordStudentChange {
+  """matricola, lastName o firstName."""
+  field: String!
+  current: String
+  value: String
+}
+
+type RecordSummary {
+  """Celle scritte, comprese quelle sovrascritte."""
+  written: Int!
+  overwritten: Int!
+
+  """Celle con un valore diverso lasciate invariate."""
+  kept: Int!
+  addedStudents: Int!
+  createdColumns: Int!
+
+  """Elaborati non registrati."""
+  skipped: Int!
+
+  """Righe della tabella con i dati anagrafici aggiornati."""
+  updatedStudents: Int!
+}
+
+type RecordValue {
+  field: RecordField!
+  value: String!
+
+  """Valore già nella cella; null se vuota o se lo studente è nuovo."""
+  current: String
+
+  """
+  new (cella vuota), same (valore uguale), different (si sovrascrive soltanto con conferma).
+  """
+  status: String!
 }
 
 input ReorderExamExercisesInput {
@@ -1089,7 +1300,7 @@ type ScanHandwriting {
   matricola: String!
 }
 
-"""Studente nuovo di un foglio anonimo, con i dati corretti a mano."""
+"""Studente nuovo di un elaborato, con i dati corretti a mano."""
 type ScanNewStudent {
   matricola: String
   lastName: String!
@@ -1097,13 +1308,6 @@ type ScanNewStudent {
 }
 
 input ScanNewStudentDataInput {
-  matricola: String = null
-  lastName: String! = ""
-  firstName: String! = ""
-}
-
-input ScanNewStudentInput {
-  sheetId: ID!
   matricola: String = null
   lastName: String! = ""
   firstName: String! = ""
@@ -1119,122 +1323,13 @@ type ScanQuestion {
   levels: [Float!]!
 }
 
-type ScanRecordColumn {
-  field: ScanRecordField!
-  label: String!
-
-  """
-  Tipo della colonna: CODE (accetta anche colonne TEXT), GRADE oppure NUMBER (accetta anche colonne GRADE).
-  """
-  kind: ColumnKind!
-  columnId: ID
-  newName: String
-}
-
-input ScanRecordColumnInput {
-  field: ScanRecordField!
-
-  """Colonna esistente della tabella del compito, del tipo del dato."""
-  columnId: ID = null
-
-  """Nome di una nuova colonna; ignorato con columnId."""
-  newName: String = null
-}
-
-type ScanRecordEntry {
-  sheetId: ID!
-  page: Int!
-  code: Int!
-
-  """Riga della tabella; null per uno studente nuovo, da aggiungere."""
-  rowId: ID
-  matricola: String
-  lastName: String!
-  firstName: String!
-  values: [ScanRecordValue!]!
-
-  """Dati anagrafici da aggiornare nella riga, indicati sul foglio."""
-  studentChanges: [ScanRecordStudentChange!]!
-}
-
-"""Dati di una scansione registrabili nella tabella."""
-enum ScanRecordField {
-  CODE
-  ANSWERS
-  KEY
-  SCORE
-  CORRECT
-  WRONG
-  BLANK
-}
-
-type ScanRecordPreview {
-  tableId: ID!
-
-  """
-  Colonne scelte o proposte, nell'ordine dei dati; i dati senza colonna non si registrano.
-  """
-  columns: [ScanRecordColumn!]!
-  entries: [ScanRecordEntry!]!
-  skipped: [ScanRecordSkipped!]!
-}
-
-type ScanRecordResult {
-  summary: ScanRecordSummary
-  errors: [FieldError!]!
-}
-
-type ScanRecordSkipped {
-  sheetId: ID!
-  page: Int!
-  code: Int
-  reason: String!
-}
-
-type ScanRecordStudentChange {
-  """matricola, lastName o firstName."""
-  field: String!
-  current: String
-  value: String
-}
-
-type ScanRecordSummary {
-  """Celle scritte, comprese quelle sovrascritte."""
-  written: Int!
-  overwritten: Int!
-
-  """Celle con un valore diverso lasciate invariate."""
-  kept: Int!
-  addedStudents: Int!
-  createdColumns: Int!
-
-  """Fogli non registrati."""
-  skipped: Int!
-
-  """Righe della tabella con i dati anagrafici aggiornati."""
-  updatedStudents: Int!
-}
-
-type ScanRecordValue {
-  field: ScanRecordField!
-  value: String!
-
-  """Valore già nella cella; null se vuota o se lo studente è nuovo."""
-  current: String
-
-  """
-  new (cella vuota), same (valore uguale), different (si sovrascrive soltanto con conferma).
-  """
-  status: String!
-}
-
 type ScanSheet {
   id: ID!
   page: Int!
   code: Int
 
   """
-  ok, review (risposte o studente da rivedere), reviewed (rivisto a mano), error (pagina non leggibile).
+  ok, review (elaborato, risposte o studente da rivedere), reviewed (rivisto a mano), error (pagina non leggibile), discarded (scartato).
   """
   status: String!
 
@@ -1250,9 +1345,13 @@ type ScanSheet {
   Una lettera per domanda; '-' vuota o annullata, '*' multipla, '?' incerta.
   """
   readAnswers: String
+
+  """Risposte dell'elaborato confermate a mano dopo la lettura."""
   reviewedAnswers: String
 
-  """Risposte finali: quelle confermate a mano, altrimenti quelle lette."""
+  """
+  Risposte dell'elaborato del foglio, se confermate, altrimenti quelle lette.
+  """
   answers: String
   key: String
 
@@ -1268,7 +1367,7 @@ type ScanSheet {
   error: String
   questions: [ScanQuestion!]!
 
-  """Studente della tabella abbinato al foglio di un codice anonimo."""
+  """Studente della tabella dell'elaborato del foglio."""
   student: ScanStudent
 
   """
@@ -1289,6 +1388,45 @@ type ScanSheet {
 
   """Dati anagrafici da aggiornare nella tabella per lo studente abbinato."""
   studentUpdate: ScanNewStudent
+
+  """Elaborato alimentato dal foglio."""
+  submissionId: ID
+
+  """
+  Perché il foglio non alimenta un elaborato: unknown (codice non del compito), unused (variante inutilizzata), taken (l'elaborato del codice ha già dati o un altro foglio).
+  """
+  linkIssue: String
+
+  """Elaborati del codice del foglio, per scegliere a quale appartiene."""
+  linkChoices: [ScanSheetLinkChoice!]!
+}
+
+type ScanSheetLinkChoice {
+  submissionId: ID!
+
+  """
+  Studente effettivo, o previsto, dell'elaborato; vuoto se da identificare.
+  """
+  student: String!
+  hasData: Boolean!
+
+  """Pagina del foglio che lo alimenta, se è di questa scansione."""
+  page: Int
+}
+
+input ScanSheetLinkInput {
+  """
+  Elaborato con lo stesso codice: lo stesso foglio letto di nuovo, i cui dati si sostituiscono.
+  """
+  submissionId: ID = null
+
+  """
+  Nuovo elaborato della variante del codice: per esempio una fotocopia data a un altro studente.
+  """
+  new: Boolean! = false
+
+  """Scarta il foglio: non alimenta nessun elaborato."""
+  discard: Boolean! = false
 }
 
 type ScanStudent {
@@ -1309,6 +1447,29 @@ input SetCellsInput {
   columnId: ID!
   rowIds: [ID!]!
   value: String!
+}
+
+input StudentChoiceInput {
+  """Studente della tabella del compito; null per nessuno."""
+  rowId: ID = null
+
+  """
+  Torna allo studente previsto (codici personali) o alla proposta del riconoscimento; ignora rowId.
+  """
+  automatic: Boolean! = false
+
+  """
+  Studente assente dalla tabella, da aggiungere quando si registrano i risultati.
+  """
+  new: Boolean! = false
+
+  """
+  Con rowId: dati anagrafici da aggiornare nella tabella; null per toglierli, assente per lasciarli.
+  """
+  update: ScanNewStudentDataInput
+
+  """Con new: matricola, cognome e nome corretti."""
+  newStudent: ScanNewStudentDataInput = null
 }
 
 type StudentResult {
@@ -1441,6 +1602,21 @@ input UpdateExamInput {
   Tabella della prova; assente per lasciarla invariata, null per toglierla.
   """
   tableId: ID
+}
+
+input UpdateExamSubmissionInput {
+  id: ID!
+
+  """Assente per lasciarlo invariato."""
+  student: StudentChoiceInput = null
+
+  """
+  Una lettera per domanda, '-' per la vuota; null le toglie, assente le lascia.
+  """
+  answers: String
+
+  """Punti degli esercizi indicati; gli altri restano."""
+  points: [ExamSubmissionPointsInput!] = null
 }
 
 type User {
