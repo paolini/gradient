@@ -14,7 +14,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from gradient.database import database_error_details
 from gradient.services import API_TOKEN_PREFIX as TOKEN_PREFIX, digest
-from gradient.models import ApiToken, LoginSession, User
+from gradient.models import ApiToken, LoginSession, User, UserIdentity
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth")
@@ -22,6 +22,20 @@ COOKIE = "gradient_session"
 LIFETIME = 60 * 60 * 24 * 7
 # Aggiornare l'ultimo utilizzo al più una volta l'ora evita una scrittura a ogni richiesta.
 LAST_USED_RESOLUTION = timedelta(hours=1)
+OAUTH_ERROR_CODES = frozenset({
+    "access_denied", "account_selection_required", "consent_required", "interaction_required",
+    "invalid_client", "invalid_grant", "invalid_request", "invalid_scope", "invalid_token",
+    "login_required", "server_error", "temporarily_unavailable", "unauthorized_client",
+    "unsupported_grant_type", "unsupported_response_type",
+})
+
+
+class OAuthProfileError(ValueError):
+    """Errore di validazione con un messaggio privo di dati del profilo."""
+
+
+def oauth_error_code(value):
+    return value if isinstance(value, str) and value in OAUTH_ERROR_CODES else "non riconosciuto"
 
 
 def now():
@@ -52,25 +66,37 @@ def profile_data(provider, profile):
         v for v in (claim("given_name", "givenname"), claim("family_name", "lastname")) if isinstance(v, str)
     )
     if not isinstance(subject, str) or not subject or len(subject) > 255:
-        raise ValueError("Subject non valido")
+        raise OAuthProfileError("Subject non valido")
     if not isinstance(email, str) or not email or len(email) > 320:
-        raise ValueError("Email non valida")
+        raise OAuthProfileError("Email non valida")
     if provider == "google" and profile.get("email_verified") is not True:
-        raise ValueError("Email non verificata")
+        raise OAuthProfileError("Email non verificata")
     return subject, email, (name if isinstance(name, str) and name else email)[:200]
 
 
-def user_data(user):
-    return {"id": user.id, "name": user.name, "email": user.email, "provider": user.provider}
+def email_verified(provider, profile):
+    """Google la verifica sempre (profile_data lo pretende); l'email UniPi è dell'account istituzionale
+    e vale come verificata, salvo che l'ateneo dichiari esplicitamente il contrario."""
+    return provider == "google" or profile.get("email_verified") is not False
+
+
+def user_data(user, provider):
+    return {"id": user.id, "name": user.name, "email": user.email, "provider": provider}
+
+
+async def current_login(request: Request):
+    """Utente e provider della sessione del browser, oppure (None, None)."""
+    token = request.cookies.get(COOKIE)
+    if not token or len(token) > 128:
+        return None, None
+    async with request.app.state.store.database.sessions() as session:
+        row = (await session.execute(select(User, LoginSession.provider).join(LoginSession).where(
+            LoginSession.token_hash == digest(token), LoginSession.expires_at > now()))).first()
+        return tuple(row) if row else (None, None)
 
 
 async def current_user(request: Request):
-    token = request.cookies.get(COOKIE)
-    if not token or len(token) > 128:
-        return None
-    async with request.app.state.store.database.sessions() as session:
-        return await session.scalar(select(User).join(LoginSession).where(
-            LoginSession.token_hash == digest(token), LoginSession.expires_at > now()))
+    return (await current_login(request))[0]
 
 
 def invalid_token():
@@ -133,8 +159,8 @@ async def database_error_handler(request, error):
 
 @router.get("/session")
 async def session_info(request: Request):
-    user = await current_user(request)
-    return JSONResponse({"user": user_data(user) if user else None,
+    user, provider = await current_login(request)
+    return JSONResponse({"user": user_data(user, provider) if user else None,
                          "providers": list(providers(request.app.state.settings))}, headers={"Cache-Control": "no-store"})
 
 
@@ -154,23 +180,48 @@ async def login(request: Request, provider: str):
     return RedirectResponse(url, status_code=302, headers={"Cache-Control": "no-store"})
 
 
+async def linked_user(session, email):
+    """L'unico utente con un'identità che ha la stessa email verificata, se esiste.
+
+    Il confronto ignora soltanto le maiuscole: la collazione del database ignorerebbe anche gli accenti."""
+    identities = await session.scalars(select(UserIdentity).where(UserIdentity.email == email, UserIdentity.email_verified))
+    users = {identity.user_id for identity in identities if identity.email.casefold() == email.casefold()}
+    if len(users) > 1:
+        logger.warning("Login: più utenti hanno la stessa email verificata; nessun collegamento automatico.")
+        return None
+    return await session.get(User, users.pop()) if users else None
+
+
 async def save_login(database, provider, profile, old_token=None):
     subject, email, name = profile_data(provider, profile)
+    verified = email_verified(provider, profile)
     token = secrets.token_urlsafe(32)
     # Un login concorrente della stessa identità può vincere l'inserimento iniziale.
     for attempt in range(2):
         try:
             async with database.sessions.begin() as session:
-                user = await session.scalar(select(User).where(User.provider == provider, User.subject == subject))
-                if user is None:
-                    user = User(provider=provider, subject=subject, email=email, name=name, created_at=now(), last_login=now())
-                    session.add(user)
-                    await session.flush()
+                identity = await session.scalar(select(UserIdentity).where(
+                    UserIdentity.provider == provider, UserIdentity.subject == subject))
+                if identity is None:
+                    # Una nuova identità con email verificata si aggiunge all'utente che ha già quell'email.
+                    user = await linked_user(session, email) if verified else None
+                    if user is None:
+                        user = User(email=email, name=name, created_at=now(), last_login=now())
+                        session.add(user)
+                        await session.flush()
+                    else:
+                        logger.info("Login %s: nuova identità collegata a un utente esistente per email verificata.", provider)
+                    identity = UserIdentity(user_id=user.id, provider=provider, subject=subject, email=email,
+                                            email_verified=verified, created_at=now(), last_login=now())
+                    session.add(identity)
+                else:
+                    user = await session.get(User, identity.user_id)
+                identity.email, identity.email_verified, identity.last_login = email, verified, now()
                 user.email, user.name, user.last_login = email, name, now()
                 await session.execute(delete(LoginSession).where(LoginSession.expires_at <= now()))
                 if old_token:
                     await session.execute(delete(LoginSession).where(LoginSession.token_hash == digest(old_token)))
-                session.add(LoginSession(token_hash=digest(token), user_id=user.id, expires_at=now() + timedelta(seconds=LIFETIME)))
+                session.add(LoginSession(token_hash=digest(token), user_id=user.id, provider=provider, expires_at=now() + timedelta(seconds=LIFETIME)))
             return token
         except IntegrityError as error:
             if attempt or not error.orig.args or error.orig.args[0] != 1062:
@@ -183,27 +234,51 @@ async def callback(request: Request, provider: str):
     config = providers(settings).get(provider)
     pending = dict(request.session)
     request.session.clear()
-    state = request.query_params.get("state", "")
-    if (not config or pending.get("provider") != provider or not state
-            or not secrets.compare_digest(state.encode(), pending.get("state", "").encode())
-            or not request.query_params.get("code") or request.query_params.get("error")):
+    if not config:
+        logger.warning("Callback OAuth rifiutata: provider non configurato.")
         return RedirectResponse("/?auth_error=1", status_code=303)
+
+    state = request.query_params.get("state", "")
+    code = request.query_params.get("code")
+    provider_error = request.query_params.get("error")
+    pending_provider_matches = pending.get("provider") == provider
+    state_matches = bool(state) and secrets.compare_digest(state.encode(), pending.get("state", "").encode())
+    has_verifier = bool(pending.get("verifier"))
+    if not (pending_provider_matches and state_matches and has_verifier and code) or provider_error:
+        logger.warning(
+            "Login OAuth %s: callback rifiutata (sessione presente: %s, provider atteso: %s, "
+            "state valido: %s, PKCE presente: %s, codice presente: %s, errore provider: %s).",
+            provider, bool(pending), pending_provider_matches, state_matches, has_verifier, bool(code),
+            oauth_error_code(provider_error) if provider_error else "assente",
+        )
+        return RedirectResponse("/?auth_error=1", status_code=303)
+
+    phase = "scambio del codice"
     try:
         async with AsyncOAuth2Client(client_id=config["client_id"], client_secret=config["client_secret"],
                                     redirect_uri=settings.auth_base_url.rstrip("/") + f"/auth/callback/{provider}",
                                     timeout=15) as client:
-            await client.fetch_token(config["token"], code=request.query_params["code"],
+            await client.fetch_token(config["token"], code=code,
                                      code_verifier=pending["verifier"], grant_type="authorization_code")
             # L'identità proviene esclusivamente dall'endpoint HTTPS userinfo autenticato;
             # gli eventuali ID token non vengono decodificati né usati come prova d'identità.
+            phase = "lettura del profilo"
             response = await client.get(config["userinfo"])
             response.raise_for_status()
             profile = response.json()
             if not isinstance(profile, dict):
-                raise ValueError("Profilo non valido")
+                raise OAuthProfileError("Profilo non valido")
+        phase = "validazione del profilo e apertura della sessione"
         session_token = await save_login(request.app.state.store.database, provider, profile, request.cookies.get(COOKIE))
-    except (OAuthError, OAuth2Error, httpx.HTTPError, ValueError, KeyError):
-        logger.warning("Login %s non riuscito: risposta OAuth o profilo non valido.", provider)
+    except (OAuthError, OAuth2Error, httpx.HTTPError, ValueError, KeyError) as error:
+        detail = type(error).__name__
+        if isinstance(error, (OAuthError, OAuth2Error)):
+            detail = oauth_error_code(error.error)
+        elif isinstance(error, httpx.HTTPStatusError):
+            detail = f"HTTP {error.response.status_code}"
+        elif isinstance(error, OAuthProfileError):
+            detail = str(error)
+        logger.warning("Login OAuth %s: %s non riuscito (%s).", provider, phase, detail)
         return RedirectResponse("/?auth_error=1", status_code=303)
     response = RedirectResponse("/", status_code=303, headers={"Cache-Control": "no-store"})
     response.set_cookie(COOKIE, session_token, max_age=LIFETIME, httponly=True,

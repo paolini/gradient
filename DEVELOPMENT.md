@@ -66,6 +66,10 @@ Per Google è richiesta un'email verificata. Per UniPi il profilo è letto dall'
 
 Il cookie applicativo è HttpOnly e SameSite=Lax, Secure su HTTPS; nel database viene conservato soltanto l'hash del token casuale di sessione. Le sessioni durano sette giorni; il logout revoca la sessione locale.
 
+Le identità di accesso sono in `user_identities` (provider, subject, ultima email e se è verificata); `save_login` cerca l'identità e, se è nuova e l'email è verificata, la aggiunge all'unico utente che ha un'identità con la stessa email verificata (`linked_user`, confronto senza maiuscole in Python perché la collazione del database ignorerebbe anche gli accenti). Ogni sessione ricorda il provider con cui è stata aperta, mostrato nella barra superiore. Il downgrade della migrazione `0027` si rifiuta se un utente ha più identità.
+
+I log del callback OAuth indicano la fase non riuscita (scambio del codice, lettura del profilo, validazione) e il codice d'errore OAuth soltanto se è uno di quelli standard, senza codici, token, state o dati del profilo.
+
 Solo i provider completamente configurati vengono mostrati nella pagina di accesso. Non è previsto un accesso anonimo di sviluppo. I test con provider simulati non sostituiscono la verifica reale, in particolare per le impostazioni del client UniPi.
 
 Tutte le richieste GraphQL richiedono una sessione autenticata o un token API; l'unica pagina dati pubblica è quella delle risposte giuste (`/r/{codice}`), soltanto se il docente l'ha attivata. Ogni POST, logout compreso, richiede l'intestazione `X-Gradient-Request: 1` e, se presente, un'`Origin` corrispondente ad `AUTH_BASE_URL`. L'editor GraphiQL su `/graphql` invia automaticamente questa intestazione e va aperto tramite l'origine frontend dopo il login. In sviluppo Vite inoltra `/graphql`, `/auth`, `/exams` e `/r/` al backend locale, senza configurazioni CORS.

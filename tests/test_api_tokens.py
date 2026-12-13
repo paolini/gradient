@@ -10,7 +10,7 @@ from sqlalchemy import delete, select, update
 
 from gradient.app import create_app
 from gradient.auth import COOKIE, now, save_login
-from gradient.models import ApiToken, Course, CourseTeacher, LoginSession, User
+from gradient.models import ApiToken, Course, CourseTeacher, LoginSession, User, UserIdentity
 from gradient.schema import schema
 from test_auth import settings
 
@@ -60,13 +60,13 @@ def test_real_api_tokens():
         db = app.state.store.database
         async def cleanup():
             async with db.sessions.begin() as session:
-                ids = select(User.id).where(User.subject == subject)
+                ids = list(await session.scalars(select(UserIdentity.user_id).where(UserIdentity.subject == subject)))
                 await session.execute(delete(ApiToken).where(ApiToken.user_id.in_(ids)))
                 await session.execute(delete(Course).where(Course.id.in_(list(await session.scalars(select(CourseTeacher.course_id).where(CourseTeacher.user_id.in_(ids)))))))
                 await session.execute(delete(LoginSession).where(LoginSession.user_id.in_(ids)))
-                await session.execute(delete(User).where(User.subject == subject))
+                await session.execute(delete(User).where(User.id.in_(ids)))
         try:
-            session_token = client.portal.call(save_login, db, 'google', {'sub': subject, 'email': 'test@example.invalid', 'email_verified': True})
+            session_token = client.portal.call(save_login, db, 'google', {'sub': subject, 'email': f'google-{subject}@example.invalid', 'email_verified': True})
             browser = {'X-Gradient-Request': '1', 'Cookie': f'{COOKIE}={session_token}'}
             def create(**input):
                 body = client.post('/graphql', headers=browser, json={'query': CREATE, 'variables': {'input': input}}).json()

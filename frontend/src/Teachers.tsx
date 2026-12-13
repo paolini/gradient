@@ -67,7 +67,7 @@ export function TeachersSection({ course }: { course: Course }) {
     {error && <p role="alert" className="error">{error}</p>}
     {!data ? <p role="status">Caricamento…</p> : <>
       <ul className="plain-list">{data.teachers.map(teacher => <li key={teacher.userId}>
-        <strong>{teacher.name}</strong>{teacher.me && <span className="badge">tu</span>} <small>{teacher.email} · {PROVIDERS[teacher.provider] ?? teacher.provider} · dal {formatDateTime(teacher.since)}</small>
+        <strong>{teacher.name}</strong>{teacher.me && <span className="badge">tu</span>} <small>{teacher.email} · {teacher.providers.map(provider => PROVIDERS[provider] ?? provider).join(', ')} · dal {formatDateTime(teacher.since)}</small>
       </li>)}</ul>
       {data.invitations.length > 0 && <>
         <h3>Inviti in attesa</h3>

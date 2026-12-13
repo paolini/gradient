@@ -26,7 +26,7 @@ from gradient.recording import (
 )
 from gradient.models import (
     ApiToken, Cell, Container, ContainerRef, Course, CourseInvitation, CourseTable, CourseTeacher, Exam, ExamExercise, ExamScan, ExamScanSheet, ExamSubmission, ExamVariant, Revision,
-    StudentRow, TableColumn, TableView, User, new_id,
+    StudentRow, TableColumn, TableView, User, UserIdentity, new_id,
 )
 from gradient.csv_import import ImportedStudent, Preview
 from gradient.revisions import (
@@ -265,6 +265,18 @@ def identifier(value: str, field: str) -> str:
         raise InputError(field, "Identificatore non valido.") from None
 
 
+async def user_providers(session, user_ids) -> dict[str, list[str]]:
+    """Provider delle identità di accesso di ciascun utente, in ordine di primo accesso."""
+    result: dict[str, list[str]] = {}
+    if user_ids:
+        for user_id, provider in await session.execute(
+                select(UserIdentity.user_id, UserIdentity.provider).where(UserIdentity.user_id.in_(user_ids))
+                .order_by(UserIdentity.created_at, UserIdentity.provider)):
+            if provider not in result.setdefault(user_id, []):
+                result[user_id].append(provider)
+    return result
+
+
 class Store:
     def __init__(self, database: Database, user_id: str | None = None):
         self.database = database
@@ -392,13 +404,20 @@ class Store:
 
     # Docenti del corso e inviti
 
-    async def course_teachers(self, course_id: str) -> list[tuple[CourseTeacher, User]]:
+    async def course_teachers(self, course_id: str) -> list[tuple[CourseTeacher, User, list[str]]]:
+        """Docenti del corso con i provider delle loro identità di accesso."""
         course_id = identifier(course_id, "courseId")
         async with self.sessions() as session:
             await self.require(session, Course, course_id, "courseId")
-            return [tuple(row) for row in await session.execute(
+            rows = [tuple(row) for row in await session.execute(
                 select(CourseTeacher, User).join(User, User.id == CourseTeacher.user_id)
                 .where(CourseTeacher.course_id == course_id).order_by(CourseTeacher.created_at, User.name, User.id))]
+            providers = await user_providers(session, [user.id for _, user in rows])
+            return [(teacher, user, providers.get(user.id, [])) for teacher, user in rows]
+
+    async def my_providers(self) -> list[str]:
+        async with self.sessions() as session:
+            return (await user_providers(session, [self.user_id])).get(self.user_id, [])
 
     async def course_invitations(self, course_id: str) -> list[tuple[CourseInvitation, str | None]]:
         """Inviti non ancora usati e non scaduti, con il nome di chi li ha creati."""

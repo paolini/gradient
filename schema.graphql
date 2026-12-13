@@ -152,7 +152,9 @@ type CourseTeacher {
   userId: ID!
   name: String!
   email: String!
-  provider: String!
+
+  """Provider delle identità di accesso del docente."""
+  providers: [String!]!
 
   """Vero per l'utente autenticato."""
   me: Boolean!
@@ -1623,7 +1625,9 @@ type User {
   id: ID!
   name: String!
   email: String!
-  provider: String!
+
+  """Provider delle identità di accesso dell'utente."""
+  providers: [String!]!
 }
 
 type ViewResult {

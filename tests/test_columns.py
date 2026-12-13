@@ -11,7 +11,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from gradient.app import create_app
 from gradient.auth import COOKIE, save_login
 from gradient.services import digest
-from gradient.models import Cell, Course, CourseTeacher, CourseTable, LoginSession, StudentRow, TableColumn, TableView, User, HistoryEntry
+from gradient.models import Cell, Course, CourseTeacher, CourseTable, LoginSession, StudentRow, TableColumn, TableView, User, UserIdentity, HistoryEntry
 
 pytestmark = [
     pytest.mark.database,
@@ -39,11 +39,11 @@ def users():
         db = app.state.store.database
 
         async def create(provider):
-            return await save_login(db, provider, {"sub": subject, "email": "test@example.invalid", "email_verified": True})
+            return await save_login(db, provider, {"sub": subject, "email": f"{provider}-{subject}@example.invalid", "email_verified": True})
 
         async def cleanup():
             async with db.sessions.begin() as session:
-                ids = select(User.id).where(User.subject == subject)
+                ids = list(await session.scalars(select(UserIdentity.user_id).where(UserIdentity.subject == subject)))
                 courses = list(await session.scalars(select(CourseTeacher.course_id).where(CourseTeacher.user_id.in_(ids))))
                 tables = select(CourseTable.id).where(CourseTable.course_id.in_(courses))
                 await session.execute(delete(StudentRow).where(StudentRow.table_id.in_(tables)))
@@ -51,7 +51,7 @@ def users():
                 await session.execute(delete(HistoryEntry).where(HistoryEntry.course_id.in_(courses)))
                 await session.execute(delete(Course).where(Course.id.in_(courses)))
                 await session.execute(delete(LoginSession).where(LoginSession.user_id.in_(ids)))
-                await session.execute(delete(User).where(User.subject == subject))
+                await session.execute(delete(User).where(User.id.in_(ids)))
         try:
             yield client, client.portal.call(create, "google"), client.portal.call(create, "unipi")
         finally:
