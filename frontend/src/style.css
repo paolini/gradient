@@ -245,8 +245,12 @@ td.token-actions { text-align: right; }
 .pick-list li + li { border-top: 1px solid #e4eae7; }
 .pick-list label.check { padding: 10px 12px; cursor: pointer; }
 .pick-list label.check small { margin-left: 6px; }
-.generate-options { display: grid; grid-template-columns: auto minmax(160px, 320px); align-items: center; gap: 10px 14px; }
+.generate-options { display: grid; grid-template-columns: max-content minmax(100px, 120px); justify-content: start; align-items: center; gap: 10px 14px; }
 .generate-options label.check { margin: 0; }
+/* Linea che separa la generazione delle varianti dal loro stato e dalla stampa. */
+.generate-form { margin-top: 18px; padding-top: 18px; border-top: 1px solid #dbe3e0; }
+/* La prima scelta occupa una riga intera: «Anonime» resta accanto al numero, qualunque sia la lunghezza del testo. */
+.generate-options > label.check:first-child { grid-column: 1 / -1; }
 .generate-options input[type="number"] { max-width: 120px; }
 .generate-notice { margin: 14px 0 0; padding: 10px 14px 10px 30px; background: #eef4f2; border: 1px solid #b8c8c2; border-radius: 8px; font-size: 14px; }
 .codes-table { width: 100%; margin-top: 18px; border-collapse: collapse; font-size: 14px; }

@@ -70,19 +70,18 @@ def sheet_of(variant) -> PrintSheet:
     return PrintSheet(variant.code, variant.last_name, variant.first_name, variant.matricola, variant.layout)
 
 
-def prepare(course, data, paper: str, flip_back: bool = False, unused: bool = False) -> Prepared | JSONResponse:
-    """Dati e frammenti del modello del compito, oppure l'errore da restituire. Con unused soltanto
-    le varianti inutilizzate (senza elaborati)."""
+def prepare(course, data, paper: str, flip_back: bool = False, unprinted: bool = False) -> Prepared | JSONResponse:
+    """Dati e frammenti del modello del compito, oppure l'errore da restituire. Con unprinted soltanto
+    le varianti mai stampate."""
     date = format_date(data.exam.date) if data.exam.date else ""
     heading = f"{course.name} · {course.academic_year}"
     titles = {item.id: item.title for item in data.exercises}
     exercises = [copy_of(item) for item in data.exercises]
     variants = data.variants
-    if unused:
-        used = {item.variant_id for item in data.submissions}
-        variants = [variant for variant in variants if variant.id not in used]
+    if unprinted:
+        variants = [variant for variant in variants if variant.printed_at is None]
         if not variants:
-            return problem("Non ci sono varianti inutilizzate da stampare.", "NO_CODES")
+            return problem("Non ci sono varianti da stampare.", "NO_CODES")
     if data.exam.template == "a3":
         if paper not in ("a3", "a4"):
             return problem("Formato non valido: a3 oppure a4.", "INVALID_INPUT")
@@ -121,18 +120,17 @@ async def load(exam_id: str, request: Request, user):
 
 
 @router.get("/exams/{exam_id}/pdf", include_in_schema=False)
-async def exam_pdf(exam_id: str, request: Request, paper: str = "a3", flip_back: bool = False, final: bool = False,
-                   unused: bool = False, user=Depends(require_user)):
+async def exam_pdf(exam_id: str, request: Request, paper: str = "a3", flip_back: bool = False,
+                   unprinted: bool = False, user=Depends(require_user)):
     """paper vale soltanto per il modello A3: a3 (fogli già imposti) oppure a4 (pagine in ordine);
-    flip_back, soltanto con a3, ruota di 180° il retro dei fogli. final: stampa finale, che crea un
-    elaborato senza dati per ogni variante stampata con codice. unused: soltanto le varianti inutilizzate."""
-    if final and getattr(request.state, "api_token", None) is not None and request.state.api_token.read_only:
-        return problem("Il token API è in sola lettura: la stampa finale crea gli elaborati.", "READ_ONLY_TOKEN", 403)
+    flip_back, soltanto con a3, ruota di 180° il retro dei fogli. unprinted: soltanto le varianti mai
+    stampate. La stampa registra nelle varianti le coordinate delle caselle; gli elaborati si creano
+    a parte («Rendi definitive»)."""
     loaded = await load(exam_id, request, user)
     if isinstance(loaded, JSONResponse):
         return loaded
     store, course, data = loaded
-    prepared = prepare(course, data, paper, flip_back, unused)
+    prepared = prepare(course, data, paper, flip_back, unprinted)
     if isinstance(prepared, JSONResponse):
         return prepared
     try:
@@ -152,7 +150,7 @@ async def exam_pdf(exam_id: str, request: Request, paper: str = "a3", flip_back:
                            "Ridurre i testi, gli esercizi o l'intestazione.", "SHEET_OVERFLOW")
     # Coordinate delle caselle così come sono stampate, per leggere poi le scansioni di questi fogli.
     try:
-        await store.save_exam_print(exam_id, [variant.id for variant in prepared.variants], [] if prepared.open else bubbles, final,
+        await store.save_exam_print(exam_id, [variant.id for variant in prepared.variants], [] if prepared.open else bubbles,
                                     single_layout(data.exercises) if prepared.open and not prepared.variants else None)
     except InputError as error:
         return problem(str(error), error.code, 409)
@@ -176,13 +174,13 @@ stampa di ogni variante: i fogli stampati da questo sorgente modificato potrebbe
 
 
 @router.get("/exams/{exam_id}/typst", include_in_schema=False)
-async def exam_typst(exam_id: str, request: Request, paper: str = "a3", flip_back: bool = False, unused: bool = False, user=Depends(require_user)):
+async def exam_typst(exam_id: str, request: Request, paper: str = "a3", flip_back: bool = False, unprinted: bool = False, user=Depends(require_user)):
     """Sorgente Typst del PDF in uno ZIP compilabile con typst compile main.typ; non registra stampe."""
     loaded = await load(exam_id, request, user)
     if isinstance(loaded, JSONResponse):
         return loaded
     _, course, data = loaded
-    prepared = prepare(course, data, paper, flip_back, unused)
+    prepared = prepare(course, data, paper, flip_back, unprinted)
     if isinstance(prepared, JSONResponse):
         return prepared
     buffer = io.BytesIO()

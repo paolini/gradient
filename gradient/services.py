@@ -173,8 +173,9 @@ class PublicAnswers:
 
 @dataclass
 class ScanData:
-    """Elaborazione con i suoi fogli e i dati del compito per chiavi, punteggi, elaborati e studenti."""
-    scan: ExamScan
+    """Elaborazione con i suoi fogli (oppure, senza elaborazione, i fogli di tutte le scansioni del
+    compito) e i dati del compito per chiavi, punteggi, elaborati e studenti."""
+    scan: ExamScan | None
     sheets: list[ExamScanSheet]
     exam: Exam
     context: "SheetContext"
@@ -1525,11 +1526,11 @@ class Store:
     # Varianti del compito
 
     async def generate_exam_variants(self, exam_id: str, personal: bool, count: int | None) -> GeneratedVariants:
-        """Genera varianti personali (una per studente della tabella collegata al compito) oppure count
-        varianti anonime. Gli studenti che hanno già una variante personale non ne ricevono un'altra.
+        """Genera varianti personalizzate (una per studente della tabella collegata al compito) oppure count
+        varianti anonime. Gli studenti che hanno già una variante personalizzata non ne ricevono un'altra.
         I codici sono i più bassi liberi da 101: quelli delle varianti eliminate si riassegnano."""
         if personal == (count is not None):
-            raise InputError("count", "Indicare varianti personali oppure il numero di varianti anonime.")
+            raise InputError("count", "Indicare varianti personalizzate oppure il numero di varianti anonime.")
         if count is not None and not 1 <= count <= MAX_ANONYMOUS_CODES:
             raise InputError("count", f"Il numero di varianti deve essere fra 1 e {MAX_ANONYMOUS_CODES}.")
         warnings: list[str] = []
@@ -1549,7 +1550,7 @@ class Store:
                 if personal:
                     table = await session.get(CourseTable, exam.table_id) if exam.table_id else None
                     if table is None or table.course_id != exam.course_id:
-                        raise InputError("tableId", "Collegare una tabella al compito, nelle impostazioni, per generare le varianti personali.", "NO_TABLE")
+                        raise InputError("tableId", "Collegare una tabella al compito, nelle impostazioni, per generare le varianti personalizzate.", "NO_TABLE")
                     rows = list(await session.scalars(select(StudentRow).where(StudentRow.table_id == table.id).order_by(StudentRow.last_name, StudentRow.first_name, StudentRow.id)))
                     if not rows:
                         raise InputError("tableId", "La tabella non contiene studenti.")
@@ -1603,7 +1604,7 @@ class Store:
                 busy = sorted(variant.code for variant in variants if variant.id in used and variant.code is not None)
                 if busy or any(variant.id in used for variant in variants):
                     listed = ", ".join(str(code) for code in busy[:10])
-                    raise InputError("variantIds", f"Varianti in uso, con elaborati: {listed or 'variante unica'}. Eliminare prima gli elaborati.", "IN_USE")
+                    raise InputError("variantIds", f"Varianti definitive, con elaborati: {listed or 'variante unica'}. Eliminare prima gli elaborati.", "IN_USE")
             else:
                 variants = [variant for variant in await session.scalars(query) if variant.id not in used]
             for variant in variants:
@@ -1636,7 +1637,7 @@ class Store:
 
     @staticmethod
     def new_submission(variant: ExamVariant, created: datetime) -> ExamSubmission:
-        """Elaborato senza dati della variante; nei codici personali lo studente è quello previsto."""
+        """Elaborato senza dati della variante; nei codici personalizzati lo studente è quello previsto."""
         personal = variant.first_name is not None
         return ExamSubmission(id=new_id(), exam_id=variant.exam_id, variant_id=variant.id, row_id=variant.row_id if personal else None,
                               student_match="personal" if personal else None, created_at=created, updated_at=created)
@@ -1656,15 +1657,14 @@ class Store:
             await self.link_pending_sheets(session, exam)
         return added
 
-    async def save_exam_print(self, exam_id: str, variant_ids: list[str], bubbles: list[dict], final: bool = False,
-                              single_layout: list[dict] | None = None) -> int:
+    async def save_exam_print(self, exam_id: str, variant_ids: list[str], bubbles: list[dict],
+                              single_layout: list[dict] | None = None) -> None:
         """Registra una stampa appena prodotta: le coordinate delle caselle delle varianti stampate.
 
-        Le varianti inutilizzate prendono le nuove coordinate; quelle in uso si ristampano soltanto se
-        le coordinate sono identiche, perché i fogli già distribuiti si leggono con quelle. Con final
-        (stampa finale) ogni variante stampata con codice riceve un elaborato senza dati. single_layout:
-        stampa senza varianti del modello A3, che crea la variante unica senza codice. Restituisce il
-        numero di elaborati creati."""
+        Le varianti senza elaborati (non definitive) prendono le nuove coordinate; quelle definitive si
+        ristampano soltanto se le coordinate sono identiche, perché i fogli già distribuiti si leggono
+        con quelle. single_layout: stampa senza varianti del modello A3, che crea la variante unica
+        senza codice."""
         by_code: dict[int | None, list[dict]] = {}
         for bubble in bubbles:
             by_code.setdefault(bubble["code"], []).append({key: value for key, value in bubble.items() if key != "code"})
@@ -1675,7 +1675,7 @@ class Store:
                 if await session.scalar(select(func.count()).select_from(ExamVariant).where(ExamVariant.exam_id == exam.id)):
                     raise InputError("id", "Le varianti del compito sono cambiate durante la stampa: riprovare.", "CONFLICT")
                 session.add(ExamVariant(id=new_id(), exam_id=exam.id, code=None, layout=single_layout, printed_at=printed, created_at=printed))
-                return 0
+                return
             variants = list(await session.scalars(select(ExamVariant).where(ExamVariant.exam_id == exam.id, ExamVariant.id.in_(variant_ids))))
             if len(variants) != len(set(variant_ids)):
                 raise InputError("id", "Le varianti del compito sono cambiate durante la stampa: riprovare.", "CONFLICT")
@@ -1685,13 +1685,12 @@ class Store:
             if changed:
                 listed = ", ".join(str(code) for code in changed[:10]) + ("…" if len(changed) > 10 else "")
                 raise InputError("id", f"Le caselle non sarebbero nella stessa posizione dei fogli già distribuiti (codici {listed}): "
-                                 "il titolo, le istruzioni o il numero di domande sono cambiati. Ristampare soltanto le varianti inutilizzate, "
+                                 "il titolo, le istruzioni o il numero di domande sono cambiati. Ristampare soltanto le varianti in bozza, "
                                  "oppure ripristinare il compito com'era.", "LAYOUT_CHANGED")
             for variant in variants:
                 if variant.id not in used or variant.bubbles is None:
                     variant.bubbles = by_code.get(variant.code)
                 variant.printed_at = printed
-            return await self.add_variant_submissions(session, exam, variants) if final else 0
 
     # Elaborati
 
@@ -1723,8 +1722,8 @@ class Store:
         return variant
 
     async def create_variant_submissions(self, exam_id: str) -> tuple[ExamData, int]:
-        """Elaborati senza dati per le varianti stampate e ancora inutilizzate, come dopo una stampa
-        finale: per i fogli distribuiti senza aver scelto la stampa finale."""
+        """Rende definitive le varianti stampate senza elaborati: un elaborato senza dati per ciascuna,
+        in attesa della consegna. Le varianti mai stampate restano in bozza."""
         async with self.sessions.begin() as session:
             exam = await self.require_exam(session, exam_id)
             variants = list(await session.scalars(select(ExamVariant).where(ExamVariant.exam_id == exam.id, ExamVariant.printed_at.is_not(None))))
@@ -1758,6 +1757,9 @@ class Store:
                 variant = await session.get(ExamVariant, identifier(variant_id, "variantId"))
                 if variant is None or variant.exam_id != exam.id:
                     raise InputError("variantId", "Variante non trovata nel compito.", "NOT_FOUND")
+                # Senza stampa non ci sono fogli né coordinate per leggerli: un codice sbagliato si nota subito.
+                if variant.printed_at is None:
+                    raise InputError("variantId", f"La variante {variant.code} non è ancora stata stampata: scarica prima il suo PDF.", "NOT_PRINTED")
             else:
                 variant = await self.single_variant(session, exam, await self.exam_items(session, exam.id), create=True)
             created = now()
@@ -1847,7 +1849,7 @@ class Store:
     async def apply_submission_student(self, session, exam: Exam, submission: ExamSubmission, variant: ExamVariant,
                                        row_id: str | None, automatic: bool, new: bool, new_student: dict | None, update=UNCHANGED):
         """Studente effettivo dell'elaborato: row_id (None: nessuno), oppure automatic (lo studente
-        previsto dei codici personali, o la proposta del riconoscimento), oppure new (studente assente
+        previsto dei codici personalizzati, o la proposta del riconoscimento), oppure new (studente assente
         dalla tabella, con i dati corretti in new_student). update: dati anagrafici da aggiornare nella
         riga, applicati alla registrazione. Gli altri elaborati non scelti a mano si riabbinano."""
         if new and new_student is not None:
@@ -2416,6 +2418,18 @@ class Store:
     async def load_scan(self, session, exam: Exam, scan: ExamScan) -> ScanData:
         sheets = list(await session.scalars(select(ExamScanSheet).where(ExamScanSheet.scan_id == scan.id)
                                             .order_by(ExamScanSheet.page).options(defer(ExamScanSheet.image), defer(ExamScanSheet.header_image))))
+        return await self.sheet_data(session, exam, scan, sheets)
+
+    async def exam_sheets(self, exam_id: str) -> ScanData:
+        """Fogli di tutte le scansioni del compito, dalla scansione meno recente, per l'elenco degli elaborati."""
+        async with self.sessions() as session:
+            exam = await self.require_exam(session, exam_id)
+            sheets = list(await session.scalars(
+                select(ExamScanSheet).join(ExamScan, ExamScan.id == ExamScanSheet.scan_id).where(ExamScan.exam_id == exam.id)
+                .order_by(ExamScan.created_at, ExamScan.id, ExamScanSheet.page).options(defer(ExamScanSheet.image), defer(ExamScanSheet.header_image))))
+            return await self.sheet_data(session, exam, None, sheets)
+
+    async def sheet_data(self, session, exam: Exam, scan: ExamScan | None, sheets: list[ExamScanSheet]) -> ScanData:
         context = await self.sheet_context(session, exam)
         copies = {item.id: copy_of(item) for item in await self.exam_items(session, exam.id)}
         row_ids = {item.row_id for item in context.submissions.values() if item.row_id}

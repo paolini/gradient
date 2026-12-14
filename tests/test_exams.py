@@ -130,6 +130,11 @@ def delete_variants(client, exam_id, variant_ids=None):
                id=exam_id, ids=variant_ids)["deleteExamVariants"]
 
 
+def print_exam(client, exam_id, **params):
+    response = client.get(f"/exams/{exam_id}/pdf", params=params)
+    assert response.status_code == 200, response.text
+
+
 def add_submission(client, exam_id, variant_id=None):
     return gql(client, f"mutation($id: ID!, $v: ID) {{ addExamSubmission(examId: $id, variantId: $v) {{ {RESULT} }} }}",
                id=exam_id, v=variant_id)["addExamSubmission"]
@@ -219,6 +224,9 @@ def test_prepare_exam_and_generate_variants(users):
 
     # Una variante con un elaborato è in uso: gli esercizi sono bloccati, la variante non si elimina; titolo e punteggi no.
     variants = {code["code"]: code["id"] for code in read_exam(client, exam["id"])["variants"]}
+    # Soltanto le varianti stampate ricevono elaborati a mano.
+    assert add_submission(client, exam["id"], variants[101])["errors"][0]["code"] == "NOT_PRINTED"
+    print_exam(client, exam["id"])
     added = add_submission(client, exam["id"], variants[101])["exam"]
     assert [(item["code"], item["hasData"]) for item in added["submissions"]] == [(101, False)]
     assert [code["inUse"] for code in added["variants"]] == [True] + [False] * 6
@@ -459,12 +467,13 @@ def test_print_pdf(users):
     assert client.portal.call(printed_variants, client, exam_id) == printed
     assert client.get(f"/exams/{exam_id}/typst", headers={"X-Gradient-Request": ""}).status_code == 403
 
-    # Stampa finale: un elaborato senza dati per variante; le varianti in uso si ristampano soltanto con le stesse caselle.
-    assert client.get(url, params={"final": "true"}).status_code == 200
+    # Rese definitive: un elaborato senza dati per variante stampata; le varianti definitive si ristampano soltanto con le stesse caselle.
+    made = gql(client, "mutation($id: ID!) { createVariantSubmissions(examId: $id) { createdCount errors { code } } }", id=exam_id)["createVariantSubmissions"]
+    assert made == {"createdCount": 3, "errors": []}
     exam = read_exam(client, exam_id)
     assert sorted(item["code"] for item in exam["submissions"]) == [101, 102, 103] and all(code["inUse"] for code in exam["variants"])
     assert [item["studentMatch"] for item in exam["submissions"] if item["code"] == 101] == ["personal"]
-    assert client.get(url, params={"unused": "true"}).json()["code"] == "NO_CODES"
+    assert client.get(url, params={"unprinted": "true"}).json()["code"] == "NO_CODES"
     assert client.get(url).status_code == 200
     assert len(read_exam(client, exam_id)["submissions"]) == 3
     gql(client, f"mutation($input: UpdateExamInput!) {{ updateExam(input: $input) {{ errors {{ code }} }} }}",
@@ -474,7 +483,7 @@ def test_print_pdf(users):
     assert {code: bubbles for code, (bubbles, _) in client.portal.call(printed_variants, client, exam_id).items()} == {code: bubbles for code, (bubbles, _) in printed.items()}
     # Una variante nuova si stampa da sola, con le caselle nella nuova posizione.
     generate(client, exam_id, count=1)
-    assert client.get(url, params={"unused": "true"}).status_code == 200
+    assert client.get(url, params={"unprinted": "true"}).status_code == 200
     assert sorted(client.portal.call(printed_variants, client, exam_id)) == [101, 102, 103, 104]
 
     gql(client, f"mutation($input: UpdateExamInput!) {{ updateExam(input: $input) {{ errors {{ code }} }} }}",
@@ -676,7 +685,9 @@ def test_revisions_archive_and_exam(users):
     with pytest.raises(InputError):
         call(store.exercise, ref.id)
     # Con varianti in uso la struttura dell'esercizio del compito è bloccata.
-    add_submission(client, exam_id, generate(client, exam_id, count=1)["exam"]["variants"][0]["id"])
+    new_variant = generate(client, exam_id, count=1)["exam"]["variants"][0]["id"]
+    print_exam(client, exam_id)
+    add_submission(client, exam_id, new_variant)
     with pytest.raises(InputError):
         call(store.revise_exam_exercise, item_id, "x", [choice("y", options=("a", "b", "c"))])
 
@@ -693,6 +704,7 @@ def test_correct_exercises_after_variants(users):
     item_id = add_exercises(client, exam_id, [ref.id])["exam"]["exercises"][0]["id"]
     before = generate(client, exam_id, count=4)["exam"]
     check_keys(before)
+    print_exam(client, exam_id)
     before = add_submission(client, exam_id, before["variants"][0]["id"])["exam"]
 
     # Corretta la risposta giusta della seconda variante, e ritoccato un testo.
