@@ -30,6 +30,57 @@ export function editText(row: StudentRow, column: TableColumn): string {
   }
 }
 
+export type CsvOptions = {
+  /** Separatore di colonna. */
+  delimiter: ',' | ';' | '\t';
+  /** Separatore decimale di voti e numeri. */
+  decimal: '.' | ',';
+  /** Voti con modificatore: testo come nella griglia (27+), numero (27,33) o base e modificatore in due colonne. */
+  grades: 'text' | 'number' | 'split';
+};
+
+export const DEFAULT_CSV_OPTIONS: CsvOptions = { delimiter: ',', decimal: '.', grades: 'text' };
+
+/** Valore dei modificatori nei calcoli, come nelle formule: + e - valgono 1/3, la lode 0. */
+const MODIFIER_VALUE: Record<string, number> = { '+': 1 / 3, '-': -1 / 3, L: 0 };
+
+/** Colonne voto i cui valori possono avere un modificatore. */
+const hasModifiers = (column: TableColumn) => column.kind === 'GRADE' && !column.formula && (column.grade?.modifiers.length ?? 0) > 0;
+
+/** Valori di una cella per l'esportazione: due per i voti con modificatore separato. */
+function exportValues(row: StudentRow, column: TableColumn, options: CsvOptions): string[] {
+  switch (column.kind) {
+    case 'DSA': return [row.dsa ? 'sì' : ''];
+    case 'DIS': return [row.dis ? 'sì' : ''];
+  }
+  if (!isNumberKind(column.kind)) return [editText(row, column)];
+  const cell = findCell(row, column);
+  const decimal = (text: string) => options.decimal === '.' ? text.replace(',', '.') : text.replace('.', ',');
+  if (hasModifiers(column) && options.grades !== 'text') {
+    if (!cell?.gradeBase) return options.grades === 'split' ? ['', ''] : [''];
+    if (options.grades === 'split') return [decimal(cell.gradeBase), cell.gradeModifier];
+    const value = Math.round((Number(cell.gradeBase) + (MODIFIER_VALUE[cell.gradeModifier] ?? 0)) * 100) / 100;
+    return [decimal(String(value))];
+  }
+  // Il testo mostrato ha già i due decimali delle colonne calcolate e il modificatore attaccato.
+  return [decimal(cell?.display ?? '')];
+}
+
+/** Intestazioni di una colonna: due per i voti con modificatore separato. */
+function exportHeaders(column: TableColumn, options: CsvOptions): string[] {
+  return hasModifiers(column) && options.grades === 'split' ? [column.name, `${column.name} (modificatore)`] : [column.name];
+}
+
+/**
+ * CSV di una vista: una riga di intestazione con i nomi delle colonne, poi una riga per studente.
+ * UTF-8 con BOM, perché Excel riconosca gli accenti; Gradient rilegge i file con virgola, punto e virgola o tabulazione.
+ */
+export function csvContent(columns: TableColumn[], rows: StudentRow[], options: CsvOptions = DEFAULT_CSV_OPTIONS): string {
+  const field = (value: string) => value.includes(options.delimiter) || /["\r\n]/.test(value) || value !== value.trim() ? `"${value.replaceAll('"', '""')}"` : value;
+  const lines = [columns.flatMap(column => exportHeaders(column, options)), ...rows.map(row => columns.flatMap(column => exportValues(row, column, options)))];
+  return '\uFEFF' + lines.map(line => line.map(field).join(options.delimiter)).join('\r\n') + '\r\n';
+}
+
 type SortKey = { missing: true } | { missing: false; text?: string; exact?: boolean; number?: number; rank?: number };
 
 const MODIFIER_RANK: Record<string, number> = { '-': 0, '': 1, '+': 2, L: 3 };
