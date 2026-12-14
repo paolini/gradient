@@ -18,6 +18,7 @@ Sono implementati:
 - creazione e lettura di corsi, tabelle e righe studente tramite GraphQL e interfaccia React;
 - importazione iniziale CSV con anteprima, associazione delle colonne e salvataggio atomico, con email e flag DSA/DIS;
 - caricamento di un CSV in una tabella esistente, con aggiunta delle matricole nuove e aggiornamento dell'anagrafica di quelle presenti;
+- esportazione in CSV di una vista della tabella (righe del filtro nell'ordine della vista, colonne visibili);
 - colonne personalizzate di tipo flag, voto e testo, con modifica delle celle nella griglia da tastiera, comprese le colonne anagrafiche;
 - viste personali con nome: ordine e visibilità delle colonne, ordinamento e filtro delle righe;
 - archivio personale degli esercizi a risposta multipla e a risposta aperta, con varianti, testi Typst, risposta corretta o soluzione, punteggio degli esercizi aperti, ricerca e anteprima;
@@ -479,7 +480,7 @@ I compiti A3 a risposta aperta vengono corretti da tutor che non sono docenti de
 
 Come primo passo il flusso si appoggia alle tabelle, non agli elaborati:
 
-- esportazione in CSV di una vista della tabella: righe del filtro, colonne visibili;
+- esportazione in CSV di una vista della tabella: righe del filtro, colonne visibili. Implementata il 14 dicembre 2026 con il pulsante **Esporta CSV…** della pagina della tabella, che apre una finestra di opzioni; il file si genera nel browser dai dati mostrati. Si esportano le colonne visibili nell'ordine della vista, con intestazioni uguali ai nomi delle colonne (`|` compreso), e le righe che la griglia mostra nell'ordine della vista, comprese quelle modificate e non ancora escluse da «Riapplica»; se ci sono righe selezionate si può scegliere di esportare soltanto quelle (scelta proposta). Opzioni: separatore di colonna (virgola, predefinito, punto e virgola o tabulazione); separatore decimale di voti e numeri (punto, predefinito, o virgola); voti con modificatore come nella griglia (`27+`, `30L`, predefinito), come numero (`+` e `-` valgono 1/3, la lode 0, arrotondato a due decimali) o in due colonne, voto e «modificatore». Le colonne calcolate escono con i due decimali mostrati, flag `sì`/`no`, DSA e DIS `sì` o vuoti, vuoto per il mancante. File UTF-8 con BOM e righe CRLF; le opzioni si ricordano nel browser. Con le opzioni predefinite il file si ricarica in Gradient con lo stesso riconoscimento delle intestazioni;
 - caricamento di un CSV in una tabella esistente anche su colonne personalizzate, esistenti o nuove. Ogni valore viene letto secondo il tipo e la configurazione della colonna di destinazione: per i voti i modificatori che la colonna ammette.
 
 I dettagli sono da concordare.
