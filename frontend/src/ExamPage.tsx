@@ -388,7 +388,7 @@ const variantCount = (count: number) => count === 1 ? '1 variante' : `${count} v
 
 function VariantsSection({ exam, tables, onChange }: { exam: Exam; tables: CourseTable[]; onChange: (exam: Exam) => void }) {
   const linked = tables.find(table => table.id === exam.tableId) ?? null;
-  const [mode, setMode] = useState<'personal' | 'anonymous'>(exam.tableId ? 'personal' : 'anonymous');
+  const [mode, setMode] = useState<'personal' | 'anonymous'>('anonymous');
   const [count, setCount] = useState('30');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
@@ -418,6 +418,10 @@ function VariantsSection({ exam, tables, onChange }: { exam: Exam; tables: Cours
       data => { if (active) setTableRows(data.studentRows.map(row => row.id)); }, () => { if (active) setTableRows(null); });
     return () => { active = false; };
   }, [exam.tableId, exam.variants.length]);
+  // Numero proposto di varianti anonime: gli studenti della tabella più 10 di scorta, arrotondati alla decina
+  // superiore, finché non lo si cambia a mano.
+  const countEdited = useRef(false);
+  useEffect(() => { if (tableRows !== null && !countEdited.current) setCount(String(Math.ceil((tableRows.length + 10) / 10) * 10)); }, [tableRows]);
   const withVariant = new Set(exam.variants.map(variant => variant.rowId).filter(Boolean));
   const toGenerate = tableRows === null ? null : tableRows.filter(id => !withVariant.has(id)).length;
   const personalLabel = toGenerate === null ? '' : toGenerate === 0 ? ' (tutti hanno già una variante)'
@@ -517,7 +521,7 @@ function VariantsSection({ exam, tables, onChange }: { exam: Exam; tables: Cours
             <label className="check"><input type="radio" name="mode" checked={mode === 'personal'} disabled={!exam.tableId} onChange={() => setMode('personal')} />
               {exam.tableId ? <>Personalizzate, con i nomi degli studenti della tabella «{linked?.name ?? 'collegata'}»{personalLabel}</> : 'Personalizzate, con i nomi degli studenti della tabella'}</label>
             <label className="check"><input type="radio" name="mode" checked={mode === 'anonymous'} onChange={() => setMode('anonymous')} />Anonime, in numero di</label>
-            <input aria-label="Numero di varianti anonime" type="number" min={1} max={500} value={count} disabled={mode !== 'anonymous'} onChange={event => setCount(event.target.value)} required />
+            <input aria-label="Numero di varianti anonime" type="number" min={1} max={500} value={count} disabled={mode !== 'anonymous'} onChange={event => { countEdited.current = true; setCount(event.target.value); }} required />
           </div>
           {!exam.tableId && <p className="hint">Per le varianti personalizzate collegare una tabella al compito nelle impostazioni («Tabella della prova»).</p>}
           <p className="hint">Ogni variante ha un codice, che determina l'ordine degli esercizi e delle risposte e la variante di ogni esercizio. Gli studenti che hanno già una variante personalizzata non ne ricevono un'altra; le nuove varianti prendono i codici liberi più bassi.</p>
