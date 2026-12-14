@@ -35,9 +35,11 @@ def print_layout(client, exam_id):
 
 
 def final_print(client, exam_id):
-    """Stampa finale: ogni variante riceve un elaborato senza dati, che le scansioni riempiono."""
-    pdf = client.get(f"/exams/{exam_id}/pdf", params={"final": "true"})
+    """Stampa e rende definitive le varianti: ognuna riceve un elaborato senza dati, che le scansioni riempiono."""
+    pdf = client.get(f"/exams/{exam_id}/pdf")
     assert pdf.status_code == 200, pdf.text
+    made = gql(client, "mutation($id: ID!) { createVariantSubmissions(examId: $id) { createdCount errors { code } } }", id=exam_id)
+    assert made["createVariantSubmissions"]["errors"] == []
     return pdf.content, print_layout(client, exam_id)
 
 
@@ -143,6 +145,10 @@ def test_scan_flow(users):
     assert sorted(item["code"] for item in read_exam(client, exam_id)["submissions"]) == [101, 101, 102, 103]
     discarded = gql(client, link, input={"id": copy["id"], "link": {"discard": True}})["confirmScanSheet"]["scan"]["sheets"][0]
     assert (discarded["status"], discarded["submissionId"]) == ("discarded", None)
+    # Elenco degli elaborati: i fogli di tutte le scansioni, dalla meno recente, anche senza elaborato.
+    all_sheets = gql(client, "query($id: ID!) { examSheets(examId: $id) { id scanId page code status submissionId } }", id=exam_id)["examSheets"]
+    assert [(item["scanId"], item["code"]) for item in all_sheets] == [(result["id"], 101), (result["id"], 102), (result["id"], 103), (second["id"], 101)]
+    assert next(item for item in all_sheets if item["id"] == copy["id"])["submissionId"] is None
     # Gli elaborati conservano i dati anche eliminando la scansione.
     gql(client, "mutation($id: ID!) { deleteExamScan(id: $id) { errors { code } } }", id=second["id"])
     assert next(item for item in read_exam(client, exam_id)["submissions"] if item["id"] == submissions[101]["id"])["answers"] == key[101]
@@ -150,6 +156,8 @@ def test_scan_flow(users):
     client.cookies.set(COOKIE, other)
     assert client.post(upload, content=b"%PDF-1.7", headers=HEADERS).status_code == 404
     denied = client.post("/graphql", json={"query": "query($id: ID!) { examScan(id: $id) { id } }", "variables": {"id": result["id"]}}).json()
+    assert denied["errors"][0]["extensions"]["code"] == "NOT_FOUND"
+    denied = client.post("/graphql", json={"query": "query($id: ID!) { examSheets(examId: $id) { id } }", "variables": {"id": exam_id}}).json()
     assert denied["errors"][0]["extensions"]["code"] == "NOT_FOUND"
     client.cookies.set(COOKIE, owner)
     deleted = gql(client, "mutation($id: ID!) { deleteExamScan(id: $id) { errors { code } } }", id=result["id"])["deleteExamScan"]

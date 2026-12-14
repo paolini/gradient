@@ -286,7 +286,7 @@ class ExamVariant(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     exam_id: Mapped[str] = mapped_column(ForeignKey("exams.id", ondelete="CASCADE"), index=True)
     code: Mapped[int | None] = mapped_column(Integer)
-    # Studente previsto dei codici personali: riga d'origine e dati copiati e stampati, che non cambiano.
+    # Studente previsto dei codici personalizzati: riga d'origine e dati copiati e stampati, che non cambiano.
     row_id: Mapped[str | None] = mapped_column(ForeignKey("student_rows.id", ondelete="SET NULL"), index=True)
     matricola: Mapped[str | None] = mapped_column(String(64, collation="utf8mb4_bin"))
     first_name: Mapped[str | None] = mapped_column(String(200))

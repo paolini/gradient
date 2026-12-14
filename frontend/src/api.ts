@@ -34,7 +34,7 @@ export type CsvPreview = { headers: string[]; mapping: CsvMapping; totalRows: nu
 export type CsvMerge = { addedCount: number; updatedCount: number; unchangedCount: number; absentCount: number; updates: { matricola: string; lastName: string; firstName: string; changes: { field: string; oldValue: string | null; newValue: string | null }[] }[] };
 export type ExamExercise = { id: string; sourceId: string | null; courseSourceId: string | null; revisionId: string; newerCount: number; title: string; kind: ExerciseKind; points: string | null; fixedOptions: boolean; variants: ExerciseVariant[] };
 export type ExamSheetItem = { exerciseId: string; variant: number; options: number[] };
-export type ExamVariant = { id: string; code: number | null; personal: boolean; matricola: string | null; firstName: string | null; lastName: string | null; key: string; layout: ExamSheetItem[]; printedAt: string | null; inUse: boolean };
+export type ExamVariant = { id: string; code: number | null; personal: boolean; matricola: string | null; firstName: string | null; lastName: string | null; rowId: string | null; key: string; layout: ExamSheetItem[]; printedAt: string | null; inUse: boolean };
 export type StudentData = { matricola: string | null; lastName: string; firstName: string };
 export type StudentMatch = 'personal' | 'auto' | 'review' | 'manual' | 'new';
 export type ExamSubmission = {
@@ -46,7 +46,7 @@ export type Exam = { id: string; courseId: string; title: string; pointsCorrect:
 export type ExamSummary = { id: string; title: string; updatedAt: string; exerciseCount: number; variantCount: number; submissionCount: number };
 export type ScanStatus = 'queued' | 'running' | 'done' | 'failed' | 'interrupted';
 export type ScanQuestion = { status: string; levels: number[] };
-export type ScanSheet = { id: string; page: number; code: number | null; status: 'ok' | 'review' | 'reviewed' | 'error' | 'discarded'; answersToReview: boolean; studentToConfirm: boolean; readAnswers: string | null; reviewedAnswers: string | null; answers: string | null; key: string | null; score: string | null; lastName: string | null; firstName: string | null; matricola: string | null; personal: boolean; warnings: string[]; error: string | null; questions: ScanQuestion[]; student: ScanStudent | null; studentMatch: StudentMatch | null; matchMargin: number | null; handwriting: { lastName: string; firstName: string; matricola: string } | null; newStudent: { matricola: string | null; lastName: string; firstName: string } | null; studentUpdate: { matricola: string | null; lastName: string; firstName: string } | null; submissionId: string | null; linkIssue: 'unknown' | 'unused' | 'taken' | null; linkChoices: { submissionId: string; student: string; hasData: boolean; page: number | null }[] };
+export type ScanSheet = { id: string; scanId: string; page: number; code: number | null; status: 'ok' | 'review' | 'reviewed' | 'error' | 'discarded'; answersToReview: boolean; studentToConfirm: boolean; readAnswers: string | null; reviewedAnswers: string | null; answers: string | null; key: string | null; score: string | null; lastName: string | null; firstName: string | null; matricola: string | null; personal: boolean; warnings: string[]; error: string | null; questions: ScanQuestion[]; student: ScanStudent | null; studentMatch: StudentMatch | null; matchMargin: number | null; handwriting: { lastName: string; firstName: string; matricola: string } | null; newStudent: { matricola: string | null; lastName: string; firstName: string } | null; studentUpdate: { matricola: string | null; lastName: string; firstName: string } | null; submissionId: string | null; linkIssue: 'unknown' | 'unused' | 'taken' | null; linkChoices: { submissionId: string; student: string; hasData: boolean; page: number | null }[] };
 export type RecordField = 'CODE' | 'ANSWERS' | 'KEY' | 'SCORE' | 'CORRECT' | 'WRONG' | 'BLANK';
 export type RecordColumn = { field: RecordField; label: string; kind: 'CODE' | 'GRADE' | 'NUMBER'; columnId: string | null; newName: string | null };
 export type RecordValue = { field: RecordField; value: string; current: string | null; status: 'new' | 'same' | 'different' };
@@ -86,10 +86,10 @@ const COLUMN = 'id tableId kind name grade { maximum allowAboveMaximum allowNega
 const VIEW = 'id name active columnOrder hiddenColumns uncoloredColumns rowSort { columnId descending } filter { root nodes { column number boolean text function args } } matchingRows';
 const API_TOKEN = 'id name readOnly createdAt expiresAt lastUsedAt';
 const SCAN = 'id examId filename status tableId pagesTotal pagesDone error createdAt sheetCount reviewCount errorCount';
-const SCAN_SHEET = 'id page code status answersToReview studentToConfirm readAnswers reviewedAnswers answers key score lastName firstName matricola personal warnings error questions { status levels } student { rowId matricola lastName firstName } studentMatch matchMargin handwriting { lastName firstName matricola } newStudent { matricola lastName firstName } studentUpdate { matricola lastName firstName } submissionId linkIssue linkChoices { submissionId student hasData page }';
+const SCAN_SHEET = 'id scanId page code status answersToReview studentToConfirm readAnswers reviewedAnswers answers key score lastName firstName matricola personal warnings error questions { status levels } student { rowId matricola lastName firstName } studentMatch matchMargin handwriting { lastName firstName matricola } newStudent { matricola lastName firstName } studentUpdate { matricola lastName firstName } submissionId linkIssue linkChoices { submissionId student hasData page }';
 const EXERCISE = 'id revisionId courseId title kind points createdAt updatedAt variants { text options correct solution }';
 const REVISION = 'id parentId author createdAt title kind points variants { text options correct solution } exams { examId courseId title }';
-const EXAM = 'id courseId title pointsCorrect pointsWrong pointsBlank header date durationMinutes complementCorrection template answersToken answersEnabled tableId createdAt updatedAt exercises { id sourceId courseSourceId revisionId newerCount title kind points fixedOptions variants { text options correct solution } } variants { id code personal matricola firstName lastName key layout { exerciseId variant options } printedAt inUse } submissions { id variantId code personal student { rowId matricola lastName firstName } studentMatch newStudent { matricola lastName firstName } studentUpdate { matricola lastName firstName } answers key score points { exerciseId value } hasData sheetId scanId page createdAt updatedAt }';
+const EXAM = 'id courseId title pointsCorrect pointsWrong pointsBlank header date durationMinutes complementCorrection template answersToken answersEnabled tableId createdAt updatedAt exercises { id sourceId courseSourceId revisionId newerCount title kind points fixedOptions variants { text options correct solution } } variants { id code personal matricola firstName lastName rowId key layout { exerciseId variant options } printedAt inUse } submissions { id variantId code personal student { rowId matricola lastName firstName } studentMatch newStudent { matricola lastName firstName } studentUpdate { matricola lastName firstName } answers key score points { exerciseId value } hasData sheetId scanId page createdAt updatedAt }';
 
 export const operations = {
   courses: 'query Courses { courses { id name academicYear degreeProgram } }',
@@ -151,6 +151,7 @@ export const operations = {
   setExamAnswersLink: `mutation SetExamAnswersLink($examId: ID!, $enabled: Boolean!) { setExamAnswersLink(examId: $examId, enabled: $enabled) { exam { ${EXAM} } errors { field code message } } }`,
   examScans: `query ExamScans($examId: ID!) { examScans(examId: $examId) { ${SCAN} } }`,
   examScan: `query ExamScan($id: ID!) { examScan(id: $id) { ${SCAN} sheets { ${SCAN_SHEET} } } }`,
+  examSheets: `query ExamSheets($examId: ID!) { examSheets(examId: $examId) { ${SCAN_SHEET} } }`,
   scanSheetImage: 'query ScanSheetImage($id: ID!) { scanSheetImage(id: $id) }',
   scanSheetHeaderImage: 'query ScanSheetHeaderImage($id: ID!) { scanSheetHeaderImage(id: $id) }',
   examRecordPreview: 'query ExamRecordPreview($examId: ID!, $columns: [RecordColumnInput!]) { examRecordPreview(examId: $examId, columns: $columns) { tableId columns { field label kind columnId newName } entries { submissionId code rowId matricola lastName firstName studentChanges { field current value } values { field value current status } } skipped { submissionId code reason } } }',
@@ -168,6 +169,16 @@ export const operations = {
   revokeApiToken: 'mutation RevokeApiToken($id: ID!) { revokeApiToken(id: $id) { errors { field code message } } }',
   importCsv: 'mutation ImportCsv($input: ImportCsvInput!) { importCsvTable(input: $input) { table { id courseId name date location } importedCount errors { row field message } warnings { row field message } } }',
 };
+
+export type ExamMutation = MutationResult<{ exam: Exam | null }>;
+
+/** Esegue una mutation che restituisce il compito aggiornato. */
+export async function mutateExam(operation: string, variables: Record<string, unknown>, field: string): Promise<Exam> {
+  const data = await graphql<Record<string, ExamMutation>>(operation, variables);
+  const result = requireSuccess(data[field]);
+  if (!result.exam) throw new Error('Compito non restituito dal server.');
+  return result.exam;
+}
 
 export function requireSuccess<T>(result: MutationResult<T>): T {
   if (result.errors.length) throw new Error(result.errors.map(error => error.message).join(' '));

@@ -23,7 +23,7 @@ Sono implementati:
 - archivio personale degli esercizi a risposta multipla e a risposta aperta, con varianti, testi Typst, risposta corretta o soluzione, punteggio degli esercizi aperti, ricerca e anteprima;
 - esercizi del corso: proposte di esercizi da cui scegliere per i compiti del corso, accessibili a chi insegna nel corso, con le stesse funzioni dell'archivio personale;
 - preparazione dei compiti a risposta multipla nel corso, con esercizi copiati dall'archivio, schema di punteggio e generazione delle varianti del compito, personali o anonime, ciascuna con un codice e la chiave di correzione, e stampa in PDF con un foglio per variante;
-- elaborati: i compiti degli studenti, con variante, studente, risposte e punti degli esercizi aperti, creati dalla stampa finale, dalla tabella o a mano e riempiti dalla lettura ottica o dall'inserimento a mano;
+- elaborati: i compiti degli studenti, con variante, studente, risposte e punti degli esercizi aperti, creati rendendo definitive le varianti stampate, dalla tabella o a mano e riempiti dalla lettura ottica o dall'inserimento a mano;
 - link pubblico, attivabile dal docente, con le risposte giuste di ogni codice;
 - compiti con due esercizi a risposta aperta, stampati su un A3 fronte-retro piegato a libretto, con codici facoltativi (variante unica senza codice);
 - token API personali per l'accesso programmatico a GraphQL, con permessi completi o in sola lettura;
@@ -401,10 +401,17 @@ Un elaborato **senza dati** è un foglio distribuito di cui si attende il ritorn
 
 L'associazione con lo studente esiste soltanto nell'elaborato. Le scansioni sono fonti: il foglio scansionato conserva ritagli, letture, riconoscimento della scrittura e candidati, e la conferma, automatica nei casi sicuri, scrive sull'elaborato. Anche la registrazione nella tabella legge dagli elaborati.
 
-#### Stampa finale e creazione degli elaborati
+#### Varianti in bozza e definitive, creazione degli elaborati
 
-- La **stampa finale** è una scelta esplicita al momento della stampa. Crea un elaborato senza dati per ogni variante stampata che non ne ha ancora uno: nei codici personali lo studente effettivo iniziale è lo studente previsto, negli anonimi non c'è studente. Così le varianti distribuite diventano subito in uso e non restano cancellabili per errore. Vale anche per varianti aggiunte in seguito, per esempio per studenti iscritti dopo.
-- In un compito a **variante unica** la stampa finale non sa quanti elaborati creare. Gli elaborati si creano a mano, da una scansione, oppure con «crea un elaborato per ogni studente della tabella», eventualmente limitato a una vista con filtro. Per esempio, nell'A3 corretto dai tutor, gli studenti che hanno consegnato il quiz.
+Deciso il 14 dicembre 2026, al posto della «stampa finale» (casella che al download del PDF creava gli elaborati): per l'utente una variante con codice è **definitiva** se ha elaborati, cioè è in uso, e **in bozza** altrimenti. Le bozze sono **stampate**, se il PDF le ha già incluse almeno una volta e ne ha quindi fissato le posizioni delle caselle, oppure **da stampare**. Le posizioni si calcolano soltanto scaricando il PDF, non generando le varianti.
+
+- Le varianti nascono in bozza da stampare. Scaricandone il PDF diventano bozze stampate; una bozza stampata riscaricata prende le posizioni nuove, anche se il compito è cambiato, perché i suoi fogli non risultano distribuiti.
+- **Rendi definitive** crea un elaborato senza dati per ogni bozza stampata: nelle varianti personalizzate (con il nome dello studente stampato sul foglio) lo studente effettivo iniziale è quello previsto, nelle anonime non c'è studente. Da quel momento le varianti compaiono nell'elenco degli elaborati, le scansioni si collegano da sole e non si possono eliminare per errore. Vale anche per varianti aggiunte in seguito, per esempio per studenti iscritti dopo.
+- La sezione «Varianti e stampa» mostra quante varianti sono definitive (che compaiono nell'elenco degli elaborati) e, se ce ne sono, le bozze stampate, con «Rendi definitive» ed «Elimina», e le bozze da stampare, con «Stampa» (PDF delle sole varianti mai stampate) ed «Elimina». «Scarica PDF di tutte le varianti» resta per ristampare; una variante definitiva si ristampa soltanto se le caselle restano nella stessa posizione. L'elenco delle varianti si apre su richiesta.
+- Un elaborato aggiunto a mano con il codice di una variante richiede che la variante sia stampata: senza stampa non c'è un foglio da leggere, e un codice digitato male si nota subito.
+- «Scarica Typst» non registra stampe: chi stampa i fogli compilando lo ZIP fuori da Gradient non ha la garanzia della lettura ottica.
+- Non è previsto per ora un modo per riportare in bozza le varianti definitive: si eliminano gli elaborati senza dati.
+- In un compito a **variante unica** (senza codice) le varianti non hanno bozze e non si sa quanti elaborati creare. Gli elaborati si creano a mano, da una scansione, oppure con «crea un elaborato per ogni studente della tabella», eventualmente limitato a una vista con filtro. Per esempio, nell'A3 corretto dai tutor, gli studenti che hanno consegnato il quiz.
 - Il docente può sempre aggiungere elaborati a mano, con studente o senza.
 
 #### Anomalie
@@ -430,15 +437,17 @@ Nella pagina del compito:
   - le risposte della risposta multipla, trascrivendo i risultati;
   - i punti degli esercizi aperti, che ammettono i modificatori `+` e `-`, ed eventualmente `L`, secondo le regole dei voti;
 
-  e l'aggiunta di elaborati. Uno studente iscritto che riceve un foglio diverso dal suo è una correzione a mano dello studente effettivo, perché l'assegnazione sbagliata è responsabilità del docente che ha distribuito il foglio. La scrittura sui fogli personali non viene letta, perché nella posizione attesa c'è il nome stampato, magari cancellato e riscritto;
-- **varianti**: si mostra quante sono e quante inutilizzate, con generazione, stampa di prova, stampa finale ed eliminazione delle inutilizzate. L'elenco delle varianti si apre soltanto su richiesta esplicita. Le varianti in uso compaiono attraverso i loro elaborati.
+  e l'aggiunta di elaborati. Uno studente iscritto che riceve un foglio diverso dal suo è una correzione a mano dello studente effettivo, perché l'assegnazione sbagliata è responsabilità del docente che ha distribuito il foglio. La scrittura sui fogli personali non viene letta, perché nella posizione attesa c'è il nome stampato, magari cancellato e riscritto.
+
+  **Elenco unico** (deciso e implementato il 14 dicembre 2026): l'elenco degli elaborati e quello dei fogli di una scansione sono la stessa funzionalità. Le righe sono gli elaborati, con il foglio che li alimenta se c'è, e i fogli scansionati senza elaborato (illeggibili, da collegare, scartati). Filtri: tutti (esclusi gli scartati), da rivedere, illeggibili, senza dati, scartati. Colonne: codice, studente con l'origine, matricola, risposte colorate rispetto alla chiave, chiave, punteggio, punti degli esercizi aperti, fonte (pagina della scansione o inserimento a mano) e stato. Un clic apre la riga in una finestra con le frecce per passare alle altre righe del filtro: per un foglio la scansione con la revisione di risposte, studente e collegamento, per un elaborato senza foglio l'inserimento a mano. La pagina della scansione mostra lo stesso elenco limitato alle righe dei suoi fogli, ordinate per pagina, soltanto per la revisione: aggiunta, eliminazione, «Uno per ogni studente della tabella» e «Registra nella tabella» restano nella pagina del compito;
+- **varianti**: si mostra quante sono definitive e quante in bozza, stampate o da stampare, con generazione, stampa, «Rendi definitive» ed eliminazione delle bozze (vedi «Varianti in bozza e definitive»). L'elenco delle varianti si apre soltanto su richiesta esplicita. Le varianti definitive compaiono attraverso i loro elaborati.
 
 Il CSV degli elaborati sarà definito in seguito.
 
 #### Migrazione
 
 - Ogni codice compito esistente diventa una variante, con composizione, studente previsto e coordinate dell'ultima stampa.
-- Per ogni codice **già stampato** si crea un elaborato, come se quella fosse stata la stampa finale. I codici mai stampati restano varianti inutilizzate.
+- Per ogni codice **già stampato** si crea un elaborato, come se fosse stato reso definitivo. I codici mai stampati restano varianti inutilizzate.
 - Per ogni foglio delle scansioni già acquisite, risposte confermate e studente vanno nell'elaborato del suo codice; se manca, se ne crea uno.
 - Se più fogli hanno lo stesso codice prevale il più recente (scansione più recente, poi pagina successiva); gli altri restano da rivedere, senza elaborato, con un avviso. Verificato il 13 dicembre 2026 su una copia del database di produzione: nessun codice era stato letto in più fogli; i 220 codici stampati sono diventati varianti con elaborato e i 180 fogli scansionati hanno alimentato i loro elaborati, con le stesse risposte e gli stessi studenti, e l'anteprima della registrazione coincide con i valori già registrati nella tabella, salvo due studenti nuovi non ancora aggiunti.
 - I compiti A3 senza codici non avevano dati da convertire: diventano compiti a variante unica alla prima stampa, che crea la variante senza codice.
@@ -449,7 +458,6 @@ Scelte fatte nell'implementazione del 13 dicembre 2026, da confermare con l'uso:
 
 - un foglio scansionato si collega da solo all'elaborato senza dati del suo codice non ancora alimentato da un altro foglio. Altrimenti resta «da rivedere» senza elaborato e la revisione propone: è lo stesso foglio di un elaborato del codice (la nuova lettura sostituisce i dati e i fogli che lo alimentavano diventano **scartati**), è un nuovo elaborato della stessa variante (fotocopia, oppure variante inutilizzata distribuita senza stampa finale), oppure scarta il foglio. Il foglio di un codice sconosciuto si può soltanto scartare;
 - l'elaborato ha le risposte della risposta multipla in un'unica stringa e i punti per esercizio aperto; la fonte è il foglio scansionato collegato, se c'è, altrimenti l'inserimento a mano. I punti ammettono `+`, `-` e `L` ed entro il punteggio massimo dell'esercizio, se indicato; per ora non si registrano nella tabella;
-- «Stampa finale» è una casella accanto a «Scarica PDF»; per i fogli già distribuiti senza stampa finale c'è «Crea gli elaborati delle varianti stampate inutilizzate»;
 - «Uno per ogni studente della tabella» crea gli elaborati della variante unica per tutti gli studenti della tabella che non ne hanno uno, senza filtro della vista; con varianti con codice non è disponibile;
 - lo stesso studente in due elaborati non si può scegliere a mano (è rifiutato se l'altro elaborato lo ha scelto a mano); negli altri casi i due elaborati sono esclusi dalla registrazione nella tabella con il motivo, ma l'elenco degli elaborati non li evidenzia ancora;
 - eliminare un elaborato con dati chiede conferma elencando le conseguenze: risposte e punti persi, fogli scansionati collegati da ricollegare, variante che può tornare inutilizzata, valori già registrati nella tabella che restano.
@@ -461,7 +469,7 @@ In prospettiva, non ora: scansione degli elaborati di un compito a variante unic
 Questioni aperte:
 
 - formato del CSV degli elaborati;
-- evidenza delle anomalie (stesso studente in più elaborati, più elaborati della stessa variante con codice) nell'elenco degli elaborati;
+- evidenza delle anomalie (stesso studente in più elaborati, più elaborati della stessa variante con codice) nell'elenco degli elaborati, per esempio con un filtro;
 - creazione degli elaborati della variante unica limitata a una vista con filtro;
 - proposta: estendere la registrazione nella tabella ai punti dei singoli esercizi aperti, in colonne voto (oggi i punteggi dei singoli esercizi non si registrano).
 

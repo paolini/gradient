@@ -544,10 +544,15 @@ type ExamVariant {
   code: Int
   personal: Boolean!
 
-  """Studente previsto dei codici personali, come stampato."""
+  """Studente previsto dei codici personalizzati, come stampato."""
   matricola: String
   firstName: String
   lastName: String
+
+  """
+  Riga della tabella dello studente previsto delle varianti personalizzate; null se la riga è stata eliminata.
+  """
+  rowId: ID
 
   """Composizione del foglio, una voce per posizione."""
   layout: [ExamSheetItem!]!
@@ -765,7 +770,7 @@ input GenerateExamVariantsInput {
   examId: ID!
 
   """
-  Varianti personali per gli studenti della tabella collegata al compito.
+  Varianti personalizzate per gli studenti della tabella collegata al compito.
   """
   personal: Boolean! = false
 
@@ -943,12 +948,12 @@ type Mutation {
   generateExamVariants(input: GenerateExamVariantsInput!): GenerateExamVariantsResult!
 
   """
-  Elimina varianti inutilizzate (senza elaborati): quelle indicate, oppure tutte. Le varianti in uso non si eliminano.
+  Elimina varianti in bozza (senza elaborati): quelle indicate, oppure tutte. Le varianti definitive, con elaborati, non si eliminano.
   """
   deleteExamVariants(examId: ID!, variantIds: [ID!] = null): ExamResult!
 
   """
-  Crea un elaborato senza dati per ogni variante stampata e inutilizzata, come la stampa finale.
+  Rende definitive le varianti stampate senza elaborati: crea un elaborato senza dati per ciascuna.
   """
   createVariantSubmissions(examId: ID!): CreateSubmissionsResult!
 
@@ -1065,6 +1070,11 @@ type Query {
 
   """Scansione con i fogli letti, le chiavi e i punteggi."""
   examScan(id: ID!): ExamScan!
+
+  """
+  Fogli di tutte le scansioni del compito, per l'elenco degli elaborati; quelli senza elaborato compresi.
+  """
+  examSheets(examId: ID!): [ScanSheet!]!
 
   """
   Ritaglio JPEG della griglia del foglio, in base64; assente se non disponibile.
@@ -1327,6 +1337,7 @@ type ScanQuestion {
 
 type ScanSheet {
   id: ID!
+  scanId: ID!
   page: Int!
   code: Int
 
@@ -1456,7 +1467,7 @@ input StudentChoiceInput {
   rowId: ID = null
 
   """
-  Torna allo studente previsto (codici personali) o alla proposta del riconoscimento; ignora rowId.
+  Torna allo studente previsto (codici personalizzati) o alla proposta del riconoscimento; ignora rowId.
   """
   automatic: Boolean! = false
 
