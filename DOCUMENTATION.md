@@ -30,7 +30,8 @@ Sono implementati:
 - token API personali per l'accesso programmatico a GraphQL, con permessi completi o in sola lettura;
 - registrazione dei risultati degli elaborati nella tabella del compito (codice, risposte, risposte attese, punteggio, esatte, sbagliate, vuote), con anteprima e conferma dei valori diversi;
 - abbinamento dei fogli delle varianti anonime agli studenti della tabella del compito tramite il riconoscimento di cognome, nome e matricola scritti a mano, con un servizio facoltativo separato;
-- storico delle modifiche e delle eliminazioni nelle tabelle dei corsi, memorizzato nel database e non ancora consultabile dall'interfaccia.
+- storico delle modifiche e delle eliminazioni nelle tabelle dei corsi, memorizzato nel database e non ancora consultabile dall'interfaccia;
+- condivisione di una tabella, limitata alle colonne scelte, con utenti che non sono docenti del corso (per esempio i tutor).
 
 Non sono ancora implementati collegamento account, pannello amministrativo, importazione ed esportazione dei compiti, riepilogo del corso e collegamenti tra tabelle.
 
@@ -49,11 +50,42 @@ Decisioni concordate il 10 dicembre 2026, implementate lo stesso giorno (migrazi
 - docenti e inviti si gestiscono soltanto dall'interfaccia web, non con un token API, perché cambiano chi accede al corso;
 - le viste delle tabelle restano personali, lo storico registra l'utente di ogni modifica e l'elenco delle versioni degli esercizi ne mostra l'autore.
 
-Restano aperti eventuali ruoli ulteriori (per esempio tutor in sola lettura o soltanto per l'inserimento dei voti) e la condivisione delle viste tra docenti.
+Restano aperti eventuali ruoli ulteriori, oltre alla condivisione delle tabelle (sezione seguente), e la condivisione delle viste tra docenti.
+
+### Condivisione delle tabelle
+
+Deciso e implementato il 15 dicembre 2026 (migrazione `0028`). Una tabella si può **condividere** con utenti che non sono docenti del corso, dando loro accesso a quella sola tabella e soltanto ad alcune colonne. Il caso d'uso principale sono i tutor che correggono i compiti; la condivisione sostituisce il passaggio del CSV descritto in «Correzione affidata ai tutor». Non esiste un ruolo «tutor»: chi riceve una condivisione è un utente qualsiasi.
+
+- Una tabella può avere più **condivisioni**, per esempio con colonne diverse o utenti diversi. Ogni condivisione ha:
+  - un nome facoltativo, che serve ai docenti per riconoscerla; senza nome se ne usa uno generico («Condivisione 2»), e nella modifica un nome vuoto lascia quello attuale;
+  - un elenco di **utenti**, che entrano soltanto con un link di invito della condivisione;
+  - un elenco di **colonne in lettura** e uno di **colonne in scrittura**. La scrittura comprende la lettura; le colonne calcolate possono essere soltanto in lettura.
+- Una colonna che non compare in una condivisione non è visibile a chi la riceve. Le colonne create in seguito restano quindi nascoste finché un docente non le aggiunge. Una colonna eliminata sparisce dalle condivisioni.
+- Alla creazione di una condivisione sono preselezionate in lettura tutte le colonne tranne i dati sensibili (email, DSA, DIS), che il docente può comunque aggiungere.
+- Un utente presente in più condivisioni della stessa tabella ha l'**unione dei permessi**: per ogni colonna vale il più ampio.
+- Chi riceve una condivisione vede **tutte le righe** della tabella, senza filtro. Modifica soltanto le **celle** delle colonne in scrittura, anche quelle scritte da altri. Non aggiunge né elimina righe, non crea, modifica o elimina colonne e non cambia le condivisioni: righe e colonne nuove le chiede ai docenti. In particolare non crea nuovi nominativi.
+- Gli inviti sono **monouso** e validi 7 giorni, come per i docenti, con la sola impronta conservata. L'accesso non scade: i docenti rimuovono gli utenti da una condivisione, e ogni utente può abbandonarla.
+- I docenti creano, modificano ed eliminano le condivisioni e ne gestiscono utenti e inviti, soltanto dall'interfaccia web con la sessione del browser.
+- Chi riceve una condivisione vede il nome e l'anno del corso e il nome della tabella, e nient'altro del corso: niente compiti, scansioni, note, docenti, esercizi o altre tabelle.
+- Ha **viste personali** come i docenti, limitate alle colonne che può leggere; se i permessi si restringono, le viste ignorano le colonne non più visibili. Può **esportare in CSV** le colonne che legge.
+- I suoi **token API** danno lo stesso accesso della sessione del browser (in sola lettura se il token lo è).
+- Lo storico registra l'utente che ha modificato le celle.
+
+Una colonna calcolata in lettura può mostrare valori ricavati da colonne nascoste: è una scelta del docente. Chi esce dall'ultima condivisione di una tabella (perché la abbandona, ne viene rimosso o la condivisione è eliminata) perde anche le proprie viste di quella tabella. «Imposta valore…» sulle righe selezionate è ammesso sulle colonne in scrittura.
+
+Realizzazione concordata e implementata il 15 dicembre 2026:
+
+- il controllo «docente del corso» resta invariato per tutte le operazioni; un controllo distinto dell'accesso alla tabella (docente, oppure unione delle condivisioni) è usato soltanto dalle operazioni aperte alle condivisioni: lettura di righe, colonne e viste, gestione delle viste personali, scrittura delle celle (anche su più righe) e anteprima delle formule per il filtro delle viste. Le operazioni nuove restano riservate ai docenti finché non le si apre esplicitamente;
+- non c'è un tipo GraphQL separato per le tabelle condivise: le stesse query restituiscono soltanto le colonne leggibili e le loro celle, con le colonne calcolate valutate su tutti i dati. Ogni colonna indica l'accesso dell'utente (`access`: lettura o scrittura) e se è calcolata (`computed`); la formula è mostrata soltanto ai docenti. Cognome, nome, DSA e DIS delle righe diventano facoltativi nel contratto e sono assenti se la colonna non è leggibile;
+- `sharedTables` elenca le tabelle condivise con l'utente, con nome e anno del corso; la pagina della tabella è la stessa dei docenti, senza le funzioni di gestione;
+- gli inviti delle condivisioni usano la stessa logica di quelli dei docenti (impronta, scadenza, uso singolo) e una pagina di accettazione propria;
+- nell'interfaccia i docenti gestiscono le condivisioni da «Condivisioni…» nella pagina della tabella; chi riceve una condivisione trova la tabella in «Tabelle condivise con te» nella pagina iniziale e può uscirne con «Esci dalla tabella».
+
+Le colonne anagrafiche (matricola, cognome, nome, email, DSA, DIS) possono essere condivise soltanto in lettura. Un docente del corso non può accettare l'invito di una condivisione, perché ha già l'accesso completo.
 
 ### Note del corso
 
-Deciso e implementato l'11 dicembre 2026 (migrazione `0017`): ogni corso ha un campo di **note** a testo libero, visibile e modificabile soltanto dai docenti del corso, nella sezione «Note» della pagina del corso. Serve per ora a conservare informazioni varie, per esempio le email dei tutor. Il testo è salvato così com'è (fino a 10000 caratteri), senza interpretarlo: può essere scritto in YAML per convenzione, ma Gradient non ne controlla la sintassi. Le modifiche sono registrate nello storico come gli altri dati del corso. Le note non compaiono nell'anteprima degli inviti. Non ci sono informazioni pubbliche del corso, perché per ora niente del corso è visibile a chi non ne è docente, salvo nome, anno e dati del compito mostrati dal link pubblico delle risposte, se attivato. Quando servirà leggere dati strutturati dalle note (per esempio un elenco di tutor) si deciderà come validarli; un futuro ruolo di tutor userà comunque inviti come quelli dei docenti, non le email scritte nelle note.
+Deciso e implementato l'11 dicembre 2026 (migrazione `0017`): ogni corso ha un campo di **note** a testo libero, visibile e modificabile soltanto dai docenti del corso, nella sezione «Note» della pagina del corso. Serve per ora a conservare informazioni varie, per esempio le email dei tutor. Il testo è salvato così com'è (fino a 10000 caratteri), senza interpretarlo: può essere scritto in YAML per convenzione, ma Gradient non ne controlla la sintassi. Le modifiche sono registrate nello storico come gli altri dati del corso. Le note non compaiono nell'anteprima degli inviti. Non ci sono informazioni pubbliche del corso, perché per ora niente del corso è visibile a chi non ne è docente, salvo nome, anno e dati del compito mostrati dal link pubblico delle risposte, se attivato. Quando servirà leggere dati strutturati dalle note (per esempio un elenco di tutor) si deciderà come validarli; l'accesso dei tutor passerà comunque dalla condivisione delle tabelle, con inviti, non dalle email scritte nelle note.
 
 L'account viene creato al primo login, indipendentemente dagli studenti valutati, e può avere più **identità di accesso**, ciascuna identificata dalla coppia provider/subject. Nome ed email dell'account sono quelli dell'ultimo accesso, con qualunque identità.
 
@@ -476,14 +508,14 @@ Questioni aperte:
 
 #### Correzione affidata ai tutor
 
-I compiti A3 a risposta aperta vengono corretti da tutor che non sono docenti del corso. I tutor per ora non accedono a Gradient: ricevono un CSV con cognome, nome e matricola degli studenti, per esempio quelli che hanno consegnato il quiz già scansionato, cioè con sì in una colonna flag della tabella. Lo restituiscono con i punti degli esercizi, e il docente lo carica. Il CSV restituito può contenere righe di studenti che nella tabella non ci sono, mai visti prima o non iscritti.
+I compiti A3 a risposta aperta vengono corretti da tutor che non sono docenti del corso. Dal 15 dicembre 2026 i tutor possono accedere alla tabella tramite una condivisione («Condivisione delle tabelle»). Prima non accedevano a Gradient: ricevevano un CSV con cognome, nome e matricola degli studenti, per esempio quelli che hanno consegnato il quiz già scansionato, cioè con sì in una colonna flag della tabella. Lo restituivano con i punti degli esercizi, e il docente lo caricava. Il CSV restituito può contenere righe di studenti che nella tabella non ci sono, mai visti prima o non iscritti.
 
 Come primo passo il flusso si appoggia alle tabelle, non agli elaborati:
 
 - esportazione in CSV di una vista della tabella: righe del filtro, colonne visibili. Implementata il 14 dicembre 2026 con il pulsante **Esporta CSV…** della pagina della tabella, che apre una finestra di opzioni; il file si genera nel browser dai dati mostrati. Si esportano le colonne visibili nell'ordine della vista, con intestazioni uguali ai nomi delle colonne (`|` compreso), e le righe che la griglia mostra nell'ordine della vista, comprese quelle modificate e non ancora escluse da «Riapplica»; se ci sono righe selezionate si può scegliere di esportare soltanto quelle (scelta proposta). Opzioni: separatore di colonna (virgola, predefinito, punto e virgola o tabulazione); separatore decimale di voti e numeri (punto, predefinito, o virgola); voti con modificatore come nella griglia (`27+`, `30L`, predefinito), come numero (`+` e `-` valgono 1/3, la lode 0, arrotondato a due decimali) o in due colonne, voto e «modificatore». Le colonne calcolate escono con i due decimali mostrati, flag `sì`/`no`, DSA e DIS `sì` o vuoti, vuoto per il mancante. File UTF-8 con BOM e righe CRLF; le opzioni si ricordano nel browser. Con le opzioni predefinite il file si ricarica in Gradient con lo stesso riconoscimento delle intestazioni;
 - caricamento di un CSV in una tabella esistente anche su colonne personalizzate, esistenti o nuove. Ogni valore viene letto secondo il tipo e la configurazione della colonna di destinazione: per i voti i modificatori che la colonna ammette.
 
-I dettagli sono da concordare.
+I dettagli sono da concordare. Il 15 dicembre 2026 è stata decisa e implementata la condivisione di una tabella, limitata alle colonne scelte dai docenti («Condivisione delle tabelle»), che rende superfluo il passaggio del CSV per la correzione.
 
 ### Altre proposte sulle colonne
 

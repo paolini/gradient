@@ -100,14 +100,23 @@ class GradeScale:
     modifiers: list[str]
 
 
-@strawberry.type
+@strawberry.enum(description="Accesso dell'utente alle celle di una colonna.")
+class ColumnAccess(Enum):
+    READ = strawberry.enum_value("read", description="Soltanto lettura: colonna calcolata, oppure condivisa in lettura.")
+    WRITE = strawberry.enum_value("write", description="Celle modificabili.")
+
+
+@strawberry.type(description="Colonna della tabella. Chi riceve una condivisione vede soltanto le colonne condivise.")
 class TableColumn:
     id: strawberry.ID
     table_id: strawberry.ID
     kind: ColumnKind
     name: str
     grade: GradeScale | None
-    formula: "Formula | None" = strawberry.field(description="Albero di valutazione delle colonne calcolate, in sola lettura nella griglia.")
+    formula: "Formula | None" = strawberry.field(description="Albero di valutazione delle colonne calcolate, in sola lettura nella griglia; "
+                                                             "soltanto per i docenti del corso.")
+    computed: bool = strawberry.field(default=False, description="Colonna calcolata: le celle derivano dalla formula.")
+    access: ColumnAccess = strawberry.field(default=ColumnAccess.WRITE, description="Accesso dell'utente alle celle della colonna.")
 
 
 @strawberry.enum(description="Tipo di un valore nelle formule; ANY e SAME soltanto nei parametri delle funzioni (qualunque tipo; lo stesso tipo del risultato).")
@@ -186,16 +195,17 @@ class Cell:
     text: str | None
 
 
-@strawberry.type
+@strawberry.type(description="Riga di uno studente. Per chi riceve una condivisione i campi anagrafici delle colonne non condivise "
+                              "sono null, e le celle sono soltanto quelle delle colonne condivise.")
 class StudentRow:
     id: strawberry.ID
     table_id: strawberry.ID
     matricola: str | None
-    first_name: str
-    last_name: str
+    first_name: str | None
+    last_name: str | None
     email: str | None
-    dsa: bool
-    dis: bool
+    dsa: bool | None
+    dis: bool | None
     cells: list[Cell]
 
 
@@ -253,7 +263,8 @@ def student_type(pair):
     )
 
 
-def column_type(column):
+def column_type(column, access=None):
+    """access: TableAccess dell'utente; None per i docenti del corso."""
     grade = None
     if column.kind == "grade":
         scale = GradeScaleData.from_json(column.config)
@@ -264,9 +275,14 @@ def column_type(column):
             modifiers=scale.modifiers,
         )
     tree = formulas.formula_of(column)
-    formula = formula_type(tree) if tree else None
+    teacher = access is None or access.teacher
+    # La formula può nominare colonne non condivise: la vedono soltanto i docenti.
+    formula = formula_type(tree) if tree and teacher else None
+    level = ColumnAccess.READ if tree else ColumnAccess.WRITE
+    if access is not None:
+        level = ColumnAccess(access.column_access(column))
     return TableColumn(id=strawberry.ID(column.id), table_id=strawberry.ID(column.table_id), kind=ColumnKind(column.kind), name=column.name,
-                       grade=grade, formula=formula)
+                       grade=grade, formula=formula, computed=bool(tree), access=level)
 
 
 async def add_column(store, input: "AddColumnInput"):
@@ -1460,7 +1476,7 @@ class CourseTeacher:
     since: datetime
 
 
-@strawberry.type(description="Invito monouso, non ancora usato né scaduto, a diventare docente del corso.")
+@strawberry.type(description="Invito monouso, non ancora usato né scaduto, a diventare docente del corso o a entrare in una condivisione.")
 class CourseInvitation:
     id: strawberry.ID
     created_at: datetime
@@ -1490,6 +1506,81 @@ class InvitationPreview:
 def invitation_type(row):
     invitation, created_by = row
     return CourseInvitation(id=strawberry.ID(invitation.id), created_at=invitation.created_at, expires_at=invitation.expires_at, created_by=created_by)
+
+
+@strawberry.type(description="Utente di una condivisione.")
+class ShareMember:
+    user_id: strawberry.ID
+    name: str
+    email: str
+    since: datetime
+
+
+@strawberry.type(description="Condivisione di una tabella con utenti che non sono docenti del corso: vedono soltanto le colonne "
+                              "elencate e modificano soltanto le celle di quelle in scrittura.")
+class TableShare:
+    id: strawberry.ID
+    table_id: strawberry.ID
+    name: str
+    read_columns: list[strawberry.ID] = strawberry.field(description="Colonne soltanto in lettura.")
+    write_columns: list[strawberry.ID] = strawberry.field(description="Colonne in scrittura, che sono anche leggibili.")
+    members: list[ShareMember]
+    invitations: list[CourseInvitation] = strawberry.field(description="Inviti in attesa.")
+
+
+@strawberry.type
+class TableShareResult:
+    share: TableShare | None = None
+    errors: list[FieldError] = strawberry.field(default_factory=list)
+
+
+@strawberry.type
+class DeletedShareResult:
+    id: strawberry.ID | None = None
+    errors: list[FieldError] = strawberry.field(default_factory=list)
+
+
+@strawberry.type(description="Tabella condivisa con l'utente, con il suo corso.")
+class SharedTable:
+    table: CourseTable
+    course: Course
+
+
+@strawberry.type
+class SharedTableResult:
+    table: SharedTable | None = None
+    errors: list[FieldError] = strawberry.field(default_factory=list)
+
+
+@strawberry.type(description="Tabella di un invito a una condivisione, mostrata prima di accettarlo.")
+class ShareInvitationPreview:
+    table: SharedTable
+    already_member: bool
+    teacher: bool = strawberry.field(description="L'utente è docente del corso: vede già tutta la tabella e non può accettare.")
+
+
+@strawberry.input
+class TableShareInput:
+    name: str | None = strawberry.field(default=None, description="Facoltativo: alla creazione senza nome se ne usa uno generico, nella modifica resta quello attuale.")
+    read_columns: list[strawberry.ID] = strawberry.field(default_factory=list, description="Colonne soltanto in lettura.")
+    write_columns: list[strawberry.ID] = strawberry.field(default_factory=list, description="Colonne in scrittura; non anagrafiche né calcolate.")
+
+
+def share_type(data) -> TableShare:
+    return TableShare(
+        id=strawberry.ID(data.share.id), table_id=strawberry.ID(data.share.table_id), name=data.share.name,
+        read_columns=[strawberry.ID(item) for item in data.read_columns], write_columns=[strawberry.ID(item) for item in data.write_columns],
+        members=[ShareMember(user_id=strawberry.ID(user.id), name=user.name, email=user.email, since=member.created_at) for member, user in data.members],
+        invitations=[invitation_type(row) for row in data.invitations],
+    )
+
+
+def shared_table_type(pair) -> SharedTable:
+    table, course = pair
+    return SharedTable(table=table_type(table), course=course_type(course))
+
+
+SHARES_FROM_BROWSER = "Le condivisioni si gestiscono soltanto dall'interfaccia web."
 
 
 def api_token_type(row):
@@ -1546,7 +1637,21 @@ class Query:
 
     @strawberry.field
     async def table_columns(self, info: Info, table_id: strawberry.ID) -> list[TableColumn]:
-        return [column_type(column) for column in await execute(info.context["store"].columns(str(table_id)))]
+        columns, access = await execute(info.context["store"].columns(str(table_id)))
+        return [column_type(column, access) for column in columns]
+
+    @strawberry.field(description="Condivisioni della tabella; soltanto per i docenti del corso.")
+    async def table_shares(self, info: Info, table_id: strawberry.ID) -> list[TableShare]:
+        return [share_type(data) for data in await execute(info.context["store"].table_shares(str(table_id)))]
+
+    @strawberry.field(description="Tabelle condivise con l'utente, di corsi di cui non è docente.")
+    async def shared_tables(self, info: Info) -> list[SharedTable]:
+        return [SharedTable(table=table_type(table), course=course_type(course)) for table, course in await execute(info.context["store"].shared_tables())]
+
+    @strawberry.field(description="Tabella a cui invita il link di una condivisione, per mostrarla prima di accettare.")
+    async def share_invitation_preview(self, info: Info, token: str) -> ShareInvitationPreview:
+        table, course, member, teacher = await execute(info.context["store"].share_invitation_preview(token))
+        return ShareInvitationPreview(table=SharedTable(table=table_type(table), course=course_type(course)), already_member=member, teacher=teacher)
 
     @strawberry.field(description="Funzioni disponibili nelle colonne calcolate. Un valore vuoto rende vuoto il risultato di ogni funzione.")
     def formula_functions(self) -> list[FormulaFunction]:
@@ -1565,7 +1670,7 @@ class Query:
                                                                         [str(item) for item in row_ids], type.value)
         except InputError as error:
             if error.field != "formula":
-                raise
+                raise GraphQLError(str(error), extensions={"code": error.code, "field": error.field}) from None
             return FormulaPreview(values=[], error=str(error))
         return FormulaPreview(values=[FormulaPreviewValue(row_id=strawberry.ID(row_id), display=None if value is None else formulas.display_text(value))
                                       for row_id, value in values], error=None, match_count=count)
@@ -1786,6 +1891,52 @@ class Mutation:
     @strawberry.mutation
     async def delete_table_view(self, info: Info, view_id: strawberry.ID) -> ViewsResult:
         return await mutate(info.context["store"].delete_view(str(view_id)), ViewsResult, "views", lambda views: [view_type(view) for view in views])
+
+    @strawberry.mutation(description="Crea una condivisione della tabella, senza utenti: si aggiungono con gli inviti.")
+    async def create_table_share(self, info: Info, table_id: strawberry.ID, input: TableShareInput) -> TableShareResult:
+        require_browser_session(info, SHARES_FROM_BROWSER)
+        operation = info.context["store"].create_table_share(str(table_id), input.name, [str(item) for item in input.read_columns], [str(item) for item in input.write_columns])
+        return await mutate(operation, TableShareResult, "share", share_type)
+
+    @strawberry.mutation(description="Sostituisce nome e colonne della condivisione.")
+    async def update_table_share(self, info: Info, id: strawberry.ID, input: TableShareInput) -> TableShareResult:
+        require_browser_session(info, SHARES_FROM_BROWSER)
+        operation = info.context["store"].update_table_share(str(id), input.name, [str(item) for item in input.read_columns], [str(item) for item in input.write_columns])
+        return await mutate(operation, TableShareResult, "share", share_type)
+
+    @strawberry.mutation(description="Elimina la condivisione con i suoi utenti e inviti.")
+    async def delete_table_share(self, info: Info, id: strawberry.ID) -> DeletedShareResult:
+        require_browser_session(info, SHARES_FROM_BROWSER)
+        return await mutate(info.context["store"].delete_table_share(str(id)), DeletedShareResult, "id", lambda share: strawberry.ID(share.id))
+
+    @strawberry.mutation(description="Crea un invito monouso, valido 7 giorni, a entrare nella condivisione; il segreto è restituito una sola volta.")
+    async def create_share_invitation(self, info: Info, share_id: strawberry.ID) -> CreatedCourseInvitation:
+        require_browser_session(info, SHARES_FROM_BROWSER)
+        result = await mutate(info.context["store"].create_share_invitation(str(share_id)), CreatedCourseInvitation, "invitation", lambda pair: pair)
+        if result.invitation is None:
+            return result
+        row, secret = result.invitation
+        return CreatedCourseInvitation(invitation=invitation_type((row, info.context["user"].name)), token=secret)
+
+    @strawberry.mutation
+    async def revoke_share_invitation(self, info: Info, id: strawberry.ID) -> CourseInvitationResult:
+        require_browser_session(info, SHARES_FROM_BROWSER)
+        return await mutate(info.context["store"].revoke_share_invitation(str(id)), CourseInvitationResult, "invitation", lambda row: invitation_type((row, None)))
+
+    @strawberry.mutation(description="Toglie un utente dalla condivisione.")
+    async def remove_share_member(self, info: Info, share_id: strawberry.ID, user_id: strawberry.ID) -> TableShareResult:
+        require_browser_session(info, SHARES_FROM_BROWSER)
+        return await mutate(info.context["store"].remove_share_member(str(share_id), str(user_id)), TableShareResult, "share", share_type)
+
+    @strawberry.mutation(description="Entra nella condivisione dell'invito, che viene consumato; non per i docenti del corso.")
+    async def accept_share_invitation(self, info: Info, token: str) -> SharedTableResult:
+        require_browser_session(info, SHARES_FROM_BROWSER)
+        return await mutate(info.context["store"].accept_share_invitation(token), SharedTableResult, "table", shared_table_type)
+
+    @strawberry.mutation(description="Esce da tutte le condivisioni della tabella.")
+    async def leave_shared_table(self, info: Info, table_id: strawberry.ID) -> SharedTableResult:
+        require_browser_session(info, SHARES_FROM_BROWSER)
+        return await mutate(info.context["store"].leave_shared_table(str(table_id)), SharedTableResult, "table", shared_table_type)
 
     @strawberry.mutation
     async def create_exam(self, info: Info, input: CreateExamInput) -> ExamResult:

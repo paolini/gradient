@@ -17,12 +17,15 @@ export function findCell(row: StudentRow, column: TableColumn): Cell | undefined
   return row.cells.find(cell => cell.columnId === column.id);
 }
 
+/** Nome dello studente per etichette e messaggi; i campi non condivisi sono null. */
+export const studentName = (row: StudentRow) => [row.lastName, row.firstName].filter(Boolean).join(' ');
+
 /** Testo proposto quando si inizia a modificare una cella. */
 export function editText(row: StudentRow, column: TableColumn): string {
   switch (column.kind) {
     case 'MATRICOLA': return row.matricola ?? '';
-    case 'LAST_NAME': return row.lastName;
-    case 'FIRST_NAME': return row.firstName;
+    case 'LAST_NAME': return row.lastName ?? '';
+    case 'FIRST_NAME': return row.firstName ?? '';
     case 'EMAIL': return row.email ?? '';
     case 'DSA': return row.dsa ? 'sì' : '';
     case 'DIS': return row.dis ? 'sì' : '';
@@ -45,7 +48,7 @@ export const DEFAULT_CSV_OPTIONS: CsvOptions = { delimiter: ',', decimal: '.', g
 const MODIFIER_VALUE: Record<string, number> = { '+': 1 / 3, '-': -1 / 3, L: 0 };
 
 /** Colonne voto i cui valori possono avere un modificatore. */
-const hasModifiers = (column: TableColumn) => column.kind === 'GRADE' && !column.formula && (column.grade?.modifiers.length ?? 0) > 0;
+const hasModifiers = (column: TableColumn) => column.kind === 'GRADE' && !column.computed && (column.grade?.modifiers.length ?? 0) > 0;
 
 /** Valori di una cella per l'esportazione: due per i voti con modificatore separato. */
 function exportValues(row: StudentRow, column: TableColumn, options: CsvOptions): string[] {

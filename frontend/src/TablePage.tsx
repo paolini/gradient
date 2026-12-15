@@ -1,16 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { graphql, operations, requireSuccess } from './api';
-import type { Course, CourseTable, Formula, MutationResult, RowSort, StudentRow, TableColumn, TableView } from './api';
+import type { Course, CourseTable, Formula, MutationResult, RowSort, SharedTable, StudentRow, TableColumn, TableView } from './api';
 import ColumnDialog from './ColumnDialog';
 import FormulaEditor, { formulaInput, formulaText, isComplete, treeFromFormula, useFormulaFunctions } from './FormulaEditor';
 import type { FormulaTree } from './FormulaEditor';
 import type { CsvOptions } from './columns';
 import CsvImport from './CsvImport';
-import { DEFAULT_CSV_OPTIONS, KIND_LABELS, csvContent, isBuiltin, isNumberKind, isTextKind, sortRows } from './columns';
-import { LoadError, NotFound, courseHref, message, tableDetails, useList, Required, RequiredLegend } from './common';
+import { DEFAULT_CSV_OPTIONS, KIND_LABELS, csvContent, isBuiltin, isNumberKind, isTextKind, sortRows, studentName } from './columns';
+import { LoadError, NotFound, courseDetails, courseHref, message, tableDetails, Required, RequiredLegend } from './common';
 import Dialog from './Dialog';
 import Grid from './Grid';
+import SharesDialog from './Shares';
 
 type TableData = { tableColumns: TableColumn[]; studentRows: StudentRow[]; tableViews: TableView[] };
 type ViewSettings = Pick<TableView, 'columnOrder' | 'hiddenColumns' | 'uncoloredColumns' | 'rowSort' | 'filter' | 'matchingRows'>;
@@ -74,7 +75,7 @@ function ExportDialog({ fileName, columns, rows, selected, onClose }: {
   const [options, setOptions] = useState(savedCsvOptions);
   const chosen = rows.filter(row => selected.has(row.id));
   const [onlySelected, setOnlySelected] = useState(chosen.length > 0);
-  const modifiers = columns.some(column => column.kind === 'GRADE' && !column.formula && (column.grade?.modifiers.length ?? 0) > 0);
+  const modifiers = columns.some(column => column.kind === 'GRADE' && !column.computed && (column.grade?.modifiers.length ?? 0) > 0);
   const set = (change: Partial<CsvOptions>) => setOptions(current => ({ ...current, ...change }));
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -190,7 +191,7 @@ function ColumnsDialog({ columns, view, onChange, onClose }: {
 function FillDialog({ columns, count, onSubmit, onClose }: {
   columns: TableColumn[]; count: number; onSubmit: (column: TableColumn, value: string) => Promise<void>; onClose: () => void;
 }) {
-  const choices = columns.filter(column => column.kind !== 'MATRICOLA' && !column.formula);
+  const choices = columns.filter(column => column.kind !== 'MATRICOLA' && column.access === 'WRITE');
   const [columnId, setColumnId] = useState(choices.find(column => !isBuiltin(column))?.id ?? choices[0]?.id ?? '');
   const [value, setValue] = useState('');
   const [pending, setPending] = useState(false);
@@ -226,15 +227,48 @@ function FillDialog({ columns, count, onSubmit, onClose }: {
   </Dialog>;
 }
 
-export default function TablePage({ courseId, tableId }: { courseId: string; tableId: string }) {
+type TableMeta = { course: Course; table: CourseTable; shared: boolean };
+
+/** Corso e tabella: dai corsi dell'utente se è docente (courseId), altrimenti dalle tabelle condivise con lui. */
+function useTableMeta(courseId: string | null, tableId: string, revision: number) {
+  const [state, setState] = useState<{ meta: TableMeta | null; loading: boolean; error: string }>({ meta: null, loading: true, error: '' });
+  useEffect(() => {
+    let active = true;
+    setState({ meta: null, loading: true, error: '' });
+    const load: Promise<TableMeta | null> = courseId
+      ? Promise.all([
+          graphql<{ courses: Course[] }>(operations.courses),
+          graphql<{ courseTables: CourseTable[] }>(operations.tables, { courseId }),
+        ]).then(([{ courses }, { courseTables }]) => {
+          const course = courses.find(item => item.id === courseId);
+          const table = courseTables.find(item => item.id === tableId);
+          return course && table ? { course, table, shared: false } : null;
+        })
+      : graphql<{ sharedTables: SharedTable[] }>(operations.sharedTables).then(({ sharedTables }) => {
+          const item = sharedTables.find(entry => entry.table.id === tableId);
+          return item ? { ...item, shared: true } : null;
+        });
+    load.then(
+      meta => { if (active) setState({ meta, loading: false, error: '' }); },
+      failure => { if (active) setState({ meta: null, loading: false, error: message(failure, 'Caricamento non riuscito.') }); },
+    );
+    return () => { active = false; };
+  }, [courseId, tableId, revision]);
+  return state;
+}
+
+/**
+ * Pagina della tabella. Con courseId la apre un docente del corso; senza, è una tabella condivisa con
+ * l'utente, che vede soltanto le colonne condivise e ne modifica soltanto le celle in scrittura.
+ */
+export default function TablePage({ courseId, tableId }: { courseId: string | null; tableId: string }) {
   const [revision, setRevision] = useState(0);
-  const courses = useList<Course>(operations.courses, 'courses', null, revision);
-  const tables = useList<CourseTable>(operations.tables, 'courseTables', courseId, revision);
+  const meta = useTableMeta(courseId, tableId, revision);
   const [data, setData] = useState<TableData | null>(null);
   const [loadError, setLoadError] = useState('');
   const [rowOrder, setRowOrder] = useState<string[]>([]);
   const [error, setError] = useState('');
-  const [dialog, setDialog] = useState<null | { type: 'add-column' } | { type: 'edit-column'; column: TableColumn } | { type: 'columns' } | { type: 'new-view' } | { type: 'rename-view' } | { type: 'csv' } | { type: 'fill' } | { type: 'filter' } | { type: 'export' }>(null);
+  const [dialog, setDialog] = useState<null | { type: 'add-column' } | { type: 'edit-column'; column: TableColumn } | { type: 'columns' } | { type: 'new-view' } | { type: 'rename-view' } | { type: 'csv' } | { type: 'fill' } | { type: 'filter' } | { type: 'export' } | { type: 'shares' }>(null);
   const [importing, setImporting] = useState(false);
   const [notice, setNotice] = useState('');
   const saveQueue = useRef<Promise<unknown>>(Promise.resolve());
@@ -400,7 +434,7 @@ export default function TablePage({ courseId, tableId }: { courseId: string; tab
     if (!data) return;
     const rows = data.studentRows.filter(row => selected.has(row.id));
     if (!rows.length) return;
-    const names = rows.slice(0, 5).map(row => `• ${[row.lastName, row.firstName].filter(Boolean).join(' ') || 'senza nome'}${row.matricola ? ` (${row.matricola})` : ''}`);
+    const names = rows.slice(0, 5).map(row => `• ${studentName(row) || 'senza nome'}${row.matricola ? ` (${row.matricola})` : ''}`);
     if (rows.length > 5) names.push(`… e altri ${rows.length - 5}`);
     const subject = rows.length === 1 ? 'lo studente selezionato' : `i ${rows.length} studenti selezionati`;
     if (!window.confirm(`Rimuovere da questa tabella ${subject}, con tutti i loro valori?\n\n${names.join('\n')}\n\nLe altre tabelle del corso non vengono modificate. L'operazione non può essere annullata.`)) return;
@@ -429,9 +463,18 @@ export default function TablePage({ courseId, tableId }: { courseId: string; tab
     setError(''); setDeleting(true);
     try {
       requireSuccess((await graphql<{ deleteTable: MutationResult<object> }>(operations.deleteTable, { id: table.id })).deleteTable);
-      window.location.hash = courseHref(courseId);
+      window.location.hash = courseHref(table.courseId);
     } catch (failure) { setError(message(failure, 'Eliminazione non riuscita.')); }
     finally { setDeleting(false); }
+  }
+
+  async function leaveTable(table: CourseTable) {
+    if (!window.confirm(`Uscire dalla tabella «${table.name}»? Non potrai più vederla né modificarla, a meno di un nuovo invito da un docente del corso. Le tue viste di questa tabella vengono eliminate.`)) return;
+    setError(''); setDeleting(true);
+    try {
+      requireSuccess((await graphql<{ leaveSharedTable: MutationResult<object> }>(operations.leaveSharedTable, { tableId: table.id })).leaveSharedTable);
+      window.location.hash = '#/';
+    } catch (failure) { setError(message(failure, 'Uscita non riuscita.')); setDeleting(false); }
   }
 
   function columnSaved(column: TableColumn) {
@@ -463,23 +506,32 @@ export default function TablePage({ courseId, tableId }: { courseId: string; tab
     } catch (failure) { return message(failure, 'Salvataggio non riuscito.'); }
   }
 
-  if (loadError || courses.error || tables.error) return <><a className="back" href={courseHref(courseId)}>‹ Corso</a><LoadError text={loadError || courses.error || tables.error} onRetry={() => setRevision(value => value + 1)} /></>;
-  if (courses.loading || tables.loading) return <p role="status">Caricamento…</p>;
-  const course = courses.items.find(item => item.id === courseId);
-  const table = tables.items.find(item => item.id === tableId);
-  if (!course) return <NotFound text="Corso non trovato." />;
-  if (!table) return <NotFound text="Tabella non trovata." />;
+  const back = courseId ? courseHref(courseId) : '#/';
+  if (loadError || meta.error) return <><a className="back" href={back}>‹ {courseId ? 'Corso' : 'Corsi'}</a><LoadError text={loadError || meta.error} onRetry={() => setRevision(value => value + 1)} /></>;
+  if (meta.loading) return <p role="status">Caricamento…</p>;
+  if (!meta.meta) return <NotFound text="Tabella non trovata." />;
+  const { course, table, shared } = meta.meta;
   const details = tableDetails(table);
   const sort = view?.rowSort[0];
+  const writable = data?.tableColumns.some(column => column.access === 'WRITE' && column.kind !== 'MATRICOLA') ?? false;
 
   return <>
-    <a className="back" href={courseHref(courseId)}>‹ {course.name} · {course.academicYear}</a>
-    <div className="page-heading"><div><h1>{table.name}</h1>{details && <p>{details}</p>}</div>
+    {shared
+      ? <a className="back" href="#/">‹ Corsi</a>
+      : <a className="back" href={courseHref(course.id)}>‹ {course.name} · {course.academicYear}</a>}
+    <div className="page-heading"><div><h1>{table.name}</h1>
+        {shared && <p>{course.name} · {courseDetails(course)} · tabella condivisa</p>}{details && <p>{details}</p>}</div>
       <div className="heading-actions"><span className="count">{data ? `${data.studentRows.length} studenti` : ''}</span>
-        <button type="button" className="secondary" disabled={!data} onClick={() => { setNotice(''); setDialog({ type: 'csv' }); }}>Carica CSV</button>
+        {!shared && <button type="button" className="secondary" disabled={!data} onClick={() => { setNotice(''); setDialog({ type: 'csv' }); }}>Carica CSV</button>}
         <button type="button" className="secondary" disabled={!data || !view || !visibleColumns.length} title="Scarica le righe e le colonne visibili della vista, nell'ordine mostrato"
           onClick={() => setDialog({ type: 'export' })}>Esporta CSV…</button>
-        <button type="button" className="secondary danger" disabled={deleting} onClick={() => void deleteTable(table)}>Elimina tabella</button></div></div>
+        {!shared && <button type="button" className="secondary" disabled={!data} title="Condividi la tabella, o alcune colonne, con chi non è docente del corso"
+          onClick={() => setDialog({ type: 'shares' })}>Condivisioni…</button>}
+        {shared
+          ? <button type="button" className="secondary danger" disabled={deleting} onClick={() => void leaveTable(table)}>Esci dalla tabella</button>
+          : <button type="button" className="secondary danger" disabled={deleting} onClick={() => void deleteTable(table)}>Elimina tabella</button>}</div></div>
+    {shared && data && <p className="hint">Tabella condivisa da un docente del corso: vedi soltanto le colonne condivise con te{writable
+      ? ' e puoi modificare le celle di quelle in scrittura' : ', in sola lettura'}. Per aggiungere studenti o colonne rivolgiti ai docenti.</p>}
     {notice && <div role="status" className="notice">{notice} <button type="button" onClick={() => setNotice('')}>Chiudi</button></div>}
     {error && <div role="alert" className="error">{error} <button type="button" onClick={() => setError('')}>Chiudi</button></div>}
     {!data || !view ? <p role="status">Caricamento…</p> : <>
@@ -497,7 +549,7 @@ export default function TablePage({ courseId, tableId }: { courseId: string; tab
         <button type="button" className="secondary" onClick={() => setDialog({ type: 'columns' })}>Colonne{view.hiddenColumns.length ? ` (${view.hiddenColumns.length} nascoste)` : ''}</button>
         <button type="button" className="secondary" onClick={() => setDialog({ type: 'filter' })}>{view.filter ? 'Modifica filtro' : 'Filtro'}</button>
         <span className="spacer" />
-        <button type="button" onClick={() => setDialog({ type: 'add-column' })}>+ Colonna</button>
+        {!shared && <button type="button" onClick={() => setDialog({ type: 'add-column' })}>+ Colonna</button>}
       </div>
       {view.filter && <div className="filter-bar" role="region" aria-label="Filtro delle righe">
         <span><span className="muted">Filtro:</span> <FilterText filter={view.filter} columns={data.tableColumns} /></span>
@@ -511,8 +563,8 @@ export default function TablePage({ courseId, tableId }: { courseId: string; tab
         <strong>{selected.size === 1 ? '1 studente selezionato' : `${selected.size} studenti selezionati`}</strong>
         <button type="button" className="secondary small" onClick={() => setSelected(new Set())}>Deseleziona</button>
         <span className="spacer" />
-        <button type="button" className="secondary small" onClick={() => setDialog({ type: 'fill' })}>Imposta valore…</button>
-        <button type="button" className="secondary small danger" disabled={deleting} onClick={() => void deleteSelected()}>{deleting ? 'Rimozione…' : 'Rimuovi dalla tabella…'}</button>
+        {writable && <button type="button" className="secondary small" onClick={() => setDialog({ type: 'fill' })}>Imposta valore…</button>}
+        {!shared && <button type="button" className="secondary small danger" disabled={deleting} onClick={() => void deleteSelected()}>{deleting ? 'Rimozione…' : 'Rimuovi dalla tabella…'}</button>}
       </div>}
       {visibleColumns.length
         ? <Grid columns={visibleColumns} rows={shownRows} onCommit={commitCell} selected={selected} onSelect={setSelected} uncolored={view.uncoloredColumns}
@@ -521,23 +573,23 @@ export default function TablePage({ courseId, tableId }: { courseId: string; tab
                 {label}{sort?.columnId === column.id ? (sort.descending ? ' ▼' : ' ▲') : ''}
               </button>
               <Menu label="⋮" title={`Opzioni della colonna ${column.name}`}>{close => <>
-                <button type="button" role="menuitem" onClick={() => { close(); setDialog({ type: 'edit-column', column }); }}>{isNumberKind(column.kind) || isTextKind(column.kind) || column.formula ? 'Rinomina e configura…' : 'Rinomina…'}</button>
+                {!shared && <button type="button" role="menuitem" onClick={() => { close(); setDialog({ type: 'edit-column', column }); }}>{isNumberKind(column.kind) || isTextKind(column.kind) || column.formula ? 'Rinomina e configura…' : 'Rinomina…'}</button>}
                 <button type="button" role="menuitem" onClick={() => { close(); moveColumn(column, -1); }}>Sposta a sinistra</button>
                 <button type="button" role="menuitem" onClick={() => { close(); moveColumn(column, 1); }}>Sposta a destra</button>
                 <button type="button" role="menuitem" onClick={() => { close(); updateView({ hiddenColumns: [...view.hiddenColumns, column.id] }); }}>Nascondi</button>
                 {column.kind === 'GRADE' && <button type="button" role="menuitem" title={column.grade?.passThreshold ? undefined : 'I colori richiedono la sufficienza della colonna'}
                   onClick={() => { close(); updateView({ uncoloredColumns: view.uncoloredColumns.includes(column.id) ? view.uncoloredColumns.filter(id => id !== column.id) : [...view.uncoloredColumns, column.id] }); }}>
                   {view.uncoloredColumns.includes(column.id) ? 'Mostra i colori' : 'Nascondi i colori'}</button>}
-                {!isBuiltin(column) && <button type="button" role="menuitem" className="danger" onClick={() => { close(); void deleteColumn(column); }}>Elimina colonna…</button>}
+                {!shared && !isBuiltin(column) && <button type="button" role="menuitem" className="danger" onClick={() => { close(); void deleteColumn(column); }}>Elimina colonna…</button>}
               </>}</Menu>
             </div>}
-            footer={column => <NewStudentField column={column} draft={draft} onChange={setDraft} />} />
+            footer={shared ? undefined : column => <NewStudentField column={column} draft={draft} onChange={setDraft} />} />
         : <div className="empty-state"><p>Tutte le colonne sono nascoste in questa vista.</p><button type="button" onClick={() => setDialog({ type: 'columns' })}>Mostra colonne</button></div>}
-      <NewStudent tableId={tableId} draft={draft} onDraft={setDraft} onAdded={row => {
+      {!shared && <NewStudent tableId={tableId} draft={draft} onDraft={setDraft} onAdded={row => {
         setData(current => current && { ...current, studentRows: [...current.studentRows, row] });
         setRowOrder(order => [...order, row.id]);
         setAddedRows(current => new Set([...current, row.id]));
-      }} hasNameColumns={visibleColumns.some(column => ['MATRICOLA', 'LAST_NAME', 'FIRST_NAME'].includes(column.kind))} />
+      }} hasNameColumns={visibleColumns.some(column => ['MATRICOLA', 'LAST_NAME', 'FIRST_NAME'].includes(column.kind))} />}
       <p className="hint">Frecce per spostarsi · Invio o digitazione per modificare · Invio/Tab per confermare · Esc per annullare · Canc per svuotare · Maiusc+Spazio o casella per selezionare la riga, Maiusc+frecce o Maiusc+clic per un intervallo, Ctrl+A per tutte</p>
     </>}
     {dialog?.type === 'export' && view && <ExportDialog fileName={`${table.name} - ${view.name}`} columns={visibleColumns} rows={shownRows} selected={selected} onClose={() => setDialog(null)} />}
@@ -546,7 +598,7 @@ export default function TablePage({ courseId, tableId }: { courseId: string; tab
     {dialog?.type === 'columns' && data && view && <ColumnsDialog columns={data.tableColumns} view={view} onChange={updateView} onClose={() => setDialog(null)} />}
     {dialog?.type === 'new-view' && view && <NameDialog title="Nuova vista" initial={`${view.name} (copia)`} action="Crea vista" onSubmit={createView} onClose={() => setDialog(null)} />}
     {dialog?.type === 'csv' && <Dialog title={`Carica CSV in «${table.name}»`} wide onClose={() => { if (!importing) setDialog(null); }}>
-      <CsvImport courseId={courseId} tableId={tableId} disabled={false} onBusy={setImporting} onImported={merge => {
+      <CsvImport courseId={course.id} tableId={tableId} disabled={false} onBusy={setImporting} onImported={merge => {
         setDialog(null);
         setNotice(`Importazione completata: ${merge.addedCount} studenti aggiunti, ${merge.updatedCount} aggiornati.`);
         setRevision(value => value + 1);
@@ -557,6 +609,7 @@ export default function TablePage({ courseId, tableId }: { courseId: string; tab
     {dialog?.type === 'fill' && data && view && <FillDialog count={selected.size}
       columns={view.columnOrder.map(id => data.tableColumns.find(column => column.id === id)).filter(Boolean) as TableColumn[]}
       onSubmit={fillSelected} onClose={() => setDialog(null)} />}
+    {dialog?.type === 'shares' && data && <SharesDialog table={table} columns={data.tableColumns} onClose={() => setDialog(null)} />}
     {dialog?.type === 'rename-view' && view && <NameDialog title="Rinomina vista" initial={view.name} action="Rinomina" onSubmit={renameView} onClose={() => setDialog(null)} />}
   </>;
 }

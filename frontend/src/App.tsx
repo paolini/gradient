@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { graphql, operations, requireSuccess } from './api';
-import type { Course, CourseTable, Exam, ExamSummary, ExerciseKind, ExerciseSummary, MutationResult } from './api';
+import type { Course, CourseTable, Exam, ExamSummary, ExerciseKind, ExerciseSummary, MutationResult, SharedTable } from './api';
 import './style.css';
 import CsvImport from './CsvImport';
 import Dialog from './Dialog';
-import { LoadError, NotFound, courseDetails, courseHref, examHref, formatDateTime, message, tableDetails, tableHref, useList, Required, RequiredLegend } from './common';
+import { LoadError, NotFound, courseDetails, courseHref, examHref, formatDateTime, message, sharedTableHref, tableDetails, tableHref, useList, Required, RequiredLegend } from './common';
 import ExamPage from './ExamPage';
 import ScanPage from './ScanPage';
 import TablePage from './TablePage';
@@ -13,10 +13,11 @@ import { ExerciseEditor, ExercisesPage, exercisesHref } from './Exercises';
 import ApiTokensPage from './ApiTokens';
 import { NotesSection } from './CourseNotes';
 import { InvitationPage, TeachersSection } from './Teachers';
+import { ShareInvitationPage } from './Shares';
 
-type Route = { page: 'home' } | { page: 'course'; courseId: string } | { page: 'table'; courseId: string; tableId: string }
+type Route = { page: 'home' } | { page: 'course'; courseId: string } | { page: 'table'; courseId: string | null; tableId: string }
   | { page: 'exam'; courseId: string; examId: string } | { page: 'scan'; courseId: string; examId: string; scanId: string }
-  | { page: 'exercises'; courseId: string | null } | { page: 'exercise'; courseId: string | null; exerciseId: string | null; kind: ExerciseKind } | { page: 'tokens' } | { page: 'invitation'; token: string };
+  | { page: 'exercises'; courseId: string | null } | { page: 'exercise'; courseId: string | null; exerciseId: string | null; kind: ExerciseKind } | { page: 'tokens' } | { page: 'invitation'; token: string } | { page: 'share-invitation'; token: string };
 
 /** Pagina dell'esercizio dall'ultima parte dell'indirizzo: nuovo, nuovo-aperto o l'identificativo. */
 const exerciseRoute = (courseId: string | null, part: string): Route =>
@@ -34,6 +35,8 @@ function parseRoute(hash: string): Route {
   if (parts[0] === 'esercizi') return { page: 'exercises', courseId: null };
   if (parts[0] === 'token') return { page: 'tokens' };
   if (parts[0] === 'invito' && parts[1]) return { page: 'invitation', token: parts[1] };
+  if (parts[0] === 'condivise' && parts[1]) return { page: 'table', courseId: null, tableId: parts[1] };
+  if (parts[0] === 'condivisione' && parts[1]) return { page: 'share-invitation', token: parts[1] };
   return { page: 'home' };
 }
 
@@ -138,6 +141,7 @@ function HomePage() {
   const [revision, setRevision] = useState(0);
   const [creating, setCreating] = useState(false);
   const courses = useList<Course>(operations.courses, 'courses', null, revision);
+  const shared = useList<SharedTable>(operations.sharedTables, 'sharedTables', null, revision);
   return <>
     <div className="page-heading"><div><h1>I tuoi corsi</h1><p>Ogni corso è una specifica edizione dell'insegnamento.</p></div>
       <button type="button" onClick={() => setCreating(true)}>+ Nuovo corso</button></div>
@@ -146,6 +150,12 @@ function HomePage() {
       ? <div className="empty-state"><p>Non hai ancora creato corsi.</p><button type="button" onClick={() => setCreating(true)}>Crea il primo corso</button></div>
       : <ul className="card-grid">{courses.items.map(course => <li key={course.id}><a className="card" href={courseHref(course.id)}>
           <strong>{course.name}</strong><span>{courseDetails(course)}</span></a></li>)}</ul>}
+    {shared.items.length > 0 && <section className="course-section">
+      <h2>Tabelle condivise con te</h2>
+      <p className="hint">Tabelle di corsi di cui non sei docente, condivise da un docente del corso: vedi soltanto le colonne condivise con te.</p>
+      <ul className="link-list">{shared.items.map(({ table, course }) => <li key={table.id}><a href={sharedTableHref(table.id)}>
+        <strong>{table.name}</strong><span>{[course.name, courseDetails(course), tableDetails(table)].filter(Boolean).join(' · ')}</span><span aria-hidden="true">›</span></a></li>)}</ul>
+    </section>}
     {creating && <Dialog title="Nuovo corso" onClose={() => setCreating(false)}>
       <CourseForm onCreated={course => { window.location.hash = courseHref(course.id); }} />
     </Dialog>}
@@ -216,12 +226,13 @@ export default function App() {
   return <main className="app">
     {route.page === 'home' && <HomePage />}
     {route.page === 'course' && <CoursePage key={route.courseId} courseId={route.courseId} />}
-    {route.page === 'table' && <TablePage key={route.tableId} courseId={route.courseId} tableId={route.tableId} />}
+    {route.page === 'table' && <TablePage key={`${route.courseId}-${route.tableId}`} courseId={route.courseId} tableId={route.tableId} />}
     {route.page === 'exam' && <ExamPage key={route.examId} courseId={route.courseId} examId={route.examId} />}
     {route.page === 'scan' && <ScanPage key={route.scanId} courseId={route.courseId} examId={route.examId} scanId={route.scanId} />}
     {route.page === 'exercises' && <ExercisesPage key={route.courseId ?? 'personal'} courseId={route.courseId} />}
     {route.page === 'tokens' && <ApiTokensPage />}
     {route.page === 'invitation' && <InvitationPage key={route.token} token={route.token} />}
+    {route.page === 'share-invitation' && <ShareInvitationPage key={route.token} token={route.token} />}
     {route.page === 'exercise' && <ExerciseEditor key={`${route.courseId}-${route.exerciseId ?? `nuovo-${route.kind}`}`} exerciseId={route.exerciseId} newKind={route.kind} courseId={route.courseId} />}
   </main>;
 }

@@ -26,7 +26,7 @@ from gradient.recording import (
 )
 from gradient.models import (
     ApiToken, Cell, Container, ContainerRef, Course, CourseInvitation, CourseTable, CourseTeacher, Exam, ExamExercise, ExamScan, ExamScanSheet, ExamSubmission, ExamVariant, Revision,
-    StudentRow, TableColumn, TableView, User, UserIdentity, new_id,
+    StudentRow, TableColumn, TableShare, TableShareColumn, TableShareInvitation, TableShareMember, TableView, User, UserIdentity, new_id,
 )
 from gradient.csv_import import ImportedStudent, Preview
 from gradient.revisions import (
@@ -215,6 +215,73 @@ class ComputedCell:
     value: object  # Fraction
 
 
+# Campi anagrafici della riga per ciascun tipo di colonna.
+BUILTIN_FIELDS = {"matricola": "matricola", "last_name": "last_name", "first_name": "first_name", "email": "email", "dsa": "dsa", "dis": "dis"}
+
+
+@dataclass
+class ShareData:
+    share: TableShare
+    read_columns: list[str]  # soltanto in lettura
+    write_columns: list[str]
+    members: list[tuple[TableShareMember, User]]
+    invitations: list[tuple[TableShareInvitation, str | None]]  # con il nome di chi l'ha creato
+
+
+@dataclass
+class SharedRow:
+    """Riga come la vede chi riceve una condivisione: i campi anagrafici non leggibili sono None."""
+    id: str
+    table_id: str
+    matricola: str | None
+    first_name: str | None
+    last_name: str | None
+    email: str | None
+    dsa: bool | None
+    dis: bool | None
+
+
+@dataclass
+class TableAccess:
+    """Accesso dell'utente a una tabella: i docenti del corso hanno tutto; chi riceve condivisioni
+    ha l'unione dei loro permessi. columns sono tutte le colonne della tabella, anche quelle nascoste,
+    che servono per valutare le colonne calcolate."""
+    table: CourseTable
+    teacher: bool
+    columns: list[TableColumn]
+    readable: frozenset[str] = frozenset()
+    writable: frozenset[str] = frozenset()
+
+    def visible(self) -> list[TableColumn]:
+        """Colonne che l'utente vede."""
+        return self.columns if self.teacher else [column for column in self.columns if column.id in self.readable]
+
+    def can_read(self, column_id: str) -> bool:
+        return self.teacher or column_id in self.readable
+
+    def can_write(self, column: TableColumn) -> bool:
+        """Celle modificabili: per i docenti decidono poi tipo e formula, per gli altri la condivisione."""
+        if self.teacher:
+            return True
+        return column.id in self.writable and column.kind not in BUILTIN_KINDS and not formula_of(column)
+
+    def column_access(self, column: TableColumn) -> str:
+        if formula_of(column) or not self.can_write(column):
+            return "read"
+        return "write"
+
+    def rows(self, pairs: list) -> list:
+        """Righe e celle ridotte alle colonne leggibili; le calcolate sono già valutate su tutti i dati."""
+        if self.teacher:
+            return pairs
+        hidden = {BUILTIN_FIELDS[column.kind] for column in self.columns if column.kind in BUILTIN_KINDS and column.id not in self.readable}
+        result = []
+        for row, cells in pairs:
+            values = {name: None if name in hidden else getattr(row, name) for name in BUILTIN_FIELDS.values()}
+            result.append((SharedRow(row.id, row.table_id, **values), [cell for cell in cells if cell.column_id in self.readable]))
+        return result
+
+
 def with_formula(config: dict | None, formula: dict | None) -> dict | None:
     """Configurazione con la formula, se la colonna è calcolata."""
     if formula is None:
@@ -298,13 +365,13 @@ class Store:
     async def rows(self, table_id: str):
         table_id = identifier(table_id, "tableId")
         async with self.sessions() as session:
-            await self.require(session, CourseTable, table_id, "tableId")
+            access = await self.table_access(session, table_id, "tableId")
             rows = list(await session.scalars(select(StudentRow).where(StudentRow.table_id == table_id).order_by(StudentRow.last_name, StudentRow.first_name, StudentRow.id)))
             cells = await session.scalars(select(Cell).join(StudentRow, Cell.row_id == StudentRow.id).where(StudentRow.table_id == table_id))
             by_row: dict[str, list[Cell]] = {}
             for cell in cells:
                 by_row.setdefault(cell.row_id, []).append(cell)
-            return await self.with_computed(session, table_id, [(row, by_row.get(row.id, [])) for row in rows])
+            return access.rows(await self.with_computed(session, table_id, [(row, by_row.get(row.id, [])) for row in rows]))
 
     async def with_computed(self, session, table_id: str, pairs: list) -> list:
         """Aggiunge alle celle di ogni riga i valori delle colonne calcolate, che non si memorizzano."""
@@ -325,11 +392,12 @@ class Store:
         column_id = identifier(column_id, "columnId") if column_id else None
         ids = list(dict.fromkeys(identifier(row_id, "rowIds") for row_id in row_ids))[:20]
         async with self.sessions() as session:
-            await self.require(session, CourseTable, table_id, "tableId")
-            columns = await self.load_columns(session, table_id)
-            if column_id is not None and column_id not in {column.id for column in columns}:
+            access = await self.table_access(session, table_id, "tableId")
+            columns = access.columns
+            # Chi riceve una condivisione non modifica colonne: soltanto il filtro, con le colonne che vede.
+            if column_id is not None and (not access.teacher or column_id not in {column.id for column in columns}):
                 raise InputError("columnId", "La colonna non appartiene alla tabella.", "NOT_FOUND")
-            tree = self.checked_formula(formula, column_id, columns, expected)
+            tree = self.checked_formula(formula, column_id, access.visible(), expected)
             rows, cells = await self.table_rows(session, table_id)
         target = column_id or "anteprima"
         values = {row.id: formulas.row_values(columns, cells.get(row.id, []), row, {target: tree}).get(target) for row in rows}
@@ -343,11 +411,12 @@ class Store:
             cells.setdefault(cell.row_id, []).append(cell)
         return rows, cells
 
-    async def columns(self, table_id: str):
+    async def columns(self, table_id: str) -> tuple[list[TableColumn], TableAccess]:
+        """Colonne che l'utente vede, con il suo accesso alla tabella."""
         table_id = identifier(table_id, "tableId")
         async with self.sessions() as session:
-            await self.require(session, CourseTable, table_id, "tableId")
-            return await self.load_columns(session, table_id)
+            access = await self.table_access(session, table_id, "tableId")
+            return access.visible(), access
 
     async def load_columns(self, session, table_id: str) -> list[TableColumn]:
         return list(await session.scalars(select(TableColumn).where(TableColumn.table_id == table_id).order_by(TableColumn.position, TableColumn.id)))
@@ -362,6 +431,33 @@ class Store:
         if course is None or not self.user_id or await session.get(CourseTeacher, (course.id, self.user_id)) is None:
             raise InputError(field, "Elemento non trovato.", "NOT_FOUND")
         return entity
+
+    async def table_access(self, session, table_id: str, field: str) -> TableAccess:
+        """Accesso alla tabella per le sole operazioni aperte alle condivisioni (lettura, viste
+        personali, scrittura delle celle). Tutte le altre restano riservate ai docenti tramite require."""
+        table = await session.get(CourseTable, table_id)
+        if table is None or not self.user_id:
+            raise InputError(field, "Elemento non trovato.", "NOT_FOUND")
+        columns = await self.load_columns(session, table_id)
+        if await session.get(CourseTeacher, (table.course_id, self.user_id)) is not None:
+            return TableAccess(table, True, columns)
+        shares = list(await session.scalars(select(TableShare.id).join(TableShareMember, TableShareMember.share_id == TableShare.id)
+                                            .where(TableShare.table_id == table_id, TableShareMember.user_id == self.user_id)))
+        if not shares:
+            raise InputError(field, "Elemento non trovato.", "NOT_FOUND")
+        granted: dict[str, bool] = {}
+        for column_id, write in await session.execute(select(TableShareColumn.column_id, TableShareColumn.write).where(TableShareColumn.share_id.in_(shares))):
+            granted[column_id] = granted.get(column_id, False) or bool(write)
+        return TableAccess(table, False, columns, frozenset(granted), frozenset(column_id for column_id, write in granted.items() if write))
+
+    async def cell_target(self, session, access: TableAccess, column_id: str) -> TableColumn:
+        """Colonna della tabella in cui l'utente può scrivere celle."""
+        column = next((item for item in access.columns if item.id == column_id), None)
+        if column is None or not access.can_read(column.id):
+            raise InputError("columnId", "La colonna non appartiene alla tabella.", "NOT_FOUND")
+        if not access.can_write(column):
+            raise InputError("columnId", "La colonna è condivisa soltanto in lettura.", "READ_ONLY")
+        return column
 
     async def create_course(self, name: str, academic_year: str, degree_program: str | None = None):
         name = text(name, "name")
@@ -433,20 +529,34 @@ class Store:
     async def create_course_invitation(self, course_id: str) -> tuple[CourseInvitation, str]:
         """Restituisce l'invito e il segreto in chiaro, mostrato una sola volta e mai salvato."""
         course_id = identifier(course_id, "courseId")
-        secret = secrets.token_urlsafe(32)
-        created = now()
-        invitation = CourseInvitation(id=new_id(), course_id=course_id, token_hash=digest(secret), created_by=self.user_id,
-                                      created_at=created, expires_at=created + timedelta(days=INVITATION_DAYS))
         async with self.sessions.begin() as session:
             await self.require(session, Course, course_id, "courseId")
-            pending = await session.scalar(select(func.count()).select_from(CourseInvitation).where(
-                CourseInvitation.course_id == course_id, CourseInvitation.expires_at > created))
-            if pending >= MAX_PENDING_INVITATIONS:
-                raise InputError("courseId", f"Al massimo {MAX_PENDING_INVITATIONS} inviti in attesa per corso: revocarne qualcuno.")
-            # Gli inviti scaduti non servono più.
-            await session.execute(delete(CourseInvitation).where(CourseInvitation.course_id == course_id, CourseInvitation.expires_at <= created))
-            session.add(invitation)
+            return await self.add_invitation(session, CourseInvitation.course_id, course_id, "courseId", "per corso")
+
+    async def add_invitation(self, session, owner, owner_id: str, field: str, scope: str) -> tuple:
+        """Invito monouso valido INVITATION_DAYS giorni per il corso o la condivisione indicati da
+        owner (CourseInvitation.course_id o TableShareInvitation.share_id); restituisce l'invito e il
+        segreto in chiaro, mostrato una sola volta e mai salvato."""
+        model = owner.class_
+        secret = secrets.token_urlsafe(32)
+        created = now()
+        pending = await session.scalar(select(func.count()).select_from(model).where(owner == owner_id, model.expires_at > created))
+        if pending >= MAX_PENDING_INVITATIONS:
+            raise InputError(field, f"Al massimo {MAX_PENDING_INVITATIONS} inviti in attesa {scope}: revocarne qualcuno.")
+        # Gli inviti scaduti non servono più.
+        await session.execute(delete(model).where(owner == owner_id, model.expires_at <= created))
+        invitation = model(id=new_id(), token_hash=digest(secret), created_by=self.user_id, created_at=created,
+                           expires_at=created + timedelta(days=INVITATION_DAYS), **{owner.key: owner_id})
+        session.add(invitation)
         return invitation, secret
+
+    @staticmethod
+    async def find_token(session, model, token: str):
+        """Invito valido (non usato né scaduto) con il segreto indicato."""
+        invitation = await session.scalar(select(model).where(model.token_hash == digest(token.strip())))
+        if invitation is None or invitation.expires_at <= now():
+            raise InputError("token", "Invito non valido, già usato o scaduto: chiederne uno nuovo.", "NOT_FOUND")
+        return invitation
 
     async def revoke_course_invitation(self, invitation_id: str) -> CourseInvitation:
         async with self.sessions.begin() as session:
@@ -458,10 +568,7 @@ class Store:
         return invitation
 
     async def find_invitation(self, session, token: str) -> CourseInvitation:
-        invitation = await session.scalar(select(CourseInvitation).where(CourseInvitation.token_hash == digest(token.strip())))
-        if invitation is None or invitation.expires_at <= now():
-            raise InputError("token", "Invito non valido, già usato o scaduto: chiederne uno nuovo.", "NOT_FOUND")
-        return invitation
+        return await self.find_token(session, CourseInvitation, token)
 
     async def invitation_course(self, token: str) -> tuple[Course, bool]:
         """Corso dell'invito, per mostrarlo prima di accettare, e se l'utente ne è già docente."""
@@ -801,10 +908,11 @@ class Store:
         column_id = identifier(column_id, "columnId")
         try:
             async with self.sessions.begin() as session:
-                row = await self.require(session, StudentRow, row_id, "rowId")
-                column = await self.require(session, TableColumn, column_id, "columnId")
-                if column.table_id != row.table_id:
-                    raise InputError("columnId", "La colonna non appartiene alla tabella della riga.", "NOT_FOUND")
+                row = await session.get(StudentRow, row_id)
+                if row is None:
+                    raise InputError("rowId", "Elemento non trovato.", "NOT_FOUND")
+                access = await self.table_access(session, row.table_id, "rowId")
+                column = await self.cell_target(session, access, column_id)
                 try:
                     if column.kind in BUILTIN_KINDS:
                         self.set_builtin(row, column.kind, value)
@@ -814,7 +922,7 @@ class Store:
                     raise InputError("value", str(error)) from None
                 await session.flush()
                 cells = list(await session.scalars(select(Cell).where(Cell.row_id == row_id)))
-                [pair] = await self.with_computed(session, row.table_id, [(row, cells)])
+                [pair] = access.rows(await self.with_computed(session, row.table_id, [(row, cells)]))
         except IntegrityError as error:
             if duplicate_key(error):
                 raise InputError("value", "Matricola già presente in questa tabella.", "DUPLICATE_MATRICOLA") from None
@@ -830,10 +938,8 @@ class Store:
         column_id = identifier(column_id, "columnId")
         ids = list(dict.fromkeys(identifier(row_id, "rowIds") for row_id in row_ids))
         async with self.sessions.begin() as session:
-            await self.require(session, CourseTable, table_id, "tableId")
-            column = await self.require(session, TableColumn, column_id, "columnId")
-            if column.table_id != table_id:
-                raise InputError("columnId", "La colonna non appartiene alla tabella.", "NOT_FOUND")
+            access = await self.table_access(session, table_id, "tableId")
+            column = await self.cell_target(session, access, column_id)
             if column.kind == "matricola":
                 raise InputError("columnId", "La matricola non si può impostare su più righe insieme.")
             if not ids:
@@ -853,7 +959,7 @@ class Store:
             cells: dict[str, list[Cell]] = {row.id: [] for row in rows}
             for cell in await session.scalars(select(Cell).where(Cell.row_id.in_(ids))):
                 cells[cell.row_id].append(cell)
-            return await self.with_computed(session, table_id, [(row, cells[row.id]) for row in rows])
+            return access.rows(await self.with_computed(session, table_id, [(row, cells[row.id]) for row in rows]))
 
     @staticmethod
     def set_builtin(row: StudentRow, kind: str, value: str):
@@ -903,13 +1009,13 @@ class Store:
         """Viste dell'utente; senza viste salvate ne restituisce una predefinita non memorizzata."""
         table_id = identifier(table_id, "tableId")
         async with self.sessions() as session:
-            await self.require(session, CourseTable, table_id, "tableId")
-            columns = await self.load_columns(session, table_id)
+            access = await self.table_access(session, table_id, "tableId")
             saved = await self.saved_views(session, table_id)
-            return await self.with_matches(session, table_id, columns, self.effective_views(columns, saved))
+            return await self.with_matches(session, table_id, access.columns, self.effective_views(access.visible(), saved))
 
     async def with_matches(self, session, table_id: str, columns: list[TableColumn], views: list[View]) -> list[View]:
-        """Calcola sul server le righe che soddisfano il filtro di ogni vista."""
+        """Calcola sul server le righe che soddisfano il filtro di ogni vista. columns sono tutte le
+        colonne della tabella, anche quelle che l'utente non vede, per le colonne calcolate."""
         if any(view.row_filter for view in views):
             rows, cells = await self.table_rows(session, table_id)
             for view in views:
@@ -964,8 +1070,8 @@ class Store:
         row_sort = [{"column": identifier(item["column"], "rowSort"), "descending": bool(item["descending"])} for item in row_sort]
         try:
             async with self.sessions.begin() as session:
-                await self.require(session, CourseTable, table_id, "tableId")
-                columns = await self.load_columns(session, table_id)
+                access = await self.table_access(session, table_id, "tableId")
+                columns = access.visible()
                 known = {column.id for column in columns}
                 if set(column_order) - known or set(hidden_columns) - known or set(uncolored_columns) - known or {item["column"] for item in row_sort} - known:
                     raise InputError("columnOrder", "La vista contiene colonne che non appartengono alla tabella.", "NOT_FOUND")
@@ -975,42 +1081,206 @@ class Store:
                     view = TableView(id=new_id(), user_id=self.user_id, table_id=table_id)
                     session.add(view)
                 else:
-                    view = await self.require_view(session, view_id, table_id)
+                    view, _ = await self.require_view(session, view_id, table_id)
                 view.name, view.column_order, view.hidden_columns, view.row_sort = name, column_order, sorted(set(hidden_columns)), row_sort
                 view.uncolored_columns = sorted(set(uncolored_columns))
                 view.row_filter = None if row_filter is None else self.checked_formula(row_filter, None, columns, formulas.BOOLEAN)
                 view.last_used = now()
                 await session.flush()
-                [result] = await self.with_matches(session, table_id, columns, [self.effective_view(columns, view, True)])
+                [result] = await self.with_matches(session, table_id, access.columns, [self.effective_view(columns, view, True)])
                 return result
         except IntegrityError as error:
             if duplicate_key(error):
                 raise InputError("name", "Esiste già una vista con questo nome.", "DUPLICATE_NAME") from None
             raise
 
-    async def require_view(self, session, view_id: str, table_id: str | None = None) -> TableView:
+    async def require_view(self, session, view_id: str, table_id: str | None = None) -> tuple[TableView, TableAccess]:
         view = await session.get(TableView, identifier(view_id, "viewId"))
         if view is None or view.user_id != self.user_id or (table_id and view.table_id != table_id):
             raise InputError("viewId", "Vista non trovata.", "NOT_FOUND")
-        await self.require(session, CourseTable, view.table_id, "viewId")
-        return view
+        return view, await self.table_access(session, view.table_id, "viewId")
 
     async def select_view(self, view_id: str) -> View:
         async with self.sessions.begin() as session:
-            view = await self.require_view(session, view_id)
+            view, access = await self.require_view(session, view_id)
             view.last_used = now()
-            columns = await self.load_columns(session, view.table_id)
-            [result] = await self.with_matches(session, view.table_id, columns, [self.effective_view(columns, view, True)])
+            [result] = await self.with_matches(session, view.table_id, access.columns, [self.effective_view(access.visible(), view, True)])
             return result
 
     async def delete_view(self, view_id: str) -> list[View]:
         async with self.sessions.begin() as session:
-            view = await self.require_view(session, view_id)
+            view, access = await self.require_view(session, view_id)
             table_id = view.table_id
             await session.delete(view)
             await session.flush()
-            columns = await self.load_columns(session, table_id)
-            return await self.with_matches(session, table_id, columns, self.effective_views(columns, await self.saved_views(session, table_id)))
+            return await self.with_matches(session, table_id, access.columns, self.effective_views(access.visible(), await self.saved_views(session, table_id)))
+
+    # Condivisione delle tabelle
+
+    async def table_shares(self, table_id: str) -> list[ShareData]:
+        """Condivisioni della tabella con colonne, utenti e inviti in attesa; soltanto per i docenti."""
+        table_id = identifier(table_id, "tableId")
+        async with self.sessions() as session:
+            await self.require(session, CourseTable, table_id, "tableId")
+            shares = list(await session.scalars(select(TableShare).where(TableShare.table_id == table_id).order_by(TableShare.created_at, TableShare.id)))
+            return [await self.share_data(session, share) for share in shares]
+
+    async def share_data(self, session, share: TableShare) -> ShareData:
+        columns = [tuple(row) for row in await session.execute(
+            select(TableShareColumn.column_id, TableShareColumn.write).join(TableColumn, TableColumn.id == TableShareColumn.column_id)
+            .where(TableShareColumn.share_id == share.id).order_by(TableColumn.position, TableColumn.id))]
+        members = [tuple(row) for row in await session.execute(
+            select(TableShareMember, User).join(User, User.id == TableShareMember.user_id)
+            .where(TableShareMember.share_id == share.id).order_by(TableShareMember.created_at, User.name, User.id))]
+        invitations = [tuple(row) for row in await session.execute(
+            select(TableShareInvitation, User.name).outerjoin(User, User.id == TableShareInvitation.created_by)
+            .where(TableShareInvitation.share_id == share.id, TableShareInvitation.expires_at > now())
+            .order_by(TableShareInvitation.created_at.desc(), TableShareInvitation.id))]
+        return ShareData(share, [column_id for column_id, write in columns if not write], [column_id for column_id, write in columns if write],
+                         members, invitations)
+
+    @staticmethod
+    def share_grants(columns: list[TableColumn], read_columns: list[str], write_columns: list[str]) -> dict[str, bool]:
+        """Colonne della condivisione: la scrittura comprende la lettura; anagrafiche e calcolate soltanto in lettura."""
+        by_id = {column.id: column for column in columns}
+        grants: dict[str, bool] = {}
+        for field, items, write in (("readColumns", read_columns, False), ("writeColumns", write_columns, True)):
+            for item in items:
+                column = by_id.get(identifier(item, field))
+                if column is None:
+                    raise InputError(field, "La colonna non appartiene alla tabella.", "NOT_FOUND")
+                if write and column.kind in BUILTIN_KINDS:
+                    raise InputError(field, f"«{column.name}» è anagrafica: si condivide soltanto in lettura.")
+                if write and formula_of(column):
+                    raise InputError(field, f"«{column.name}» è calcolata: si condivide soltanto in lettura.")
+                grants[column.id] = grants.get(column.id, False) or write
+        return grants
+
+
+    async def create_table_share(self, table_id: str, name: str | None, read_columns: list[str], write_columns: list[str]) -> ShareData:
+        table_id = identifier(table_id, "tableId")
+        async with self.sessions.begin() as session:
+            await self.require(session, CourseTable, table_id, "tableId")
+            grants = self.share_grants(await self.load_columns(session, table_id), read_columns, write_columns)
+            count = await session.scalar(select(func.count()).select_from(TableShare).where(TableShare.table_id == table_id))
+            share = TableShare(id=new_id(), table_id=table_id, name=text(name or "", "name", 100, required=False) or f"Condivisione {count + 1}", created_at=now())
+            session.add(share)
+            await session.flush()
+            session.add_all(TableShareColumn(share_id=share.id, column_id=column_id, write=write) for column_id, write in grants.items())
+            await session.flush()
+            return await self.share_data(session, share)
+
+    async def require_share(self, session, share_id: str, field: str = "id") -> TableShare:
+        share = await session.get(TableShare, identifier(share_id, field))
+        if share is None:
+            raise InputError(field, "Condivisione non trovata.", "NOT_FOUND")
+        await self.require(session, CourseTable, share.table_id, field)
+        return share
+
+    async def update_table_share(self, share_id: str, name: str | None, read_columns: list[str], write_columns: list[str]) -> ShareData:
+        """Sostituisce nome e colonne della condivisione; senza nome resta quello attuale."""
+        async with self.sessions.begin() as session:
+            share = await self.require_share(session, share_id)
+            grants = self.share_grants(await self.load_columns(session, share.table_id), read_columns, write_columns)
+            share.name = text(name or "", "name", 100, required=False) or share.name
+            await session.execute(delete(TableShareColumn).where(TableShareColumn.share_id == share.id))
+            session.add_all(TableShareColumn(share_id=share.id, column_id=column_id, write=write) for column_id, write in grants.items())
+            await session.flush()
+            return await self.share_data(session, share)
+
+    async def delete_table_share(self, share_id: str) -> TableShare:
+        """Elimina la condivisione con utenti e inviti; chi non ha più accesso alla tabella perde le sue viste."""
+        async with self.sessions.begin() as session:
+            share = await self.require_share(session, share_id)
+            users = list(await session.scalars(select(TableShareMember.user_id).where(TableShareMember.share_id == share.id)))
+            await session.delete(share)
+            await self.drop_orphan_views(session, share.table_id, users)
+        return share
+
+    async def drop_orphan_views(self, session, table_id: str, user_ids: list[str]):
+        """Elimina le viste della tabella degli utenti che non vi accedono più."""
+        await session.flush()
+        table = await session.get(CourseTable, table_id)
+        for user_id in user_ids:
+            shared = await session.scalar(select(func.count()).select_from(TableShareMember).join(TableShare, TableShare.id == TableShareMember.share_id)
+                                          .where(TableShare.table_id == table_id, TableShareMember.user_id == user_id))
+            if not shared and await session.get(CourseTeacher, (table.course_id, user_id)) is None:
+                await session.execute(delete(TableView).where(TableView.table_id == table_id, TableView.user_id == user_id))
+
+    async def create_share_invitation(self, share_id: str) -> tuple[TableShareInvitation, str]:
+        async with self.sessions.begin() as session:
+            share = await self.require_share(session, share_id, "shareId")
+            return await self.add_invitation(session, TableShareInvitation.share_id, share.id, "shareId", "per condivisione")
+
+    async def revoke_share_invitation(self, invitation_id: str) -> TableShareInvitation:
+        async with self.sessions.begin() as session:
+            invitation = await session.get(TableShareInvitation, identifier(invitation_id, "id"))
+            if invitation is None:
+                raise InputError("id", "Invito non trovato.", "NOT_FOUND")
+            await self.require_share(session, invitation.share_id)
+            await session.delete(invitation)
+        return invitation
+
+    async def remove_share_member(self, share_id: str, user_id: str) -> ShareData:
+        async with self.sessions.begin() as session:
+            share = await self.require_share(session, share_id, "shareId")
+            member = await session.get(TableShareMember, (share.id, identifier(user_id, "userId")))
+            if member is None:
+                raise InputError("userId", "L'utente non fa parte della condivisione.", "NOT_FOUND")
+            await session.delete(member)
+            await self.drop_orphan_views(session, share.table_id, [member.user_id])
+            return await self.share_data(session, share)
+
+    async def shared_tables(self) -> list[tuple[CourseTable, Course]]:
+        """Tabelle condivise con l'utente, esclusi i corsi di cui è docente."""
+        self.require_user()
+        shared = select(TableShare.table_id).join(TableShareMember, TableShareMember.share_id == TableShare.id).where(TableShareMember.user_id == self.user_id)
+        async with self.sessions() as session:
+            return [tuple(row) for row in await session.execute(
+                select(CourseTable, Course).join(Course, Course.id == CourseTable.course_id)
+                .where(CourseTable.id.in_(shared), Course.id.not_in(teaching_courses(self.user_id)))
+                .order_by(Course.academic_year.desc(), Course.name, CourseTable.name, CourseTable.id))]
+
+    async def share_invitation(self, session, token: str) -> tuple[TableShareInvitation, CourseTable, Course]:
+        invitation = await self.find_token(session, TableShareInvitation, token)
+        share = await session.get(TableShare, invitation.share_id)
+        table = await session.get(CourseTable, share.table_id)
+        return invitation, table, await session.get(Course, table.course_id)
+
+    async def share_invitation_preview(self, token: str) -> tuple[CourseTable, Course, bool, bool]:
+        """Tabella e corso dell'invito, se l'utente vi accede già e se è docente del corso."""
+        self.require_user()
+        async with self.sessions() as session:
+            invitation, table, course = await self.share_invitation(session, token)
+            member = await session.get(TableShareMember, (invitation.share_id, self.user_id)) is not None
+            return table, course, member, await session.get(CourseTeacher, (course.id, self.user_id)) is not None
+
+    async def accept_share_invitation(self, token: str) -> tuple[CourseTable, Course]:
+        """Aggiunge l'utente alla condivisione e consuma l'invito; i docenti del corso non lo accettano."""
+        self.require_user()
+        async with self.sessions.begin() as session:
+            invitation, table, course = await self.share_invitation(session, token)
+            if await session.get(CourseTeacher, (course.id, self.user_id)) is not None:
+                raise InputError("token", "Sei docente del corso: vedi già tutta la tabella.", "ALREADY_TEACHER")
+            if await session.get(TableShareMember, (invitation.share_id, self.user_id)) is None:
+                session.add(TableShareMember(share_id=invitation.share_id, user_id=self.user_id, created_at=now()))
+                await session.delete(invitation)
+        return table, course
+
+    async def leave_shared_table(self, table_id: str) -> tuple[CourseTable, Course]:
+        """L'utente esce da tutte le condivisioni della tabella e ne perde le viste."""
+        table_id = identifier(table_id, "tableId")
+        self.require_user()
+        async with self.sessions.begin() as session:
+            members = list(await session.scalars(select(TableShareMember).join(TableShare, TableShare.id == TableShareMember.share_id)
+                                                 .where(TableShare.table_id == table_id, TableShareMember.user_id == self.user_id)))
+            if not members:
+                raise InputError("tableId", "Elemento non trovato.", "NOT_FOUND")
+            for member in members:
+                await session.delete(member)
+            await self.drop_orphan_views(session, table_id, [self.user_id])
+            table = await session.get(CourseTable, table_id)
+            return table, await session.get(Course, table.course_id)
 
     # Archivio degli esercizi
 
