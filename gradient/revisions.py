@@ -69,12 +69,14 @@ def same_content(revision: Revision, kind: str, title: str, points, variants: li
     return (revision.kind, revision.title, revision.points, normalized(revision.variants)) == (kind, title, points, normalized(variants))
 
 
-def structure(kind: str, variants: list[dict]) -> tuple[str, list[int]]:
-    """Ciò che i codici compito già generati presuppongono: tipo e numero di risposte di ogni variante."""
-    return kind, [len(item.get("options") or []) for item in variants]
-
-
-def same_structure(revision: Revision, kind: str, variants: list[dict]) -> bool:
-    """Vero se la revisione è compatibile con codici composti su questi dati: stesso tipo, stesso
-    numero di varianti e di risposte per variante. Testi e risposta giusta possono cambiare."""
-    return structure(revision.kind, revision.variants) == structure(kind, variants)
+def layout_fits(layout: list[dict], exercise_id: str, kind_changed: bool, variants: list[dict]) -> bool:
+    """Vero se una variante del compito (layout) resta valida quando l'esercizio exercise_id passa a
+    queste varianti: per ogni sua posizione con l'esercizio, il tipo è lo stesso, la variante usata
+    esiste ancora e ha lo stesso numero di risposte. Testi e risposta giusta possono cambiare, e si
+    possono aggiungere varianti che le varianti del compito già generate non usano."""
+    for item in layout:
+        if item["exercise"] != exercise_id:
+            continue
+        if kind_changed or item["variant"] >= len(variants) or len(variants[item["variant"]].get("options") or []) != len(item["options"]):
+            return False
+    return True

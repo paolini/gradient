@@ -693,8 +693,9 @@ def test_revisions_archive_and_exam(users):
 
 
 def test_correct_exercises_after_variants(users):
-    """Con varianti in uso si correggono testi e risposta giusta: la chiave segue, i layout no;
-    tipo, numero di varianti e di risposte restano bloccati, anche scegliendo una versione."""
+    """Con varianti in uso si correggono testi e risposta giusta e si aggiungono varianti: la chiave
+    segue, i layout no; il tipo e il numero di risposte delle varianti usate restano bloccati, anche
+    scegliendo una versione; le varianti inutilizzate per cui la modifica non va bene si eliminano."""
     client, owner, _ = users
     client.cookies.set(COOKIE, owner)
     call = client.portal.call
@@ -716,13 +717,32 @@ def test_correct_exercises_after_variants(users):
     changed = [code["code"] for old, code in zip(before["variants"], after["variants"]) if old["key"] != code["key"]]
     assert changed == [code["code"] for code in after["variants"] if code["layout"][0]["variant"] == 1] and changed
 
-    # Struttura diversa: tipo, varianti, risposte.
-    for kind, variants in ((None, [choice("Uno", ("a", "b", "c"))]),
-                           (None, [choice("Uno", ("a", "b", "c")), choice("Due", ("a", "b"))]),
+    # Modifiche che non vanno bene per la variante con elaborati: tipo, risposte della variante usata.
+    used = before["variants"][0]["layout"][0]["variant"]
+    other = 1 - used
+    fewer = [choice("Uno", ("a", "b", "c"), 0), choice("Due", ("a", "b", "c"), 2)]
+    fewer[used] = choice(fewer[used]["text"], ("a", "b"))
+    for kind, variants in ((None, fewer),
                            ("open", [{"text": "Uno", "options": [], "correct": None}, {"text": "Due", "options": [], "correct": None}])):
         with pytest.raises(InputError) as error:
             call(store.revise_exam_exercise, item_id, "x", variants, None, kind)
         assert error.value.code == "EXAM_LOCKED"
+    assert len(read_exam(client, exam_id)["variants"]) == 4
+
+    # Una variante aggiunta in fondo non tocca le varianti generate.
+    three = [choice("Uno", ("a", "b", "c"), 0), choice("Due", ("a", "b", "c"), 2), choice("Tre", ("a", "b"), 1)]
+    call(store.revise_exam_exercise, item_id, "Limite corretto", three)
+    assert [code["layout"] for code in read_exam(client, exam_id)["variants"]] == [code["layout"] for code in before["variants"]]
+
+    # Le varianti inutilizzate per cui la modifica non va bene si eliminano, le altre restano.
+    changed = [dict(item) for item in three]
+    changed[other] = choice(changed[other]["text"], ("a", "b"))
+    call(store.revise_exam_exercise, item_id, "Limite corretto", changed)
+    kept = read_exam(client, exam_id)["variants"]
+    assert [code["layout"] for code in kept] == [code["layout"] for code in before["variants"] if code["layout"][0]["variant"] != other]
+    check_keys(read_exam(client, exam_id))
+    call(store.revise_exam_exercise, item_id, "Limite corretto", [choice("Uno", ("a", "b", "c"), 0), choice("Due", ("a", "b", "c"), 2)])
+    before = read_exam(client, exam_id)
 
     # Versioni: compatibile sì, incompatibile no; l'ordine fisso resta bloccato.
     _, compatible = pair(call(store.save_exercise, ref.id, "Limite", [choice("Uno", ("x", "y", "z"), 1), choice("Due", ("a", "b", "c"), 2)]))
