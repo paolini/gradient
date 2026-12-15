@@ -6,6 +6,7 @@ import './style.css';
 // Il link di invito si apre anche prima del login: l'indirizzo si conserva e si riapre dopo
 // l'accesso, che torna alla pagina iniziale.
 const RETURN_KEY = 'gradient-return-hash';
+const invitation = () => /^#\/(invito|condivisione)\//.test(window.location.hash);
 
 type Session = { user: { id: string; name: string; email: string; provider: string } | null; providers: string[] };
 
@@ -30,7 +31,7 @@ export default function Auth() {
   useEffect(() => {
     if (!session) return;
     if (!session.user) {
-      if (window.location.hash.startsWith('#/invito/')) sessionStorage.setItem(RETURN_KEY, window.location.hash);
+      if (invitation()) sessionStorage.setItem(RETURN_KEY, window.location.hash);
       return;
     }
     const back = sessionStorage.getItem(RETURN_KEY);
@@ -48,7 +49,8 @@ export default function Auth() {
     finally { setPending(false); }
   }
   if (!session) return <main><h1>Gradient</h1><p role="status">{error || 'Verifica della sessione…'}</p></main>;
-  if (!session.user) return <main><h1>Gradient</h1><p>{window.location.hash.startsWith('#/invito/') ? 'Accedi con l\'account che vuoi usare per accettare l\'invito al corso.' : 'Accedi per gestire i tuoi corsi e le valutazioni.'}</p>
+  if (!session.user) return <main><h1>Gradient</h1><p>{window.location.hash.startsWith('#/invito/') ? 'Accedi con l\'account che vuoi usare per accettare l\'invito al corso.'
+      : invitation() ? 'Accedi con l\'account che vuoi usare per accettare l\'invito alla tabella condivisa.' : 'Accedi per gestire i tuoi corsi e le valutazioni.'}</p>
     {new URLSearchParams(window.location.search).has('auth_error') && <p role="alert">Accesso non riuscito o annullato. Riprova.</p>}
     {session.providers.map(provider => <p key={provider}><a href={`/auth/login/${provider}`}>Accedi con {provider === 'google' ? 'Google' : 'UniPi'}</a></p>)}
     {!session.providers.length && <p>Nessun metodo di accesso configurato. Contatta chi gestisce il servizio.</p>}
