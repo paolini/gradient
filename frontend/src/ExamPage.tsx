@@ -491,7 +491,8 @@ function VariantsSection({ exam, tables, onChange }: { exam: Exam; tables: Cours
         {open && paper === 'a3' && <label className="check" title="Ruota di 180° il retro dei fogli, per le stampanti che lo stampano capovolto">
           <input type="checkbox" checked={flipBack} onChange={event => { setFlipBack(event.target.checked); localStorage.setItem(FLIP_BACK_KEY, String(event.target.checked)); }} />Retro capovolto</label>}
         <button type="button" className="secondary" disabled={busy} title="Sorgente Typst del PDF in uno ZIP, da compilare con typst compile main.typ; non registra stampe" onClick={() => void print('typst')}>Scarica Typst</button>
-        <button type="button" disabled={busy} onClick={() => void print('pdf')}>{printing ? 'Preparazione PDF…' : coded.length ? 'Scarica PDF di tutte le varianti' : open ? 'Scarica PDF senza codici' : 'Scarica PDF'}</button>
+        {/* Con sole varianti da stampare il PDF di tutte coincide con quello delle varianti da stampare. */}
+        {(coded.length === 0 || unprinted.length < coded.length) && <button type="button" disabled={busy} onClick={() => void print('pdf')}>{printing ? 'Preparazione PDF…' : coded.length ? 'Scarica PDF di tutte le varianti' : open ? 'Scarica PDF senza codici' : 'Scarica PDF'}</button>}
       </div>}</div>
     {open && <p className="hint">I codici sono facoltativi: senza codici si stampa un solo foglio uguale per tutti, con la prima variante di ogni esercizio e nome e matricola da compilare (variante unica). Il PDF A3 va stampato fronte-retro sul lato corto e piegato a metà.</p>}
     {single && <p className="variant-summary">Variante unica senza codice{single.printedAt ? `, stampata il ${formatDateTime(single.printedAt)}` : ''}. I suoi elaborati si creano per studente, nell'elenco degli elaborati.</p>}
@@ -506,9 +507,9 @@ function VariantsSection({ exam, tables, onChange }: { exam: Exam; tables: Cours
             Elimina le {variantCount(printed.length)} stampate</button>
         </div></div>}
       {unprinted.length > 0 && <div className="variant-group">
-        <p><strong>{variantCount(unprinted.length)} in bozza, da stampare</strong>: stampale per controllarle e distribuirle, oppure eliminale.</p>
+        <p><strong>{variantCount(unprinted.length)} in bozza, da stampare</strong>: scarica il PDF per controllarle e stamparle; poi, distribuiti i fogli, potrai renderle definitive. Oppure eliminale.</p>
         <div className="actions">
-          <button type="button" disabled={busy} onClick={() => void print('pdf', true)}>{printing ? 'Preparazione PDF…' : `Stampa le ${variantCount(unprinted.length)} da stampare`}</button>
+          <button type="button" disabled={busy} onClick={() => void print('pdf', true)}>{printing ? 'Preparazione PDF…' : `Scarica il PDF delle ${variantCount(unprinted.length)} da stampare`}</button>
           <button type="button" className="secondary danger" disabled={busy} onClick={() => remove(unprinted, `Eliminare le ${variantCount(unprinted.length)} mai stampate? I loro codici potranno essere riassegnati.`)}>
             Elimina le {variantCount(unprinted.length)} da stampare</button>
         </div></div>}
