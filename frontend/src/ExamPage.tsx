@@ -348,6 +348,22 @@ function ExercisesSection({ exam, onChange }: { exam: Exam; onChange: (exam: Exa
   </section>;
 }
 
+/** Rotella di attesa, nei pulsanti e nei messaggi di attesa. */
+function Spinner() {
+  return <span className="spinner" aria-hidden="true" />;
+}
+
+/** Messaggio di attesa con i secondi trascorsi, perché un'operazione lunga non sembri bloccata. */
+function Waiting({ text }: { text: string }) {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    const started = Date.now();
+    const timer = window.setInterval(() => setSeconds(Math.floor((Date.now() - started) / 1000)), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return <p role="status" className="waiting"><Spinner />{text}{seconds > 0 && <span className="waiting-time"> {seconds} s</span>}</p>;
+}
+
 /** Scarica un file generato dal backend con il nome indicato nella risposta. */
 async function downloadFile(path: string, fallbackName: string) {
   let response: Response;
@@ -394,7 +410,8 @@ function VariantsSection({ exam, tables, onChange }: { exam: Exam; tables: Cours
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState<string[]>([]);
-  const [printing, setPrinting] = useState(false);
+  // Download in corso: PDF di tutte le varianti, delle sole da stampare o sorgente Typst.
+  const [printing, setPrinting] = useState<'all' | 'unprinted' | 'typst' | null>(null);
   const [paper, setPaper] = useState<Paper>('a3');
   const [showList, setShowList] = useState(false);
   // Retro capovolto: dipende dalla stampante, quindi il browser ricorda la scelta per tutti i compiti.
@@ -450,7 +467,7 @@ function VariantsSection({ exam, tables, onChange }: { exam: Exam; tables: Cours
   }
 
   async function print(format: 'pdf' | 'typst', onlyUnprinted = false) {
-    setPrinting(true); setError(''); setNotice([]);
+    setPrinting(format === 'typst' ? 'typst' : onlyUnprinted ? 'unprinted' : 'all'); setError(''); setNotice([]);
     try {
       const query = new URLSearchParams({ paper });
       if (open && paper === 'a3' && flipBack) query.set('flip_back', 'true');
@@ -459,7 +476,7 @@ function VariantsSection({ exam, tables, onChange }: { exam: Exam; tables: Cours
       // Il PDF registra le posizioni delle caselle e la data di stampa: si rilegge il compito.
       if (format === 'pdf') onChange(await reloadExam(exam.id));
     } catch (failure) { setError(message(failure, 'Stampa non riuscita.')); }
-    finally { setPrinting(false); }
+    finally { setPrinting(null); }
   }
 
   function remove(variants: ExamVariant[], text: string) {
@@ -478,7 +495,8 @@ function VariantsSection({ exam, tables, onChange }: { exam: Exam; tables: Cours
     }, 'Operazione non riuscita.');
   }
 
-  const busy = pending || printing;
+  const busy = pending || printing !== null;
+  const pdfCount = printing === 'unprinted' ? unprinted.length : coded.length;
   const state = (variant: ExamVariant) => variant.inUse ? 'definitiva'
     : variant.printedAt ? `bozza, stampata il ${formatDateTime(variant.printedAt)}` : 'bozza da stampare';
   return <section className="exam-section">
@@ -490,9 +508,9 @@ function VariantsSection({ exam, tables, onChange }: { exam: Exam; tables: Cours
         </select>}
         {open && paper === 'a3' && <label className="check" title="Ruota di 180° il retro dei fogli, per le stampanti che lo stampano capovolto">
           <input type="checkbox" checked={flipBack} onChange={event => { setFlipBack(event.target.checked); localStorage.setItem(FLIP_BACK_KEY, String(event.target.checked)); }} />Retro capovolto</label>}
-        <button type="button" className="secondary" disabled={busy} title="Sorgente Typst del PDF in uno ZIP, da compilare con typst compile main.typ; non registra stampe" onClick={() => void print('typst')}>Scarica Typst</button>
+        <button type="button" className="secondary" disabled={busy} title="Sorgente Typst del PDF in uno ZIP, da compilare con typst compile main.typ; non registra stampe" onClick={() => void print('typst')}>{printing === 'typst' && <Spinner />}Scarica Typst</button>
         {/* Con sole varianti da stampare il PDF di tutte coincide con quello delle varianti da stampare. */}
-        {(coded.length === 0 || unprinted.length < coded.length) && <button type="button" disabled={busy} onClick={() => void print('pdf')}>{printing ? 'Preparazione PDF…' : coded.length ? 'Scarica PDF di tutte le varianti' : open ? 'Scarica PDF senza codici' : 'Scarica PDF'}</button>}
+        {(coded.length === 0 || unprinted.length < coded.length) && <button type="button" disabled={busy} onClick={() => void print('pdf')}>{printing === 'all' ? <><Spinner />Preparazione PDF…</> : coded.length ? 'Scarica PDF di tutte le varianti' : open ? 'Scarica PDF senza codici' : 'Scarica PDF'}</button>}
       </div>}</div>
     {open && <p className="hint">I codici sono facoltativi: senza codici si stampa un solo foglio uguale per tutti, con la prima variante di ogni esercizio e nome e matricola da compilare (variante unica). Il PDF A3 va stampato fronte-retro sul lato corto e piegato a metà.</p>}
     {single && <p className="variant-summary">Variante unica senza codice{single.printedAt ? `, stampata il ${formatDateTime(single.printedAt)}` : ''}. I suoi elaborati si creano per studente, nell'elenco degli elaborati.</p>}
@@ -509,7 +527,7 @@ function VariantsSection({ exam, tables, onChange }: { exam: Exam; tables: Cours
       {unprinted.length > 0 && <div className="variant-group">
         <p><strong>{variantCount(unprinted.length)} in bozza, da stampare</strong>: scarica il PDF per controllarle e stamparle; poi, distribuiti i fogli, potrai renderle definitive. Oppure eliminale.</p>
         <div className="actions">
-          <button type="button" disabled={busy} onClick={() => void print('pdf', true)}>{printing ? 'Preparazione PDF…' : `Scarica il PDF delle ${variantCount(unprinted.length)} da stampare`}</button>
+          <button type="button" disabled={busy} onClick={() => void print('pdf', true)}>{printing === 'unprinted' ? <><Spinner />Preparazione PDF…</> : `Scarica il PDF delle ${variantCount(unprinted.length)} da stampare`}</button>
           <button type="button" className="secondary danger" disabled={busy} onClick={() => remove(unprinted, `Eliminare le ${variantCount(unprinted.length)} mai stampate? I loro codici potranno essere riassegnati.`)}>
             Elimina le {variantCount(unprinted.length)} da stampare</button>
         </div></div>}
@@ -531,6 +549,8 @@ function VariantsSection({ exam, tables, onChange }: { exam: Exam; tables: Cours
             {mode === 'personal' && toGenerate ? `Genera ${variantCount(toGenerate)}` : mode === 'anonymous' && Number(count) > 0 ? `Genera ${variantCount(Number(count))}` : 'Genera varianti'}</button></div>
         </fieldset>
       </form>}
+    {printing && <Waiting text={printing === 'typst' ? 'Preparazione del sorgente Typst…'
+      : `Preparazione del PDF${pdfCount > 1 ? ` di ${variantCount(pdfCount)}` : ''}: la compilazione può richiedere qualche decina di secondi, il download parte da solo.`} />}
     {error && <p role="alert" className="error">{error}</p>}
     {notice.length > 0 && <ul role="status" className="generate-notice">{notice.map((line, index) => <li key={index}>{line}</li>)}</ul>}
     {showList && coded.length > 0 && <div className="table-scroll"><table className="sheet codes-table">
@@ -559,6 +579,7 @@ function AnswersLinkSection({ exam, onChange }: { exam: Exam; onChange: (exam: E
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
+  const [downloading, setDownloading] = useState(false);
   const url = exam.answersToken ? `${window.location.origin}/r/${exam.answersToken}` : '';
 
   async function run(operation: string, field: string, variables: Record<string, unknown> = {}) {
@@ -579,10 +600,10 @@ function AnswersLinkSection({ exam, onChange }: { exam: Exam; onChange: (exam: E
   }
 
   async function downloadQr() {
-    setPending(true); setError('');
+    setPending(true); setDownloading(true); setError('');
     try { await downloadFile(`/exams/${encodeURIComponent(exam.id)}/answers-qr`, 'risposte-qr.pdf'); }
     catch (failure) { setError(message(failure, 'Scaricamento non riuscito.')); }
-    finally { setPending(false); }
+    finally { setPending(false); setDownloading(false); }
   }
 
   return <section className="exam-section">
@@ -596,13 +617,14 @@ function AnswersLinkSection({ exam, onChange }: { exam: Exam; onChange: (exam: E
       ? <><p className="answers-link"><a href={url} target="_blank" rel="noreferrer">{url}</a>
           <span className={exam.answersEnabled ? 'answers-state active' : 'answers-state'}>{exam.answersEnabled ? 'Attivo' : 'Non attivo'}</span>
           <button type="button" className="secondary" onClick={() => void copy()}>{copied ? 'Copiato' : 'Copia'}</button>
-          <button type="button" className="secondary" disabled={pending} onClick={() => void downloadQr()}>Scarica QR (PDF)</button>
+          <button type="button" className="secondary" disabled={pending} onClick={() => void downloadQr()}>{downloading && <Spinner />}Scarica QR (PDF)</button>
           <button type="button" className="secondary danger" disabled={pending} onClick={remove}>Elimina link</button></p>
         <p className="hint">{exam.answersEnabled
           ? 'Chiunque abbia il link, anche senza login, inserendo un codice compito vede le lettere giuste nell\'ordine del foglio; non vede testi né nomi degli studenti. Il link resta attivo finché non lo disattivi.'
           : 'Il link non mostra ancora nulla: attivarlo a prova conclusa. Attivando e disattivando il link l\'indirizzo resta lo stesso, quindi il QR si può stampare subito.'}
           {' '}Il PDF contiene il QR e, più in piccolo, le risposte giuste di ogni codice compito: non mostrarlo prima della fine della prova.</p></>
       : <p className="hint">Il link permetterà a chi lo apre, anche senza login, di vedere le risposte giuste di un codice compito. Si crea disattivato: si può stampare subito il QR e attivare il link a prova conclusa.</p>}
+    {downloading && <Waiting text="Preparazione del foglio con il QR…" />}
     {error && <p role="alert" className="error">{error}</p>}
   </section>;
 }

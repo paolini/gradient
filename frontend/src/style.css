@@ -409,3 +409,11 @@ td.token-actions { text-align: right; }
 .share-levels th:first-child, .share-levels td:first-child { text-align: left; }
 .share-levels small { color: #71817d; }
 .share-levels-actions { display: flex; align-items: center; gap: 8px; }
+
+/* Attesa di un'operazione lunga, come la preparazione del PDF del compito. */
+.spinner { display: inline-block; width: 1em; height: 1em; margin-right: .5em; vertical-align: -.15em; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
+.waiting { margin: 14px 0 0; padding: 10px 14px; background: #eef4f2; border: 1px solid #b8c8c2; border-radius: 8px; font-size: 14px; color: #172c35; }
+.waiting .spinner { color: #21634f; }
+.waiting-time { color: #172c35; font-variant-numeric: tabular-nums; white-space: nowrap; }
