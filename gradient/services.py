@@ -31,7 +31,7 @@ from gradient.models import (
 )
 from gradient.csv_import import ImportedStudent, Preview
 from gradient.revisions import (
-    COURSE, PERSONAL, accessible_containers, ancestors, descendants, is_visible, roots, same_content, same_structure, teaching_courses, visible_revisions,
+    COURSE, PERSONAL, accessible_containers, ancestors, descendants, is_visible, roots, same_content, layout_fits, teaching_courses, visible_revisions,
 )
 from gradient.exams import CHOICE, FIRST_CODE, LETTERS, MAX_CODES_PER_EXAM, OPEN, ExerciseCopy, answer_key, choice_items, copy_of, generate_layouts
 
@@ -1560,7 +1560,7 @@ class Store:
     @staticmethod
     async def release_variants(session, exam: Exam, field: str = "examId"):
         """Prima di cambiare la struttura del compito (esercizi aggiunti, tolti, riordinati, ordine
-        fisso delle risposte, revisioni con un'altra struttura): con varianti in uso rifiuta, perché i
+        fisso delle risposte): con varianti in uso rifiuta, perché i
         fogli distribuiti resterebbero incoerenti; altrimenti elimina le varianti, tutte inutilizzate,
         che si possono rigenerare (l'interfaccia avvisa prima)."""
         if await Store.variants_in_use(session, exam.id):
@@ -1570,13 +1570,24 @@ class Store:
         touch(session, f"exam:{exam.id}")
 
     @staticmethod
-    async def ensure_compatible(session, exam: Exam, current: Revision, kind: str, variants: list[dict], field: str):
-        """Un esercizio del compito passa a una revisione con un'altra struttura (same_structure)
-        soltanto se nessuna variante è in uso, e allora le varianti si eliminano: le varianti
-        conservano indice della variante e permutazione delle risposte, mentre chiave, punteggi e
-        risposte pubbliche si ricavano dalla revisione."""
-        if not same_structure(current, kind, variants):
-            await Store.release_variants(session, exam, field)
+    async def ensure_compatible(session, exam: Exam, item: ExamExercise, current: Revision, kind: str, variants: list[dict], field: str):
+        """Un esercizio del compito passa a una revisione con altri contenuti: le varianti del compito
+        conservano per ogni esercizio l'indice della variante e la permutazione delle risposte, mentre
+        chiave, punteggi e risposte pubbliche si ricavano dalla revisione. Restano le varianti per cui
+        la revisione va bene (layout_fits); le altre si eliminano se inutilizzate, e con elaborati la
+        modifica si rifiuta."""
+        broken = [variant for variant in await session.scalars(select(ExamVariant).where(ExamVariant.exam_id == exam.id))
+                  if not layout_fits(variant.layout, item.id, kind != current.kind, variants)]
+        if not broken:
+            return
+        used = await Store.variants_in_use(session, exam.id)
+        if any(variant.id in used for variant in broken):
+            raise InputError(field, "La modifica non va bene per le varianti del compito con elaborati: si possono cambiare testi e risposta giusta "
+                             "e aggiungere varianti in fondo, ma non cambiare il tipo, togliere varianti usate dai fogli o cambiarne il numero di risposte.",
+                             "EXAM_LOCKED")
+        for variant in broken:
+            await session.delete(variant)
+        await session.flush()
 
     async def exam_items(self, session, exam_id: str) -> list[ExamItem]:
         """Esercizi del compito con il contenuto delle loro revisioni e i riferimenti dello stesso
@@ -1758,7 +1769,7 @@ class Store:
                     raise InputError("id", "Non ci sono versioni più recenti di questo esercizio.", "NOT_FOUND")
                 target = newer[0]
             if target is not None:
-                await self.ensure_compatible(session, exam, current, target.kind, target.variants, "revisionId" if revision_id else "id")
+                await self.ensure_compatible(session, exam, item, current, target.kind, target.variants, "revisionId" if revision_id else "id")
                 item.revision_id = target.id
             exam.updated_at = now()
             await session.flush()
@@ -1775,7 +1786,7 @@ class Store:
             current = await session.get(Revision, item.revision_id)
             kind = kind or current.kind
             title, cleaned, value = self.exercise_content(title, variants, kind, points)
-            await self.ensure_compatible(session, exam, current, kind, cleaned, "variants")
+            await self.ensure_compatible(session, exam, item, current, kind, cleaned, "variants")
             if not same_content(current, kind, title, value, cleaned):
                 revision = self.child_revision(current, kind, title, value, cleaned)
                 session.add(revision)

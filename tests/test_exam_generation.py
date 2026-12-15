@@ -164,3 +164,22 @@ def test_open_a3_booklet_pdf_and_overflow():
     long = [ExerciseCopy("x", [{"text": "Testo molto lungo. " * 1500, "options": [], "correct": None}], False, "open"), OPEN_EXERCISES[2]]
     data, files, _ = open_print_document("Analisi", "Scritto", "", "", long, titles, {}, sheets[:1])
     assert render_exam_pdf(data, files, OPEN_TEMPLATE)[1] == [{"code": 101, "page": 2}]
+
+
+def test_layout_fits():
+    """Una variante del compito resta valida se ogni variante dell'esercizio che usa esiste ancora
+    con lo stesso numero di risposte e il tipo non cambia; le varianti aggiunte non contano."""
+    from gradient.revisions import layout_fits
+    layout = [{"exercise": "a", "variant": 1, "options": [2, 0, 1]}, {"exercise": "b", "variant": 0, "options": []}]
+    three = {"text": "x", "options": ["1", "2", "3"], "correct": 0}
+    two = {"text": "x", "options": ["1", "2"], "correct": 0}
+    open_ = {"text": "x", "options": [], "correct": None}
+    assert layout_fits(layout, "a", False, [two, three])
+    assert layout_fits(layout, "a", False, [two, three, two])
+    assert not layout_fits(layout, "a", False, [three])
+    assert not layout_fits(layout, "a", False, [three, two])
+    assert not layout_fits(layout, "a", True, [two, three])
+    # Esercizio aperto: niente caselle, conta soltanto che la variante usata esista.
+    assert layout_fits(layout, "b", False, [open_, open_, open_])
+    assert not layout_fits(layout, "b", True, [three])
+    assert layout_fits(layout, "c", True, [])

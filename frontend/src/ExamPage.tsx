@@ -155,7 +155,8 @@ function AddExercisesDialog({ exam, onAdded, onClose }: { exam: Exam; onAdded: (
   </Dialog>;
 }
 
-function VersionsDialog({ item, locked, generated, onChange, onClose }: { item: ExamExercise; locked: boolean; generated: boolean; onChange: (exam: Exam) => void; onClose: () => void }) {
+function VersionsDialog({ item, examVariants, onChange, onClose }: { item: ExamExercise; examVariants: ExamVariant[]; onChange: (exam: Exam) => void; onClose: () => void }) {
+  const locked = examVariants.some(variant => variant.inUse);
   const [revisions, setRevisions] = useState<ExerciseRevision[] | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
@@ -168,8 +169,9 @@ function VersionsDialog({ item, locked, generated, onChange, onClose }: { item: 
     return () => { active = false; };
   }, [item.id]);
   async function choose(revision: ExerciseRevision) {
-    if (locked && !window.confirm(LOCKED_CONFIRM)) return;
-    if (generated && !window.confirm(RELEASE_CONFIRM)) return;
+    const check = reviewRevision(examVariants, item, revision.kind, revision.variants);
+    if (check === false) return;
+    if (check) { setError(check); return; }
     setPending(true); setError('');
     try {
       onChange(await mutateExam(operations.updateExamExercise, { input: { id: item.id, revisionId: revision.id } }, 'updateExamExercise'));
@@ -195,20 +197,50 @@ function confirmRelease(exam: Exam, change = 'La modifica') {
     + 'tutte in bozza: andranno generate di nuovo e i fogli già stampati non saranno più validi. Continuare?');
 }
 
-const RELEASE_CONFIRM = 'Il compito ha varianti in bozza: se cambiano il tipo, il numero di varianti o il numero di risposte, vengono eliminate '
-  + 'e andranno generate di nuovo. Continuare?';
+/** Varianti del compito per cui l'esercizio, passando a questo tipo e a queste varianti, non va più bene:
+ * cambia il tipo, oppure la variante che usano non c'è più o ha un altro numero di risposte (layout_fits nel backend). */
+function brokenVariants(examVariants: ExamVariant[], item: ExamExercise, kind: ExerciseKind, variants: { options: string[] }[]) {
+  return examVariants.filter(variant => variant.layout.some(entry => entry.exerciseId === item.id
+    && (kind !== item.kind || entry.variant >= variants.length || variants[entry.variant].options.length !== entry.options.length)));
+}
+
+/** Controllo prima di cambiare la versione di un esercizio del compito: un messaggio d'errore se la modifica non va
+ * bene per varianti con elaborati, false se l'utente annulla, null per procedere. Si avvisa soltanto se qualcosa cambia davvero. */
+function reviewRevision(examVariants: ExamVariant[], item: ExamExercise, kind: ExerciseKind, variants: { options: string[] }[]): string | false | null {
+  const broken = brokenVariants(examVariants, item, kind, variants);
+  if (broken.some(variant => variant.inUse)) return 'La modifica non va bene per le varianti del compito con elaborati: si possono cambiare testi e risposta giusta '
+    + 'e aggiungere varianti in fondo, ma non cambiare il tipo, togliere varianti usate dai fogli o cambiarne il numero di risposte.';
+  if (broken.length) {
+    const printed = broken.some(variant => variant.printedAt);
+    const codes = broken.map(variant => variant.code).filter(code => code !== null);
+    const which = broken.length === 1 && broken[0].code === null ? 'la variante unica senza codice'
+      : `${broken.length === 1 ? 'la variante' : `le ${broken.length} varianti`} in bozza ${codes.length <= 10 ? codes.join(', ') : `${codes.slice(0, 10).join(', ')}…`}`;
+    if (!window.confirm(`La modifica elimina ${which}, per cui l'esercizio cambia tipo, perde la variante usata o il suo numero di risposte`
+      + `${printed ? ': i fogli già stampati non saranno più validi' : ''}. Continuare?`)) return false;
+  }
+  if (examVariants.some(variant => variant.inUse) && !window.confirm(LOCKED_CONFIRM)) return false;
+  return null;
+}
 
 /** Avviso per le modifiche agli esercizi di un compito con varianti in uso. */
 function LockedWarning() {
   return <div role="note" className="locked-note">
-    <p><strong>Il compito ha varianti in uso, cioè con elaborati.</strong> Si possono cambiare testi, risposte, risposta giusta e soluzioni,
-      ma non il tipo, il numero di varianti o il numero di risposte: le varianti conservano variante dell'esercizio e ordine delle risposte.</p>
+    <p><strong>Il compito ha varianti in uso, cioè con elaborati.</strong> Si possono cambiare testi, risposte, risposta giusta e soluzioni
+      e aggiungere varianti in fondo, ma non cambiare il tipo, togliere le varianti usate dai fogli o cambiarne il numero di risposte:
+      le varianti del compito conservano variante dell'esercizio e ordine delle risposte.</p>
     <p>Chiave, punteggi delle scansioni e risposte del link pubblico seguono la nuova versione. I fogli già stampati o consegnati,
       compreso quello con il codice QR, restano come sono: ristampando, i fogli nuovi saranno diversi.</p>
   </div>;
 }
 
-function ReviseDialog({ item, locked, generated, onChange, onClose }: { item: ExamExercise; locked: boolean; generated: boolean; onChange: (exam: Exam) => void; onClose: () => void }) {
+function ReviseDialog({ item, examVariants, onChange, onClose }: { item: ExamExercise; examVariants: ExamVariant[]; onChange: (exam: Exam) => void; onClose: () => void }) {
+  const locked = examVariants.some(variant => variant.inUse);
+  // Varianti dell'esercizio usate da varianti del compito con elaborati: risposte bloccate e non eliminabili.
+  const used = new Set(examVariants.filter(variant => variant.inUse).flatMap(variant => variant.layout)
+    .filter(entry => entry.exerciseId === item.id).map(entry => entry.variant));
+  // Con varianti generate le varianti dell'esercizio contano per posizione: si aggiungono e si tolgono soltanto in fondo.
+  const positional = examVariants.length > 0;
+  const original = item.variants.length;
   const [title, setTitle] = useState(item.title);
   const [points, setPoints] = useState(item.points ?? '');
   const [variants, setVariants] = useState<ExerciseVariant[]>(item.variants.map(({ text, options, correct, solution }) => ({ text, options: [...options], correct, solution })));
@@ -225,8 +257,9 @@ function ReviseDialog({ item, locked, generated, onChange, onClose }: { item: Ex
   function change(next: ExerciseVariant[], field = 'variants') { setVariants(next); edited(field); }
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (locked && !window.confirm(LOCKED_CONFIRM)) return;
-    if (generated && !window.confirm(RELEASE_CONFIRM)) return;
+    const check = reviewRevision(examVariants, item, kind, variants);
+    if (check === false) return;
+    if (check) { setError(check); return; }
     setPending(true); setError(''); setErrors({});
     try {
       const data = await graphql<{ reviseExamExercise: ExamMutation }>(operations.reviseExamExercise, { input: { id: item.id, title, variants, kind, points: kind === 'OPEN' ? points : null } });
@@ -254,19 +287,22 @@ function ReviseDialog({ item, locked, generated, onChange, onClose }: { item: Ex
           <KindSelect kind={kind} variants={variants} disabled={locked} onChange={(next, converted) => { setKind(next); setVariants(converted); if (next === 'CHOICE') setPoints(''); edited('variants'); }} />
           {kind === 'OPEN' && <label>Punteggio massimo<input value={points} onChange={event => { setPoints(event.target.value); edited('points'); }} inputMode="decimal" /></label>}
         </div>
-        {variants.map((variant, index) => <Editor key={index} variant={variant} index={index} count={variants.length} errors={errors} locked={locked}
+        {positional && <p className="hint">Il compito ha varianti generate, che indicano le varianti dell'esercizio per posizione: le nuove varianti si aggiungono in fondo e si può eliminare soltanto l'ultima.</p>}
+        {variants.map((variant, index) => <Editor key={index} variant={variant} index={index} count={variants.length} errors={errors} locked={used.has(index)}
+          removable={!used.has(index) && (!positional || index >= original || index === variants.length - 1)}
           onChange={next => change(variants.map((entry, current) => current === index ? next : entry), `variants.${index}`)}
-          onDuplicate={() => change([...variants.slice(0, index + 1), { ...variant, options: [...variant.options] }, ...variants.slice(index + 1)])}
+          onDuplicate={() => { const copy = { ...variant, options: [...variant.options] };
+            change(positional ? [...variants, copy] : [...variants.slice(0, index + 1), copy, ...variants.slice(index + 1)]); }}
           onRemove={() => change(variants.filter((_, current) => current !== index))} />)}
-        {!locked && <button type="button" className="secondary" onClick={() => change([...variants, emptyVariant(kind)])}>+ Variante</button>}
+        <button type="button" className="secondary" onClick={() => change([...variants, emptyVariant(kind)])}>+ Variante</button>
         <div className="dialog-actions"><button type="button" className="secondary" onClick={onClose}>Annulla</button><button>Salva per questo compito</button></div>
       </fieldset>
     </form>
   </Dialog>;
 }
 
-function ExerciseItem({ item, courseId, index, count, locked, generated, busy, onAction, onExam }: {
-  item: ExamExercise; courseId: string; index: number; count: number; locked: boolean; generated: boolean; busy: boolean;
+function ExerciseItem({ item, courseId, index, count, locked, examVariants, busy, onAction, onExam }: {
+  item: ExamExercise; courseId: string; index: number; count: number; locked: boolean; examVariants: ExamVariant[]; busy: boolean;
   onAction: (action: 'up' | 'down' | 'remove' | 'fixed') => void; onExam: (exam: Exam) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -299,8 +335,8 @@ function ExerciseItem({ item, courseId, index, count, locked, generated, busy, o
       <Preview variant={variant} onIssues={() => {}} />
       {variant.solution && <><h3>Soluzione</h3><Preview variant={{ text: variant.solution, options: [], correct: null, solution: null }} onIssues={() => {}} /></>}
     </div>)}</div>}
-    {dialog === 'versions' && <VersionsDialog item={item} locked={locked} generated={generated} onChange={onExam} onClose={() => setDialog('')} />}
-    {dialog === 'revise' && <ReviseDialog item={item} locked={locked} generated={generated} onChange={onExam} onClose={() => setDialog('')} />}
+    {dialog === 'versions' && <VersionsDialog item={item} examVariants={examVariants} onChange={onExam} onClose={() => setDialog('')} />}
+    {dialog === 'revise' && <ReviseDialog item={item} examVariants={examVariants} onChange={onExam} onClose={() => setDialog('')} />}
   </li>;
 }
 
@@ -334,14 +370,14 @@ function ExercisesSection({ exam, onChange }: { exam: Exam; onChange: (exam: Exa
   return <section className="exam-section">
     <div className="section-heading"><h2>Esercizi</h2>
       <button type="button" disabled={locked || busy} onClick={() => { if (confirmRelease(exam, 'Aggiungere esercizi')) setAdding(true); }}>+ Aggiungi dall'archivio</button></div>
-    {locked && <p className="locked-note">Il compito ha varianti in uso, cioè con elaborati: gli esercizi non si aggiungono, tolgono o riordinano. Con «Ritocca» e «Versioni» si possono ancora correggere testi e risposte.</p>}
+    {locked && <p className="locked-note">Il compito ha varianti in uso, cioè con elaborati: gli esercizi non si aggiungono, tolgono o riordinano. Con «Ritocca» e «Versioni» si possono ancora correggere testi e risposte e aggiungere varianti.</p>}
     {generated && <p className="hint">Il compito ha varianti in bozza: aggiungendo, togliendo o riordinando gli esercizi vengono eliminate.</p>}
     {error && <p role="alert" className="error">{error}</p>}
     {!exam.exercises.length
       ? <p className="muted-text">Nessun esercizio. Aggiungili dall'archivio: il compito usa la versione attuale di ciascuno, che non cambia se poi modifichi l'archivio.</p>
       : <>
         <ol className="exam-exercises">{exam.exercises.map((item, index) => <ExerciseItem key={item.id} item={item} courseId={exam.courseId} index={index} count={exam.exercises.length}
-          locked={locked} generated={generated} busy={busy} onAction={action => void act(item, index, action)} onExam={onChange} />)}</ol>
+          locked={locked} examVariants={exam.variants} busy={busy} onAction={action => void act(item, index, action)} onExam={onChange} />)}</ol>
         <p className="hint">Nei fogli l'ordine degli esercizi a risposta multipla e delle loro risposte viene permutato per ogni variante; gli esercizi a risposta aperta seguono in quest'ordine, che è quello di riferimento.</p>
       </>}
     {adding && <AddExercisesDialog exam={exam} onAdded={onChange} onClose={() => setAdding(false)} />}
