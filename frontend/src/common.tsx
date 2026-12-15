@@ -6,6 +6,8 @@ export const courseHref = (courseId: string) => `#/corsi/${encodeURIComponent(co
 export const examHref = (courseId: string, examId: string) => `${courseHref(courseId)}/compiti/${encodeURIComponent(examId)}`;
 export const scanHref = (courseId: string, examId: string, scanId: string) => `${examHref(courseId, examId)}/scansioni/${encodeURIComponent(scanId)}`;
 export const tableHref = (courseId: string, tableId: string) => `${courseHref(courseId)}/tabelle/${encodeURIComponent(tableId)}`;
+/** Tabella condivisa con l'utente, che non è docente del corso. */
+export const sharedTableHref = (tableId: string) => `#/condivise/${encodeURIComponent(tableId)}`;
 
 export function useList<T>(query: string, field: string, parent: string | null, revision: number) {
   const key = JSON.stringify([query, parent, revision]);

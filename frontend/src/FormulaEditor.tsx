@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { graphql, operations } from './api';
 import type { ColumnKind, Formula, FormulaFunction, FormulaPreview, FormulaValueType, StudentRow, TableColumn } from './api';
 import { message } from './common';
+import { studentName } from './columns';
 
 /** Albero della formula nell'editor: a differenza di quello salvato ammette caselle vuote. */
 export type FormulaTree =
@@ -302,7 +303,7 @@ export default function FormulaEditor({ tableId, columnId, columns, rows, tree, 
     {preview?.error && <p role="alert" className="error">{preview.error}</p>}
     {complete && sample.length > 0 && !preview?.error && <table className="formula-preview">
       <thead><tr><th>Studente</th><th>Risultato</th></tr></thead>
-      <tbody>{sample.map(row => <tr key={row.id}><td>{`${row.lastName} ${row.firstName}`.trim() || row.matricola || 'Senza nome'}</td>
+      <tbody>{sample.map(row => <tr key={row.id}><td>{studentName(row) || row.matricola || 'Senza nome'}</td>
         <td>{values.has(row.id) ? (values.get(row.id) ?? <span className="muted">vuoto</span>) : '…'}</td></tr>)}</tbody>
     </table>}
   </div>;

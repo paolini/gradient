@@ -88,13 +88,16 @@ export function TeachersSection({ course }: { course: Course }) {
   </section>;
 }
 
-function CreatedInvitation({ link, onClose }: { link: string; onClose: () => void }) {
+const TEACHER_INVITATION = "Manda questo link al collega: aprendolo dopo aver fatto l'accesso con l'account che vuole usare, Google o UniPi, diventerà docente del corso.";
+
+/** Link di invito appena creato, con il pulsante per copiarlo; text spiega a cosa serve. */
+export function CreatedInvitation({ link, text = TEACHER_INVITATION, onClose }: { link: string; text?: string; onClose: () => void }) {
   const [copied, setCopied] = useState(false);
   async function copy() {
     try { await navigator.clipboard.writeText(link); setCopied(true); } catch { setCopied(false); }
   }
   return <>
-    <p>Manda questo link al collega: aprendolo dopo aver fatto l'accesso con l'account che vuole usare, Google o UniPi, diventerà docente del corso. Il link vale una sola volta e scade fra 7 giorni; copialo ora, perché non verrà più mostrato.</p>
+    <p>{text} Il link vale una sola volta e scade fra 7 giorni; copialo ora, perché non verrà più mostrato.</p>
     <div className="token-secret">
       <input readOnly value={link} aria-label="Link di invito" onFocus={event => event.target.select()} />
       <button type="button" className="secondary" onClick={copy}>{copied ? 'Copiato' : 'Copia'}</button>

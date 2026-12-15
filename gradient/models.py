@@ -182,6 +182,47 @@ class TableView(Base):
     last_used: Mapped[datetime] = mapped_column(DateTime().with_variant(DATETIME(fsp=6), "mysql", "mariadb"))
 
 
+class TableShare(Base):
+    """Condivisione di una tabella con utenti che non sono docenti del corso: ciascuno vede
+    soltanto le colonne elencate e ne modifica le celle soltanto se sono in scrittura. Una
+    tabella può avere più condivisioni; un utente presente in più d'una ha l'unione dei permessi."""
+    __tablename__ = "table_shares"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    table_id: Mapped[str] = mapped_column(ForeignKey("course_tables.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class TableShareMember(Base):
+    __tablename__ = "table_share_members"
+
+    share_id: Mapped[str] = mapped_column(ForeignKey("table_shares.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class TableShareColumn(Base):
+    """Colonna visibile nella condivisione; write consente di modificarne le celle."""
+    __tablename__ = "table_share_columns"
+
+    share_id: Mapped[str] = mapped_column(ForeignKey("table_shares.id", ondelete="CASCADE"), primary_key=True)
+    column_id: Mapped[str] = mapped_column(ForeignKey("table_columns.id", ondelete="CASCADE"), primary_key=True, index=True)
+    write: Mapped[bool] = mapped_column(Boolean)
+
+
+class TableShareInvitation(Base):
+    """Invito monouso a entrare in una condivisione; si conserva soltanto l'hash del segreto."""
+    __tablename__ = "table_share_invitations"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    share_id: Mapped[str] = mapped_column(ForeignKey("table_shares.id", ondelete="CASCADE"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_by: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+
+
 class Revision(Base):
     """Contenuto immutabile di un esercizio. Modificare un esercizio crea una revisione figlia:
     le revisioni formano alberi tramite parent_id e non vengono mai modificate né eliminate."""

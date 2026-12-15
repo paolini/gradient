@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import type { StudentRow, TableColumn } from './api';
-import { belowThreshold, editText, findCell, gradeColor, groupEdges, headerRows } from './columns';
+import { belowThreshold, editText, findCell, gradeColor, groupEdges, headerRows, studentName } from './columns';
 
 type Position = { row: number; column: number };
 type CellState = { status: 'saving' | 'error'; draft: string; message?: string };
@@ -123,7 +123,7 @@ export default function Grid({ columns, rows, header, footer, onCommit, selected
     const row = rows[current.row];
     const column = columns[current.column];
     if (!row || !column) return;
-    if (column.formula) return; // calcolata: si modifica la formula, non le celle
+    if (column.access !== 'WRITE') return; // calcolata o condivisa in sola lettura
     const state = states[key(row.id, column.id)];
     editingRef.current = true;
     setEditing({ draft: initial ?? (state?.status === 'error' ? state.draft : editText(row, column)) });
@@ -188,7 +188,7 @@ export default function Grid({ columns, rows, header, footer, onCommit, selected
     if (event.key === 'Home') { event.preventDefault(); move(0, -current.column); return; }
     if (event.key === 'End') { event.preventDefault(); move(0, columnCount - 1 - current.column); return; }
     if (event.key === 'Enter' || event.key === 'F2') { event.preventDefault(); startEdit(); return; }
-    if (event.key === 'Delete' || event.key === 'Backspace') { event.preventDefault(); if (!columns[current.column]?.formula) void commit(current, ''); return; }
+    if (event.key === 'Delete' || event.key === 'Backspace') { event.preventDefault(); if (columns[current.column]?.access === 'WRITE') void commit(current, ''); return; }
     if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) { event.preventDefault(); startEdit(event.key); }
   }
 
@@ -211,7 +211,7 @@ export default function Grid({ columns, rows, header, footer, onCommit, selected
         {rows.map((row, rowIndex) => <tr key={row.id} className={selected.has(row.id) ? 'selected' : undefined}>
           <td className="row-head">
             <label title="Seleziona la riga (Maiusc+clic per un intervallo)">
-              <input type="checkbox" tabIndex={-1} checked={selected.has(row.id)} aria-label={`Seleziona ${row.lastName} ${row.firstName}`.trim()}
+              <input type="checkbox" tabIndex={-1} checked={selected.has(row.id)} aria-label={`Seleziona ${studentName(row)}`.trim()}
                 onMouseDown={event => event.preventDefault()}
                 onClick={event => { if (event.shiftKey) selectRange(rowIndex); else toggleRow(rowIndex); }}
                 onChange={() => undefined} />
@@ -224,7 +224,8 @@ export default function Grid({ columns, rows, header, footer, onCommit, selected
           const classes = [`kind-${column.kind.toLowerCase()}`];
           const edge = edges(columnIndex, 1, 1);
           if (edge) classes.push(edge);
-          if (column.formula) classes.push('computed');
+          if (column.computed) classes.push('computed');
+          else if (column.access !== 'WRITE') classes.push('read-only');
           if (isActive) classes.push('active');
           if (state) classes.push(state.status);
           const colored = column.kind === 'GRADE' && !uncolored?.includes(column.id);
@@ -233,11 +234,12 @@ export default function Grid({ columns, rows, header, footer, onCommit, selected
           if (column.kind === 'GRADE' && !colored && belowThreshold(findCell(row, column), column)) classes.push('below');
           return <td key={column.id} data-cell={`${rowIndex}:${columnIndex}`} tabIndex={isActive ? 0 : -1} className={classes.join(' ')}
             style={background ? { background } : undefined}
-            title={state?.status === 'error' ? state.message : column.formula ? 'Colonna calcolata: si modifica la formula, dal menu della colonna' : undefined}
+            title={state?.status === 'error' ? state.message : column.formula ? 'Colonna calcolata: si modifica la formula, dal menu della colonna'
+              : column.computed ? 'Colonna calcolata' : column.access !== 'WRITE' ? 'Colonna in sola lettura' : undefined}
             onClick={() => { if (!isActive) setActive({ row: rowIndex, column: columnIndex }); }}
             onDoubleClick={() => { setActive({ row: rowIndex, column: columnIndex }); startEdit(); }}>
             {isActive && editing
-              ? <input ref={inputRef} className="cell-editor" value={editing.draft} aria-label={`${column.name}, ${row.lastName} ${row.firstName}`}
+              ? <input ref={inputRef} className="cell-editor" value={editing.draft} aria-label={`${column.name}, ${studentName(row)}`}
                   onChange={event => setEditing({ draft: event.target.value })} onKeyDown={onEditorKey} onBlur={() => finishEdit(0, 0, false)} />
               : state ? state.draft : display(row, column)}
           </td>;

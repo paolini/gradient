@@ -3,7 +3,8 @@ export type CourseTeacher = { userId: string; name: string; email: string; provi
 export type CourseInvitation = { id: string; createdAt: string; expiresAt: string; createdBy: string | null };
 export type CourseTable = { id: string; courseId: string; name: string; date: string | null; location: string | null };
 export type Cell = { columnId: string; display: string; flag: boolean | null; gradeBase: string | null; gradeModifier: string; text: string | null };
-export type StudentRow = { id: string; tableId: string; matricola: string | null; firstName: string; lastName: string; email: string | null; dsa: boolean; dis: boolean; cells: Cell[] };
+/** Per chi riceve una condivisione i campi anagrafici delle colonne non condivise sono null. */
+export type StudentRow = { id: string; tableId: string; matricola: string | null; firstName: string | null; lastName: string | null; email: string | null; dsa: boolean | null; dis: boolean | null; cells: Cell[] };
 export type ColumnKind = 'MATRICOLA' | 'LAST_NAME' | 'FIRST_NAME' | 'EMAIL' | 'DSA' | 'DIS' | 'FLAG' | 'GRADE' | 'NUMBER' | 'TEXT' | 'CODE';
 export type GradeScale = { maximum: string | null; allowAboveMaximum: boolean; allowNegative: boolean; passThreshold: string | null; modifiers: string[] };
 export type FormulaNode = { column: string | null; number: string | null; boolean: boolean | null; text: string | null; function: string | null; args: number[] };
@@ -14,7 +15,11 @@ export type FormulaFunction = {
   argTypes: FormulaValueType[]; resultType: FormulaValueType;
 };
 export type FormulaPreview = { values: { rowId: string; display: string | null }[]; error: string | null; matchCount: number | null };
-export type TableColumn = { id: string; tableId: string; kind: ColumnKind; name: string; grade: GradeScale | null; formula: Formula | null };
+/** formula: soltanto per i docenti; computed: colonna calcolata; access: WRITE se l'utente può modificarne le celle. */
+export type TableColumn = { id: string; tableId: string; kind: ColumnKind; name: string; grade: GradeScale | null; formula: Formula | null; computed: boolean; access: 'READ' | 'WRITE' };
+export type ShareMember = { userId: string; name: string; email: string; since: string };
+export type TableShare = { id: string; tableId: string; name: string; readColumns: string[]; writeColumns: string[]; members: ShareMember[]; invitations: CourseInvitation[] };
+export type SharedTable = { table: CourseTable; course: Course };
 export type RowSort = { columnId: string; descending: boolean };
 export type ExerciseKind = 'CHOICE' | 'OPEN';
 export type ExamTemplate = 'A4' | 'A3';
@@ -82,7 +87,9 @@ export async function graphql<T>(query: string, variables: Record<string, unknow
 }
 
 const ROW = 'id tableId matricola firstName lastName email dsa dis cells { columnId display flag gradeBase gradeModifier text }';
-const COLUMN = 'id tableId kind name grade { maximum allowAboveMaximum allowNegative passThreshold modifiers } formula { root nodes { column number boolean text function args } }';
+const COLUMN = 'id tableId kind name grade { maximum allowAboveMaximum allowNegative passThreshold modifiers } formula { root nodes { column number boolean text function args } } computed access';
+const SHARE = 'id tableId name readColumns writeColumns members { userId name email since } invitations { id createdAt expiresAt createdBy }';
+const SHARED_TABLE = 'table { id courseId name date location } course { id name academicYear degreeProgram }';
 const VIEW = 'id name active columnOrder hiddenColumns uncoloredColumns rowSort { columnId descending } filter { root nodes { column number boolean text function args } } matchingRows';
 const API_TOKEN = 'id name readOnly createdAt expiresAt lastUsedAt';
 const SCAN = 'id examId filename status tableId pagesTotal pagesDone error createdAt sheetCount reviewCount errorCount';
@@ -107,6 +114,17 @@ export const operations = {
   acceptCourseInvitation: 'mutation AcceptCourseInvitation($token: String!) { acceptCourseInvitation(token: $token) { course { id } errors { field code message } } }',
   leaveCourse: 'mutation LeaveCourse($courseId: ID!) { leaveCourse(courseId: $courseId) { course { id } errors { field code message } } }',
   deleteCourse: 'mutation DeleteCourse($id: ID!) { deleteCourse(id: $id) { course { id } errors { field code message } } }',
+  sharedTables: `query SharedTables { sharedTables { ${SHARED_TABLE} } }`,
+  tableShares: `query TableShares($tableId: ID!) { tableShares(tableId: $tableId) { ${SHARE} } }`,
+  createTableShare: `mutation CreateTableShare($tableId: ID!, $input: TableShareInput!) { createTableShare(tableId: $tableId, input: $input) { share { ${SHARE} } errors { field code message } } }`,
+  updateTableShare: `mutation UpdateTableShare($id: ID!, $input: TableShareInput!) { updateTableShare(id: $id, input: $input) { share { ${SHARE} } errors { field code message } } }`,
+  deleteTableShare: 'mutation DeleteTableShare($id: ID!) { deleteTableShare(id: $id) { id errors { field code message } } }',
+  createShareInvitation: 'mutation CreateShareInvitation($shareId: ID!) { createShareInvitation(shareId: $shareId) { token invitation { id } errors { field code message } } }',
+  revokeShareInvitation: 'mutation RevokeShareInvitation($id: ID!) { revokeShareInvitation(id: $id) { invitation { id } errors { field code message } } }',
+  removeShareMember: `mutation RemoveShareMember($shareId: ID!, $userId: ID!) { removeShareMember(shareId: $shareId, userId: $userId) { share { ${SHARE} } errors { field code message } } }`,
+  shareInvitationPreview: `query ShareInvitationPreview($token: String!) { shareInvitationPreview(token: $token) { table { ${SHARED_TABLE} } alreadyMember teacher } }`,
+  acceptShareInvitation: `mutation AcceptShareInvitation($token: String!) { acceptShareInvitation(token: $token) { table { ${SHARED_TABLE} } errors { field code message } } }`,
+  leaveSharedTable: `mutation LeaveSharedTable($tableId: ID!) { leaveSharedTable(tableId: $tableId) { table { table { id } } errors { field code message } } }`,
   deleteTable: 'mutation DeleteTable($id: ID!) { deleteTable(id: $id) { table { id } errors { field code message } } }',
   addStudent: `mutation AddStudent($input: AddStudentInput!) { addStudent(input: $input) { row { ${ROW} } errors { field code message } } }`,
   deleteStudents: 'mutation DeleteStudents($input: DeleteStudentsInput!) { deleteStudents(input: $input) { deletedIds errors { field code message } } }',

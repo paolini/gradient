@@ -71,6 +71,15 @@ type Cell {
   text: String
 }
 
+"""Accesso dell'utente alle celle di una colonna."""
+enum ColumnAccess {
+  """Soltanto lettura: colonna calcolata, oppure condivisa in lettura."""
+  READ
+
+  """Celle modificabili."""
+  WRITE
+}
+
 enum ColumnKind {
   MATRICOLA
   LAST_NAME
@@ -113,7 +122,7 @@ type Course {
 }
 
 """
-Invito monouso, non ancora usato né scaduto, a diventare docente del corso.
+Invito monouso, non ancora usato né scaduto, a diventare docente del corso o a entrare in una condivisione.
 """
 type CourseInvitation {
   id: ID!
@@ -335,6 +344,11 @@ input DeleteStudentsInput {
 
 type DeleteStudentsResult {
   deletedIds: [ID!]
+  errors: [FieldError!]!
+}
+
+type DeletedShareResult {
+  id: ID
   errors: [FieldError!]!
 }
 
@@ -902,6 +916,34 @@ type Mutation {
   """Rende la vista quella in uso per la sua tabella."""
   selectTableView(viewId: ID!): ViewResult!
   deleteTableView(viewId: ID!): ViewsResult!
+
+  """
+  Crea una condivisione della tabella, senza utenti: si aggiungono con gli inviti.
+  """
+  createTableShare(tableId: ID!, input: TableShareInput!): TableShareResult!
+
+  """Sostituisce nome e colonne della condivisione."""
+  updateTableShare(id: ID!, input: TableShareInput!): TableShareResult!
+
+  """Elimina la condivisione con i suoi utenti e inviti."""
+  deleteTableShare(id: ID!): DeletedShareResult!
+
+  """
+  Crea un invito monouso, valido 7 giorni, a entrare nella condivisione; il segreto è restituito una sola volta.
+  """
+  createShareInvitation(shareId: ID!): CreatedCourseInvitation!
+  revokeShareInvitation(id: ID!): CourseInvitationResult!
+
+  """Toglie un utente dalla condivisione."""
+  removeShareMember(shareId: ID!, userId: ID!): TableShareResult!
+
+  """
+  Entra nella condivisione dell'invito, che viene consumato; non per i docenti del corso.
+  """
+  acceptShareInvitation(token: String!): SharedTableResult!
+
+  """Esce da tutte le condivisioni della tabella."""
+  leaveSharedTable(tableId: ID!): SharedTableResult!
   createExam(input: CreateExamInput!): ExamResult!
 
   """
@@ -1026,6 +1068,17 @@ type Query {
   courseTables(courseId: ID!): [CourseTable!]!
   studentRows(tableId: ID!): [StudentRow!]!
   tableColumns(tableId: ID!): [TableColumn!]!
+
+  """Condivisioni della tabella; soltanto per i docenti del corso."""
+  tableShares(tableId: ID!): [TableShare!]!
+
+  """Tabelle condivise con l'utente, di corsi di cui non è docente."""
+  sharedTables: [SharedTable!]!
+
+  """
+  Tabella a cui invita il link di una condivisione, per mostrarla prima di accettare.
+  """
+  shareInvitationPreview(token: String!): ShareInvitationPreview!
 
   """
   Funzioni disponibili nelle colonne calcolate. Un valore vuoto rende vuoto il risultato di ogni funzione.
@@ -1462,6 +1515,36 @@ input SetCellsInput {
   value: String!
 }
 
+"""Tabella di un invito a una condivisione, mostrata prima di accettarlo."""
+type ShareInvitationPreview {
+  table: SharedTable!
+  alreadyMember: Boolean!
+
+  """
+  L'utente è docente del corso: vede già tutta la tabella e non può accettare.
+  """
+  teacher: Boolean!
+}
+
+"""Utente di una condivisione."""
+type ShareMember {
+  userId: ID!
+  name: String!
+  email: String!
+  since: DateTime!
+}
+
+"""Tabella condivisa con l'utente, con il suo corso."""
+type SharedTable {
+  table: CourseTable!
+  course: Course!
+}
+
+type SharedTableResult {
+  table: SharedTable
+  errors: [FieldError!]!
+}
+
 input StudentChoiceInput {
   """Studente della tabella del compito; null per nessuno."""
   rowId: ID = null
@@ -1490,15 +1573,18 @@ type StudentResult {
   errors: [FieldError!]!
 }
 
+"""
+Riga di uno studente. Per chi riceve una condivisione i campi anagrafici delle colonne non condivise sono null, e le celle sono soltanto quelle delle colonne condivise.
+"""
 type StudentRow {
   id: ID!
   tableId: ID!
   matricola: String
-  firstName: String!
-  lastName: String!
+  firstName: String
+  lastName: String
   email: String
-  dsa: Boolean!
-  dis: Boolean!
+  dsa: Boolean
+  dis: Boolean
   cells: [Cell!]!
 }
 
@@ -1507,6 +1593,9 @@ type StudentsResult {
   errors: [FieldError!]!
 }
 
+"""
+Colonna della tabella. Chi riceve una condivisione vede soltanto le colonne condivise.
+"""
 type TableColumn {
   id: ID!
   tableId: ID!
@@ -1515,13 +1604,56 @@ type TableColumn {
   grade: GradeScale
 
   """
-  Albero di valutazione delle colonne calcolate, in sola lettura nella griglia.
+  Albero di valutazione delle colonne calcolate, in sola lettura nella griglia; soltanto per i docenti del corso.
   """
   formula: Formula
+
+  """Colonna calcolata: le celle derivano dalla formula."""
+  computed: Boolean!
+
+  """Accesso dell'utente alle celle della colonna."""
+  access: ColumnAccess!
 }
 
 type TableResult {
   table: CourseTable
+  errors: [FieldError!]!
+}
+
+"""
+Condivisione di una tabella con utenti che non sono docenti del corso: vedono soltanto le colonne elencate e modificano soltanto le celle di quelle in scrittura.
+"""
+type TableShare {
+  id: ID!
+  tableId: ID!
+  name: String!
+
+  """Colonne soltanto in lettura."""
+  readColumns: [ID!]!
+
+  """Colonne in scrittura, che sono anche leggibili."""
+  writeColumns: [ID!]!
+  members: [ShareMember!]!
+
+  """Inviti in attesa."""
+  invitations: [CourseInvitation!]!
+}
+
+input TableShareInput {
+  """
+  Facoltativo: alla creazione senza nome se ne usa uno generico, nella modifica resta quello attuale.
+  """
+  name: String = null
+
+  """Colonne soltanto in lettura."""
+  readColumns: [ID!]! = []
+
+  """Colonne in scrittura; non anagrafiche né calcolate."""
+  writeColumns: [ID!]! = []
+}
+
+type TableShareResult {
+  share: TableShare
   errors: [FieldError!]!
 }
 
