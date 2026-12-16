@@ -68,4 +68,4 @@ Facoltativo: il riconoscimento della scrittura a mano, che abbina i fogli dei co
 
 ## Licenza
 
-Gradient è software libero, distribuito secondo la GNU Affero General Public License, versione 3 o successiva: vedere [LICENSE](LICENSE).
+Gradient è software libero, distribuito secondo la GNU Affero General Public License, versione 3 o successiva: vedere [LICENSE](LICENSE). Il menu utente dell'interfaccia ha un link «Codice sorgente (AGPL)» al repository su Codeberg: un'istanza che esegue una versione modificata deve far puntare quel link al proprio codice.
