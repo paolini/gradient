@@ -229,6 +229,8 @@ td.token-actions { text-align: right; }
 .course-section { margin-top: 20px; }
 .section-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
 .section-heading h2 { margin: 0; }
+.section-heading.subsection { margin-top: 22px; margin-bottom: 10px; }
+.section-heading h3 { margin: 0; }
 .exam-layout { display: flex; flex-direction: column; gap: 20px; }
 .points-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .points-row label { margin-bottom: 0; }

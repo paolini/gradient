@@ -183,3 +183,45 @@ def test_layout_fits():
     assert layout_fits(layout, "b", False, [open_, open_, open_])
     assert not layout_fits(layout, "b", True, [three])
     assert layout_fits(layout, "c", True, [])
+
+
+def test_solutions_and_practice_documents():
+    """Soluzioni: tutte le varianti, risposte nell'ordine scritto con la giusta segnata e soluzioni degli aperti.
+    Per esercitarsi: niente soluzioni né risposta segnata, risposte mescolate sempre allo stesso modo."""
+    import json
+    import pypdfium2
+    from gradient.exams import SolutionExercise, solutions_document
+    from gradient.typst_render import SOLUTIONS_TEMPLATE, render_exam_pdf
+    options = [f"risposta {n}" for n in range(8)]
+    exercises = [
+        SolutionExercise("a", "Somma", "choice", [{"text": "Prima", "options": options, "correct": 5}, {"text": "Seconda", "options": ["$x$", "$y$"], "correct": 1}], False),
+        SolutionExercise("f", "Fisso", "choice", [{"text": "Fisso", "options": options, "correct": 2}], True),
+        SolutionExercise("x", "Studio", "open", [{"text": "Aperto", "options": [], "correct": None, "solution": "$x = 2$"},
+                                                 {"text": "Senza", "options": [], "correct": None, "solution": " "}], False, "8"),
+    ]
+    data, files, labels = solutions_document("Analisi · 2026/27", "Scritto", "20.1.2027", exercises, "seme", ("2", "-0,5", "0"))
+    document = json.loads(data)
+    first, fixed, open_ = document["exercises"]
+    assert [variant["correct"] for variant in first["variants"]] == [5, 1] and fixed["variants"][0]["correct"] == 2
+    assert first["variants"][0]["options"] == [f"x1v1o{n}" for n in range(8)]
+    assert open_ == {"open": True, "points": "8 punti", "variants": [
+        {"text": "x3v1", "options": [], "correct": None, "solution": "x3v1s"}, {"text": "x3v2", "options": [], "correct": None, "solution": None}]}
+    assert document["points"] == ["2", "\u22120,5", "0"] and files["x3v1s"] == "$x = 2$" and labels["x3v1s"] == "esercizio «Studio», variante 1, soluzione"
+    pdf = render_exam_pdf(data, files, SOLUTIONS_TEMPLATE)[0]
+    text = "".join(page.get_textpage().get_text_range() for page in pypdfium2.PdfDocument(pdf))
+    assert "Soluzioni" in text and "Soluzione" in text and "8 punti" in text and "Somma" not in text
+
+    practice, files, _ = solutions_document("Analisi · 2026/27", "Scritto", "", exercises, "seme", ("2", "-0,5", "0"), practice=True)
+    document = json.loads(practice)
+    first, fixed, open_ = document["exercises"]
+    shuffled = first["variants"][0]["options"]
+    assert sorted(shuffled) == sorted(f"x1v1o{n}" for n in range(8)) and shuffled != sorted(shuffled)
+    assert fixed["variants"][0]["options"] == [f"x2v1o{n}" for n in range(8)]
+    assert all(variant["correct"] is None and variant["solution"] is None for item in document["exercises"] for variant in item["variants"])
+    assert "x3v1s" not in files
+    assert solutions_document("Analisi · 2026/27", "Scritto", "", exercises, "seme", ("2", "-0,5", "0"), practice=True)[0] == practice
+    pdf = render_exam_pdf(practice, files, SOLUTIONS_TEMPLATE)[0]
+    text = "".join(page.get_textpage().get_text_range() for page in pypdfium2.PdfDocument(pdf))
+    assert "Esercizi per esercitarsi" in text and "Soluzione" not in text
+    # Senza esercizi a risposta multipla lo schema di punteggio non compare.
+    assert json.loads(solutions_document("A", "B", "", exercises[2:], "seme", ("1", "0", "0"))[0])["points"] is None

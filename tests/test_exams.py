@@ -527,6 +527,36 @@ def open_exercise(client, title, points="8", solution="Si integra.", exercise_id
                                     "variants": [{"text": f"Testo di {title}", "solution": solution}]})["saveExercise"]
 
 
+def test_solutions_pdf(users):
+    """Soluzioni e versione per esercitarsi: per compiti misti, senza varianti e senza registrare stampe."""
+    import pypdfium2
+    client, owner, other = users
+    client.cookies.set(COOKIE, owner)
+    course_id = create_course(client)
+    exam_id = create_exam(client, course_id)["exam"]["id"]
+    url = f"/exams/{exam_id}/solutions"
+    assert client.get(url).json()["code"] == "NO_EXERCISES"
+    open_id = open_exercise(client, "Integrale", points="6")["exercise"]["id"]
+    add_exercises(client, exam_id, [save_exercise(client, "Limite", [variant("Primo limite", ["zero", "uno"], 0), variant("Secondo limite", ["due", "tre"], 1)]), open_id])
+
+    text = lambda response: "".join(page.get_textpage().get_text_range() for page in pypdfium2.PdfDocument(response.content))
+    response = client.get(url)
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"] == "application/pdf" and "soluzioni" in response.headers["content-disposition"]
+    solutions = text(response)
+    assert all(part in solutions for part in ("Primo scritto", "Soluzioni", "Variante 2", "Secondo limite", "6 punti", "Si integra."))
+    practice = client.get(url, params={"practice": "true"})
+    assert practice.status_code == 200 and "esercitazione" in practice.headers["content-disposition"]
+    assert "Esercizi per esercitarsi" in text(practice) and "Si integra." not in text(practice)
+    exam = gql(client, "query($id: ID!) { exam(id: $id) { variants { code } } }", id=exam_id)["exam"]
+    assert exam["variants"] == []
+
+    client.cookies.set(COOKIE, other)
+    assert client.get(url).status_code == 404
+    client.cookies.clear()
+    assert client.get(url).status_code == 401
+
+
 def set_template(client, exam_id, template):
     return gql(client, f"mutation($input: UpdateExamInput!) {{ updateExam(input: $input) {{ exam {{ {OPEN_EXAM} }} errors {{ field }} }} }}",
                input={"id": exam_id, "title": "Scritto aperto", "pointsCorrect": "1", "pointsWrong": "0", "pointsBlank": "0", "template": template})["updateExam"]

@@ -14,10 +14,10 @@ from fastapi.responses import JSONResponse, Response
 
 from gradient.auth import check_origin, require_user
 from gradient.cells import format_date, format_decimal
-from gradient.exams import OPEN, PrintSheet, answer_key, copy_of, open_print_document, print_document
+from gradient.exams import OPEN, PrintSheet, SolutionExercise, answer_key, copy_of, open_print_document, print_document, solutions_document
 from gradient.services import InputError, Store
 from gradient.answers_sheet import SheetOverflow, sheet_data
-from gradient.typst_render import ANSWERS_QR_TEMPLATE, EXAM_TEMPLATE, OPEN_TEMPLATE, TypstRenderError, render_document_pdf, render_exam_pdf
+from gradient.typst_render import ANSWERS_QR_TEMPLATE, EXAM_TEMPLATE, OPEN_TEMPLATE, SOLUTIONS_TEMPLATE, TypstRenderError, render_document_pdf, render_exam_pdf
 
 router = APIRouter()
 MAX_LISTED_CODES = 10
@@ -224,3 +224,27 @@ async def exam_answers_qr(exam_id: str, request: Request, user=Depends(require_u
     if len(pypdfium2.PdfDocument(pdf)) > 1:
         return problem("I codici sono troppi per stare in una pagina insieme al QR.", "SHEET_OVERFLOW")
     return pdf_response(pdf, data.exam.title + " risposte QR")
+
+
+@router.get("/exams/{exam_id}/solutions", include_in_schema=False)
+async def exam_solutions(exam_id: str, request: Request, practice: bool = False, user=Depends(require_user)):
+    """PDF A4 da distribuire agli studenti: tutti gli esercizi con tutte le varianti, con la risposta giusta
+    segnata e le soluzioni degli aperti; con practice, per esercitarsi, senza soluzioni e con le risposte
+    mescolate. Vale per ogni modello di stampa, non dipende dalle varianti e non registra stampe."""
+    loaded = await load(exam_id, request, user)
+    if isinstance(loaded, JSONResponse):
+        return loaded
+    _, course, data = loaded
+    if not data.exercises:
+        return problem("Il compito non ha esercizi.", "NO_EXERCISES")
+    exercises = [SolutionExercise(item.id, item.title, item.kind, item.variants, item.fixed_options,
+                                  format_decimal(item.points) if item.points is not None else None) for item in data.exercises]
+    document, files, labels = solutions_document(
+        f"{course.name} · {course.academic_year}", data.exam.title, format_date(data.exam.date) if data.exam.date else "", exercises,
+        seed=data.exam.id, practice=practice,
+        points=tuple(format_decimal(value) for value in (data.exam.points_correct, data.exam.points_wrong, data.exam.points_blank)))
+    try:
+        pdf, _, _ = await to_thread.run_sync(lambda: render_exam_pdf(document, files, SOLUTIONS_TEMPLATE))
+    except TypstRenderError as error:
+        return typst_problem(error, labels)
+    return pdf_response(pdf, data.exam.title + (" esercitazione" if practice else " soluzioni"))

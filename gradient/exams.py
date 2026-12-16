@@ -156,3 +156,63 @@ def open_print_document(course: str, title: str, date: str, header: str, exercis
         } for sheet in sheets],
     }
     return json.dumps(data, ensure_ascii=False), files, labels
+
+
+@dataclass
+class SolutionExercise:
+    """Esercizio del compito per la stampa delle soluzioni o per esercitarsi."""
+    id: str
+    title: str
+    kind: str
+    variants: list[dict]
+    fixed_options: bool
+    points: str | None = None  # già formattato, soltanto per gli esercizi aperti
+
+
+def solutions_document(course: str, title: str, date: str, exercises: list[SolutionExercise], seed: str,
+                       points: tuple[str, str, str] | None = None, practice: bool = False) -> tuple[str, dict[str, str], dict[str, str]]:
+    """data.json e frammenti Typst del modello delle soluzioni (gradient/exam_solutions.typ).
+
+    Tutti gli esercizi nell'ordine del compito, con tutte le varianti. Con le soluzioni le risposte sono
+    nell'ordine scritto e la giusta è segnata, con le soluzioni degli aperti se presenti; per esercitarsi
+    nessuna soluzione né risposta segnata, e le risposte mescolate (salvo ordine fisso) in modo
+    riproducibile a partire da seed, così due download danno lo stesso PDF. Niente codici né studenti."""
+    import json
+
+    rng = random.Random(seed)
+    files: dict[str, str] = {}
+    labels: dict[str, str] = {}
+    items = []
+    for number, exercise in enumerate(exercises, start=1):
+        variants = []
+        for index, variant in enumerate(exercise.variants):
+            base = f"x{number}v{index + 1}"
+            where = f"esercizio «{exercise.title}», variante {index + 1}"
+            files[base], labels[base] = variant["text"], f"{where}, testo"
+            entry: dict = {"text": base, "options": [], "correct": None, "solution": None}
+            if exercise.kind != OPEN:
+                order = list(range(len(variant["options"])))
+                if practice and not exercise.fixed_options:
+                    rng.shuffle(order)
+                for position in order:
+                    name = f"{base}o{position}"
+                    files[name], labels[name] = variant["options"][position], f"{where}, risposta {LETTERS[position]}"
+                    entry["options"].append(name)
+                if not practice and variant.get("correct") is not None:
+                    entry["correct"] = order.index(variant["correct"])
+            elif not practice and (variant.get("solution") or "").strip():
+                name = f"{base}s"
+                files[name], labels[name] = variant["solution"], f"{where}, soluzione"
+                entry["solution"] = name
+            variants.append(entry)
+        items.append({
+            "open": exercise.kind == OPEN,
+            "points": points_label(exercise.points) if exercise.kind == OPEN and exercise.points else "",
+            "variants": variants,
+        })
+    data = {
+        "course": course, "title": title, "date": date, "practice": practice,
+        "points": [value.replace("-", "\u2212") for value in points] if points and any(exercise.kind != OPEN for exercise in exercises) else None,
+        "exercises": items,
+    }
+    return json.dumps(data, ensure_ascii=False), files, labels
