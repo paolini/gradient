@@ -11,7 +11,16 @@ const codeLabel = (code: number | null) => code !== null ? `Codice ${code}, ` : 
 type Choice = { field: RecordColumn['field']; target: string; name: string };
 
 /** Registrazione dei risultati degli elaborati nella tabella del compito: colonne, anteprima e conferma. */
-export default function RecordPanel({ examId }: { examId: string }) {
+/** Testo del riepilogo di una registrazione riuscita. */
+export function recordSummaryText(summary: RecordSummary | null): string {
+  if (!summary) return 'Registrato nella tabella.';
+  return `Registrato nella tabella: ${summary.written} celle scritte${summary.overwritten ? ` (${summary.overwritten} sovrascritte)` : ''}`
+    + `${summary.addedStudents ? `, ${summary.addedStudents} studenti aggiunti` : ''}${summary.createdColumns ? `, ${summary.createdColumns} colonne create` : ''}`
+    + `${summary.kept ? `, ${summary.kept} valori diversi lasciati invariati` : ''}${summary.updatedStudents ? `, dati anagrafici aggiornati per ${summary.updatedStudents} studenti` : ''}.`;
+}
+
+/** `onRecorded` riceve il riepilogo di una registrazione riuscita: chi apre il pannello lo chiude e mostra il riepilogo. */
+export default function RecordPanel({ examId, onRecorded }: { examId: string; onRecorded: (summary: RecordSummary | null) => void }) {
   const [preview, setPreview] = useState<RecordPreview | null>(null);
   const [columns, setColumns] = useState<{ id: string; name: string; kind: ColumnKind; formula: { root: number } | null }[]>([]);
   const [choices, setChoices] = useState<Choice[] | null>(null);
@@ -21,7 +30,6 @@ export default function RecordPanel({ examId }: { examId: string }) {
   const [skipUpdates, setSkipUpdates] = useState<Set<string>>(new Set());
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
-  const [summary, setSummary] = useState<RecordSummary | null>(null);
 
   const input = (list: Choice[]) => list.filter(choice => choice.target !== NONE).map(choice => choice.target === CREATE
     ? { field: choice.field, newName: choice.name } : { field: choice.field, columnId: choice.target });
@@ -53,7 +61,7 @@ export default function RecordPanel({ examId }: { examId: string }) {
 
   async function record() {
     if (!choices) return;
-    setPending(true); setError(''); setSummary(null);
+    setPending(true); setError('');
     try {
       const newStudents = Object.entries(students).filter(([, student]) => student.include)
         .map(([submissionId, student]) => ({ submissionId, matricola: student.matricola || null, lastName: student.lastName, firstName: student.firstName }));
@@ -61,12 +69,7 @@ export default function RecordPanel({ examId }: { examId: string }) {
         { input: { examId, columns: input(choices), overwrite, newStudents,
           updateStudents: preview!.entries.filter(entry => entry.studentChanges.length && !skipUpdates.has(entry.submissionId)).map(entry => entry.submissionId) } });
       const result = requireSuccess(data.recordExamResults);
-      setSummary(result.summary);
-      setOverwrite(false);
-      const tableColumns = await graphql<{ tableColumns: { id: string; name: string; kind: ColumnKind; formula: { root: number } | null }[] }>(operations.recordColumns, { tableId: preview!.tableId });
-      setColumns(tableColumns.tableColumns);
-      setStudents({});
-      await load(null);
+      onRecorded(result.summary);
     } catch (failure) { setError(message(failure, 'Registrazione non riuscita.')); }
     finally { setPending(false); }
   }
@@ -86,9 +89,6 @@ export default function RecordPanel({ examId }: { examId: string }) {
   return <div className="record-panel">
     <p className="hint">Scegli in quali colonne della tabella registrare ogni dato e controlla l'anteprima: la tabella cambia soltanto con il pulsante «Registra nella tabella» in fondo.</p>
     {error && <p role="alert" className="error">{error}</p>}
-    {summary && <p role="status" className="notice">Registrato: {summary.written} celle scritte{summary.overwritten ? ` (${summary.overwritten} sovrascritte)` : ''}
-      {summary.addedStudents ? `, ${summary.addedStudents} studenti aggiunti` : ''}{summary.createdColumns ? `, ${summary.createdColumns} colonne create` : ''}
-      {summary.kept ? `, ${summary.kept} valori diversi lasciati invariati` : ''}{summary.updatedStudents ? `, dati anagrafici aggiornati per ${summary.updatedStudents} studenti` : ''}.</p>}
     <fieldset disabled={pending}>
       <table className="record-columns">
         <thead><tr><th>Dato</th><th>Colonna della tabella</th></tr></thead>

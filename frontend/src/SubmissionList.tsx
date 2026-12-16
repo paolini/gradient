@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import { graphql, mutateExam, operations, requireSuccess } from './api';
 import type { Exam, ExamMutation, ExamScan, ExamSubmission, ExamVariant, MutationResult, ScanSheet } from './api';
 import Dialog from './Dialog';
-import RecordPanel from './RecordPanel';
+import RecordPanel, { recordSummaryText } from './RecordPanel';
 import { message, scanHref } from './common';
 
 /* Elenco unico degli elaborati del compito, con i fogli scansionati che non ne hanno uno.
@@ -596,7 +596,7 @@ export default function SubmissionList({ exam, courseId, scanId, version = 0, on
           variant={variants.get(current.submission!.variantId)} reading={reading} onChange={onChange} onClose={() => { dirty.current = false; setOpen(null); }} />}
     </Dialog>}
     {recording && <Dialog large title="Registra nella tabella" onClose={() => setRecording(false)}>
-      <RecordPanel examId={exam.id} />
+      <RecordPanel examId={exam.id} onRecorded={summary => { setRecording(false); setNotice(recordSummaryText(summary)); }} />
     </Dialog>}
   </>;
 }
