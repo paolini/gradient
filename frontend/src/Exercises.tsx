@@ -255,7 +255,19 @@ export function RevisionList({ revisions, currentId, currentLabel, action, busy,
   })}</ol>;
 }
 
-function History({ exerciseId, currentId, currentLabel }: { exerciseId: string; currentId: string; currentLabel: string }) {
+/** Revisioni più recenti di quella attuale: le discendenti nell'elenco, dalla più recente. */
+function newerRevisions(revisions: ExerciseRevision[], currentId: string) {
+  const parents = new Map(revisions.map(revision => [revision.id, revision.parentId]));
+  const descends = (id: string) => {
+    for (let parent = parents.get(id); parent; parent = parents.get(parent)) if (parent === currentId) return true;
+    return false;
+  };
+  return revisions.filter(revision => descends(revision.id));
+}
+
+function History({ exerciseId, currentId, currentLabel, busy, onUse }: {
+  exerciseId: string; currentId: string; currentLabel: string; busy: boolean; onUse: (revision: ExerciseRevision) => void;
+}) {
   const [revisions, setRevisions] = useState<ExerciseRevision[] | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
@@ -266,11 +278,18 @@ function History({ exerciseId, currentId, currentLabel }: { exerciseId: string; 
     );
     return () => { active = false; };
   }, [exerciseId, currentId]);
+  const newer = revisions ? newerRevisions(revisions, currentId) : [];
   return <section className="exercise-history">
     <h2>Versioni</h2>
-    <p className="hint">Ogni salvataggio con modifiche crea una nuova versione; le precedenti restano disponibili ai compiti che le usano. Sono elencate anche le versioni ricavate nei tuoi compiti.</p>
+    <p className="hint">Ogni salvataggio con modifiche crea una nuova versione; le precedenti restano disponibili ai compiti che le usano. Sono elencate anche le versioni ricavate nei tuoi compiti: «Usa questa versione» le rende la versione {currentLabel}, senza cambiare i compiti.</p>
+    {newer.length > 0 && <div role="note" className="review-notes pending">
+      <p><strong>{newer.length === 1 ? 'C\'è una versione più recente' : `Ci sono ${newer.length} versioni più recenti`}</strong> di quella {currentLabel},
+        per esempio ritoccate in un compito: l'ultima è del {formatDateTime(newer[0].createdAt)}{newer[0].author ? `, di ${newer[0].author}` : ''}.</p>
+      <p><button type="button" className="small" disabled={busy} onClick={() => onUse(newer[0])}>Usa la più recente</button></p>
+    </div>}
     {error && <p role="alert" className="error">{error}</p>}
-    {revisions === null ? !error && <p role="status">Caricamento…</p> : <RevisionList revisions={revisions} currentId={currentId} currentLabel={currentLabel} />}
+    {revisions === null ? !error && <p role="status">Caricamento…</p>
+      : <RevisionList revisions={revisions} currentId={currentId} currentLabel={currentLabel} action="Usa questa versione" busy={busy} onAction={onUse} />}
   </section>;
 }
 
@@ -384,6 +403,23 @@ export function ExerciseEditor({ exerciseId, newKind = 'CHOICE', courseId = null
     finally { setPending(false); }
   }
 
+  async function useRevision(target: ExerciseRevision) {
+    if (!exerciseId) return;
+    if (dirty && !window.confirm('Ci sono modifiche non salvate, che andranno perse. Continuare?')) return;
+    setPending(true); setError(''); setErrors({}); setNotice('');
+    try {
+      const data = await graphql<{ setExerciseRevision: MutationResult<{ exercise: Exercise | null }> }>(operations.setExerciseRevision, { input: { id: exerciseId, revisionId: target.id } });
+      const result = requireSuccess(data.setExerciseRevision);
+      if (!result.exercise) throw new Error('Esercizio non restituito dal server.');
+      const exercise = result.exercise;
+      setLoaded(exercise); setTitle(exercise.title); setPoints(exercise.points ?? ''); setKind(exercise.kind);
+      setVariants(exercise.variants.map(({ text, options, correct, solution }) => ({ text, options, correct, solution })));
+      setDirty(false);
+      setNotice(`Ora si usa la versione del ${formatDateTime(target.createdAt)}.`);
+    } catch (failure) { setError(message(failure, 'Cambio di versione non riuscito.')); }
+    finally { setPending(false); }
+  }
+
   async function remove() {
     if (!exerciseId || !window.confirm(`Togliere l'esercizio «${loaded?.title ?? title}» ${container ? 'dagli esercizi del corso' : 'dall\'archivio'}? Le sue versioni restano disponibili ai compiti che le usano, che non cambiano.`)) return;
     setPending(true); setError('');
@@ -426,7 +462,8 @@ export function ExerciseEditor({ exerciseId, newKind = 'CHOICE', courseId = null
       {exerciseId && <button type="button" className="secondary danger" disabled={pending} onClick={() => void remove()}>{container ? 'Togli dal corso' : 'Togli dall\'archivio'}</button>}
       <button disabled={pending}>Salva esercizio</button>
     </div>
-    {exerciseId && loaded && <History exerciseId={exerciseId} currentId={loaded.revisionId} currentLabel={container ? 'nel corso' : 'nell\'archivio'} />}
+    {exerciseId && loaded && <History exerciseId={exerciseId} currentId={loaded.revisionId} currentLabel={container ? 'nel corso' : 'nell\'archivio'}
+      busy={pending} onUse={revision => void useRevision(revision)} />}
     {linking && loaded && <LinkDialog exercise={loaded} onClose={() => setLinking(false)} />}
   </form>;
 }

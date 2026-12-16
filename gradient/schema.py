@@ -762,6 +762,12 @@ class LinkExerciseInput:
     course_id: strawberry.ID | None = strawberry.field(default=None, description="Corso di destinazione; null per l'archivio personale.")
 
 
+@strawberry.input
+class SetExerciseRevisionInput:
+    id: strawberry.ID = strawberry.field(description="Esercizio (riferimento nell'archivio personale o negli esercizi del corso).")
+    revision_id: strawberry.ID = strawberry.field(description="Revisione visibile dello stesso esercizio, per esempio una più recente ricavata in un compito.")
+
+
 @strawberry.type
 class TypstIssue:
     field: str = strawberry.field(description="text oppure options.N")
@@ -1882,6 +1888,12 @@ class Mutation:
     @strawberry.mutation(description="Collega l'esercizio agli esercizi di un corso o all'archivio personale: un nuovo riferimento alla stessa revisione, senza copiarla.")
     async def link_exercise(self, info: Info, input: LinkExerciseInput) -> ExerciseResult:
         operation = info.context["store"].link_exercise(str(input.id), str(input.course_id) if input.course_id else None)
+        return await mutate(operation, ExerciseResult, "exercise", exercise_type)
+
+    @strawberry.mutation(description="Fa usare all'esercizio un'altra revisione visibile dello stesso albero, più recente o precedente, senza crearne di nuove; "
+                                     "gli altri riferimenti e i compiti non cambiano.")
+    async def set_exercise_revision(self, info: Info, input: SetExerciseRevisionInput) -> ExerciseResult:
+        operation = info.context["store"].set_exercise_revision(str(input.id), str(input.revision_id))
         return await mutate(operation, ExerciseResult, "exercise", exercise_type)
 
     @strawberry.mutation(description="Toglie l'esercizio dal suo contenitore (archivio personale o corso); le revisioni restano e i compiti che le usano non cambiano.")

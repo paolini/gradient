@@ -1476,6 +1476,20 @@ class Store:
             await session.flush()
             return await self.archive_exercise(session, linked)
 
+    async def set_exercise_revision(self, ref_id: str, revision_id: str) -> ArchiveExercise:
+        """Sposta il riferimento su un'altra revisione visibile dello stesso esercizio (albero), per
+        esempio una più recente ricavata in un compito, oppure una precedente; non crea revisioni."""
+        async with self.sessions.begin() as session:
+            ref = await self.require_ref(session, ref_id)
+            revision_id = identifier(revision_id, "revisionId")
+            tree = await roots(session, {ref.revision_id, revision_id})
+            if not await is_visible(session, self.user_id, revision_id) or tree.get(revision_id) != tree[ref.revision_id]:
+                raise InputError("revisionId", "Revisione non trovata.", "NOT_FOUND")
+            if ref.revision_id != revision_id:
+                ref.revision_id, ref.updated_at = revision_id, now()
+                await session.flush()
+            return await self.archive_exercise(session, ref)
+
     async def delete_exercise(self, ref_id: str) -> ArchiveExercise:
         """Toglie il riferimento dal suo contenitore: le revisioni restano, e i compiti che le usano non cambiano."""
         async with self.sessions.begin() as session:
