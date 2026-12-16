@@ -909,6 +909,11 @@ type Mutation {
   linkExercise(input: LinkExerciseInput!): ExerciseResult!
 
   """
+  Fa usare all'esercizio un'altra revisione visibile dello stesso albero, più recente o precedente, senza crearne di nuove; gli altri riferimenti e i compiti non cambiano.
+  """
+  setExerciseRevision(input: SetExerciseRevisionInput!): ExerciseResult!
+
+  """
   Toglie l'esercizio dal suo contenitore (archivio personale o corso); le revisioni restano e i compiti che le usano non cambiano.
   """
   deleteExercise(id: ID!): ExerciseResult!
@@ -1518,6 +1523,18 @@ input SetCellsInput {
   columnId: ID!
   rowIds: [ID!]!
   value: String!
+}
+
+input SetExerciseRevisionInput {
+  """
+  Esercizio (riferimento nell'archivio personale o negli esercizi del corso).
+  """
+  id: ID!
+
+  """
+  Revisione visibile dello stesso esercizio, per esempio una più recente ricavata in un compito.
+  """
+  revisionId: ID!
 }
 
 """Tabella di un invito a una condivisione, mostrata prima di accettarlo."""

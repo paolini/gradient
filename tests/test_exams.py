@@ -897,9 +897,23 @@ def test_course_exercises(users):
     assert read_exam_revisions(client, exam_id)["exercises"][0]["newerCount"] == 1
 
     # Anche il ritocco per il compito può cambiare il tipo.
-    revised = gql(client, "mutation($input: ReviseExamExerciseInput!) { reviseExamExercise(input: $input) { exam { exercises { kind courseSourceId } } errors { field } } }",
+    revised = gql(client, "mutation($input: ReviseExamExerciseInput!) { reviseExamExercise(input: $input) { exam { exercises { kind courseSourceId revisionId } } errors { field } } }",
                   input={"id": item["id"], "title": "Proposta", "kind": "OPEN", "variants": [{"text": "Calcolare $2+2$."}]})["reviseExamExercise"]
+    exam_revision = revised["exam"]["exercises"][0].pop("revisionId")
     assert revised["errors"] == [] and revised["exam"]["exercises"] == [{"kind": "OPEN", "courseSourceId": proposal["id"]}]
+
+    # L'esercizio del corso torna alla versione usata dal compito e passa poi a quella ritoccata nel compito,
+    # che ne discende, senza nuove revisioni.
+    use = "mutation($input: SetExerciseRevisionInput!) { setExerciseRevision(input: $input) { exercise { revisionId courseId } errors { field code } } }"
+    back = gql(client, use, input={"id": proposal["id"], "revisionId": proposal["revisionId"]})["setExerciseRevision"]
+    assert back == {"exercise": {"revisionId": proposal["revisionId"], "courseId": course_id}, "errors": []}
+    history = gql(client, "query($id: ID!) { exerciseHistory(id: $id) { id parentId } }", id=proposal["id"])["exerciseHistory"]
+    assert {"id": exam_revision, "parentId": proposal["revisionId"]} in history
+    moved = gql(client, use, input={"id": proposal["id"], "revisionId": exam_revision})["setExerciseRevision"]
+    assert moved["errors"] == [] and moved["exercise"]["revisionId"] == exam_revision
+    stranger = course_exercise(client, course_id, "Altro", [variant("x", ["a", "b"], 0)])
+    assert gql(client, use, input={"id": proposal["id"], "revisionId": stranger["revisionId"]})["setExerciseRevision"]["errors"] == [{"field": "revisionId", "code": "NOT_FOUND"}]
+    gql(client, "mutation($id: ID!) { deleteExercise(id: $id) { errors { code } } }", id=stranger["id"])
 
     # Chi non insegna nel corso non vede né modifica gli esercizi del corso.
     client.cookies.set(COOKIE, other)
@@ -911,6 +925,7 @@ def test_course_exercises(users):
                  input={"title": "Intrusa", "variants": [variant("x", ["a", "b"], 0)], "courseId": course_id})["saveExercise"]
     assert denied["errors"] == [{"field": "courseId", "code": "NOT_FOUND"}]
     assert link(client, proposal["id"])["errors"][0]["code"] == "NOT_FOUND"
+    assert gql(client, use, input={"id": proposal["id"], "revisionId": exam_revision})["setExerciseRevision"]["errors"][0]["code"] == "NOT_FOUND"
 
     client.cookies.set(COOKIE, owner)
     removed = gql(client, "mutation($id: ID!) { deleteExercise(id: $id) { errors { code } } }", id=proposal["id"])["deleteExercise"]
