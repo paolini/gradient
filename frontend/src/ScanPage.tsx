@@ -3,6 +3,7 @@ import { graphql, operations, requireSuccess } from './api';
 import type { Exam, ExamScan, MutationResult } from './api';
 import { scanStatusText } from './ExamPage';
 import SubmissionList from './SubmissionList';
+import { useLiveUpdates } from './live';
 import { LoadError, NotFound, examHref, formatDateTime, message } from './common';
 
 /** Scansione: intestazione e lo stesso elenco della pagina del compito, limitato alle righe dei suoi fogli. */
@@ -32,14 +33,16 @@ export default function ScanPage({ courseId, examId, scanId }: { courseId: strin
     return () => { active = false; };
   }, [examId, scanId, revision]);
 
-  // Durante la lettura la pagina si aggiorna da sola.
+  const reload = useCallback(() => setRevision(value => value + 1), []);
+  // Avanzamento della lettura e modifiche di colleghi arrivano come avvisi in tempo reale.
+  const live = useLiveUpdates(scan ? `/events/exams/${examId}` : null, reload);
+
+  // Senza avvisi in tempo reale, durante la lettura la pagina si aggiorna da sola.
   useEffect(() => {
-    if (!running) return;
+    if (!running || live) return;
     const timer = setTimeout(() => setRevision(value => value + 1), 1500);
     return () => clearTimeout(timer);
-  }, [running, scan]);
-
-  const reload = useCallback(() => setRevision(value => value + 1), []);
+  }, [running, live, scan]);
 
   async function remove() {
     if (!scan || !window.confirm(`Eliminare la scansione «${scan.filename}» con le letture? Gli elaborati conservano risposte e studenti già confermati.`)) return;

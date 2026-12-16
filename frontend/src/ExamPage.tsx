@@ -7,6 +7,7 @@ import Dialog from './Dialog';
 import { KIND_NAMES, KindSelect, OpenVariantEditor, Preview, RevisionList, VariantEditor, emptyVariant, exerciseHref, exercisesHref, withoutErrors } from './Exercises';
 import { LoadError, NotFound, courseDetails, courseHref, formatDate, formatDateTime, message, scanHref, useList, Required, RequiredLegend } from './common';
 import SubmissionList from './SubmissionList';
+import { stableRead, useLiveUpdates } from './live';
 
 
 const variantsLabel = (count: number) => count === 1 ? '1 variante' : `${count} varianti`;
@@ -635,7 +636,9 @@ export function scanStatusText(scan: ExamScan) {
   }
 }
 
-function ScansSection({ exam, courseId, onUpdate }: { exam: Exam; courseId: string; onUpdate: () => void }) {
+/** live: la pagina riceve gli avvisi in tempo reale e version cambia a ogni avviso; senza, durante la
+ *  lettura l'elenco si rilegge da solo e lo segnala alla pagina con onUpdate. */
+function ScansSection({ exam, courseId, live, version, onUpdate }: { exam: Exam; courseId: string; live: boolean; version: number; onUpdate: () => void }) {
   const [scans, setScans] = useState<ExamScan[] | null>(null);
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState('');
@@ -645,9 +648,9 @@ function ScansSection({ exam, courseId, onUpdate }: { exam: Exam; courseId: stri
   // Durante la lettura e alla sua fine gli elaborati e i fogli cambiano: lo si segnala alla pagina.
   const wasActive = useRef(false);
   useEffect(() => {
-    if (active || wasActive.current) onUpdate();
+    if (!live && (active || wasActive.current)) onUpdate();
     wasActive.current = active;
-  }, [scans, active, onUpdate]);
+  }, [scans, active, live, onUpdate]);
 
   useEffect(() => {
     let current = true;
@@ -656,14 +659,14 @@ function ScansSection({ exam, courseId, onUpdate }: { exam: Exam; courseId: stri
       failure => { if (current) setError(message(failure, 'Caricamento non riuscito.')); },
     );
     return () => { current = false; };
-  }, [exam.id, revision]);
+  }, [exam.id, revision, version]);
 
-  // Durante l'elaborazione l'elenco si aggiorna da solo.
+  // Durante l'elaborazione, senza avvisi in tempo reale, l'elenco si aggiorna da solo.
   useEffect(() => {
-    if (!active) return;
+    if (!active || live) return;
     const timer = setTimeout(() => setRevision(value => value + 1), 1500);
     return () => clearTimeout(timer);
-  }, [active, scans]);
+  }, [active, live, scans]);
 
   async function upload(file: File) {
     setUploading(true); setError('');
@@ -705,6 +708,12 @@ export default function ExamPage({ courseId, examId }: { courseId: string; examI
     setScansVersion(value => value + 1);
     reloadExam(examId).then(setExam, () => undefined);
   }, [examId]);
+  // Modifiche di colleghi e avanzamento delle scansioni: si rileggono compito, fogli e scansioni.
+  const onLive = useCallback(() => {
+    setScansVersion(value => value + 1);
+    stableRead(() => reloadExam(examId)).then(fresh => { if (fresh) setExam(fresh); }, () => undefined);
+  }, [examId]);
+  const live = useLiveUpdates(exam ? `/events/exams/${examId}` : null, onLive);
 
   useEffect(() => {
     let active = true;
@@ -743,7 +752,7 @@ export default function ExamPage({ courseId, examId }: { courseId: string; examI
       <section className="exam-section"><SubmissionList exam={exam} courseId={courseId} version={scansVersion} onChange={setExam} onReload={() => void refresh()} /></section>
       {(exam.answersToken || (exam.variants.some(variant => variant.code !== null) && exam.exercises.some(item => item.kind === 'CHOICE'))) && <AnswersLinkSection exam={exam} onChange={setExam} />}
       <VariantsSection exam={exam} tables={tables.items} onChange={setExam} />
-      {exam.template === 'A4' && <ScansSection exam={exam} courseId={courseId} onUpdate={onScansUpdate} />}
+      {exam.template === 'A4' && <ScansSection exam={exam} courseId={courseId} live={live} version={scansVersion} onUpdate={onScansUpdate} />}
     </div>
   </>;
 }

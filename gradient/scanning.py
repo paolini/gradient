@@ -61,8 +61,12 @@ async def cancel_running():
 
 
 async def _set_scan(database: Database, scan_id: str, **values):
+    # Tramite l'ORM, così l'avanzamento arriva come avviso alle pagine aperte del compito.
     async with database.sessions.begin() as session:
-        await session.execute(update(ExamScan).where(ExamScan.id == scan_id).values(**values))
+        scan = await session.get(ExamScan, scan_id)
+        if scan is not None:
+            for key, value in values.items():
+                setattr(scan, key, value)
 
 
 async def recognize(settings: Settings, fields: dict[str, bytes], job: ScanJob) -> dict:

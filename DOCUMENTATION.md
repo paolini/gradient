@@ -31,7 +31,8 @@ Sono implementati:
 - registrazione dei risultati degli elaborati nella tabella del compito (codice, risposte, risposte attese, punteggio, esatte, sbagliate, vuote), con anteprima e conferma dei valori diversi;
 - abbinamento dei fogli delle varianti anonime agli studenti della tabella del compito tramite il riconoscimento di cognome, nome e matricola scritti a mano, con un servizio facoltativo separato;
 - storico delle modifiche e delle eliminazioni nelle tabelle dei corsi, memorizzato nel database e non ancora consultabile dall'interfaccia;
-- condivisione di una tabella, limitata alle colonne scelte, con utenti che non sono docenti del corso (per esempio i tutor).
+- condivisione di una tabella, limitata alle colonne scelte, con utenti che non sono docenti del corso (per esempio i tutor);
+- aggiornamenti in tempo reale della griglia delle tabelle e delle pagine del compito e della scansione (vedi «Aggiornamenti in tempo reale»).
 
 Non sono ancora implementati collegamento account, pannello amministrativo, importazione ed esportazione dei compiti, riepilogo del corso e collegamenti tra tabelle.
 
@@ -620,6 +621,17 @@ Una colonna voto, numero o flag può essere **calcolata**: la scelta si fa solta
 
 Un voto calcolato non richiede conferma manuale. Per modificarne il risultato, il docente può aggiungere una colonna, per esempio un bonus, e includerla nella formula. Non è previsto un meccanismo di sovrascrittura manuale della cella calcolata. Medie su tutta la colonna e riferimenti ad altre tabelle verranno con il riepilogo del corso.
 
+## Aggiornamenti in tempo reale
+
+Deciso il 16 dicembre 2026: le pagine aperte mostrano senza ricaricare le modifiche fatte da altri, per esempio i voti inseriti da un tutor in una tabella condivisa mentre il docente la guarda, o gli elaborati corretti da un collega. Riguarda la griglia di una tabella (celle, righe, colonne e permessi delle condivisioni) e le pagine del compito e della scansione (elaborati, varianti, fogli, avanzamento della lettura, che sostituisce il ricaricamento periodico).
+
+- La griglia rilegge colonne e righe; ordine delle righe e filtro della vista non cambiano finché non si riapplicano, come per le proprie modifiche, quindi le righe aggiunte da altri compaiono in fondo e, con un filtro attivo, soltanto dopo «Riapplica». Le colonne nuove compaiono in fondo alla vista.
+- Il valore che si sta scrivendo in una cella non viene toccato; la rilettura attende che le proprie modifiche siano salvate.
+- Le modifiche contemporanee alla stessa cella non sono segnalate: vale l'ultima salvata. Se segnalarle è una questione aperta.
+- Una scheda del browser nascosta non riceve aggiornamenti e rilegge tutto quando torna visibile.
+
+Scelte tecniche concordate: Server-Sent Events invece di WebSocket, distributore degli avvisi in memoria senza Redis (basta con un solo processo del server), avvisi senza dati («la tabella è cambiata») seguiti da una nuova lettura GraphQL con i soliti controlli di accesso. Dettagli in DEVELOPMENT.md.
+
 ## Perimetro iniziale e questioni aperte
 
 La gestione dei tentativi ripetuti non rientra nella prima fase. Quando sarà affrontata, il riferimento abituale indicato è l'ultimo tentativo, ma la regola non è ancora progettata.
@@ -633,4 +645,5 @@ Restano da discutere in particolare:
 - configurazione delle colonne e delle informazioni delle prove;
 - ulteriori comportamenti dei valori mancanti nelle formule, valore «errore» distinto dal vuoto, configurazione per colonna dei modificatori;
 - correzione delle risposte multiple e varianti dei compiti;
-- comportamento dettagliato della griglia e modalità di salvataggio.
+- comportamento dettagliato della griglia e modalità di salvataggio, compresa la segnalazione delle modifiche contemporanee alla stessa cella;
+- aggiornamenti in tempo reale di altre pagine (corsi, esercizi, viste) e, con più processi del server, un canale comune per gli avvisi (per esempio Redis).

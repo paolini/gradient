@@ -60,7 +60,7 @@ L'immagine Docker contiene frontend e backend sulla porta 8000. Si può usare qu
 
    In alternativa, con `GRADIENT_AUTO_MIGRATE=true` il container applica le migrazioni prima di avviare il server (evitarlo con più container in parallelo).
 
-4. Pubblicare tutto dietro un reverse proxy HTTPS verso la porta 8000. Il proxy deve preservare l'header `Origin`, non mettere in cache le risposte autenticate e non registrare le query di `/auth/callback/`.
+4. Pubblicare tutto dietro un reverse proxy HTTPS verso la porta 8000. Il proxy deve preservare l'header `Origin`, non mettere in cache le risposte autenticate e non registrare le query di `/auth/callback/`. Per gli aggiornamenti in tempo reale (`/events/`, Server-Sent Events) non deve trattenere le risposte nel buffer né chiudere le connessioni inattive prima di 30 secondi.
 
 Il controllo di salute è `GET /healthz`. L'immagine non crea database né utenti MariaDB e non richiede volumi.
 

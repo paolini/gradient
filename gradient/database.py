@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from gradient.config import Settings
 from gradient.history import HistorySession
+from gradient import changes  # noqa: F401 (registra la raccolta degli avvisi sulle sessioni)
 
 
 def database_error_details(error: SQLAlchemyError) -> tuple[str, str]:
@@ -53,10 +54,11 @@ class Database:
         )
         self.sessions = async_sessionmaker(self.engine, expire_on_commit=False, sync_session_class=HistorySession)
 
-    def sessions_for(self, user_id: str | None):
-        """Sessioni delle operazioni di un utente: lo storico registra l'utente e vieta le modifiche in blocco."""
+    def sessions_for(self, user_id: str | None, client: str | None = None):
+        """Sessioni delle operazioni di un utente: lo storico registra l'utente e vieta le modifiche in blocco.
+        client: scheda del browser che non riceve gli avvisi delle proprie modifiche (gradient/changes.py)."""
         return async_sessionmaker(self.engine, expire_on_commit=False, sync_session_class=HistorySession,
-                                  info={"user_id": user_id, "history": True})
+                                  info={"user_id": user_id, "history": True, "client": client})
 
     async def close(self):
         await self.engine.dispose()

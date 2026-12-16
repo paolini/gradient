@@ -16,6 +16,7 @@ from gradient.cells import (
     BUILTIN_KINDS, BUILTIN_NAMES, CUSTOM_KINDS, NUMBER_KINDS, TEXT_KINDS, CellError, GradeScale,
     format_grade, grade_violation, parse_decimal, parse_flag, parse_grade, parse_number, parse_text,
 )
+from gradient.changes import touch
 from gradient.database import Database
 from gradient.handwriting import Candidate, match_sheets
 from gradient import formulas
@@ -350,11 +351,11 @@ async def user_providers(session, user_ids) -> dict[str, list[str]]:
 
 
 class Store:
-    def __init__(self, database: Database, user_id: str | None = None):
+    def __init__(self, database: Database, user_id: str | None = None, client: str | None = None):
         self.database = database
         self.user_id = user_id
         # Sessioni con storico delle modifiche alle tabelle dei corsi, attribuite all'utente.
-        self.sessions = database.sessions_for(user_id)
+        self.sessions = database.sessions_for(user_id, client)
 
     async def courses(self):
         async with self.sessions() as session:
@@ -435,6 +436,16 @@ class Store:
         if course is None or not self.user_id or await session.get(CourseTeacher, (course.id, self.user_id)) is None:
             raise InputError(field, "Elemento non trovato.", "NOT_FOUND")
         return entity
+
+    async def check_table_access(self, table_id: str):
+        """Per gli avvisi in tempo reale: la tabella è leggibile dall'utente (docente o condivisione)."""
+        async with self.sessions() as session:
+            await self.table_access(session, identifier(table_id, "tableId"), "tableId")
+
+    async def check_exam_access(self, exam_id: str):
+        """Per gli avvisi in tempo reale: l'utente è docente del corso del compito."""
+        async with self.sessions() as session:
+            await self.require_exam(session, exam_id)
 
     async def table_access(self, session, table_id: str, field: str) -> TableAccess:
         """Accesso alla tabella per le sole operazioni aperte alle condivisioni (lettura, viste
@@ -1188,6 +1199,7 @@ class Store:
             grants = self.share_grants(await self.load_columns(session, share.table_id), read_columns, write_columns)
             share.name = text(name or "", "name", 100, required=False) or share.name
             await session.execute(delete(TableShareColumn).where(TableShareColumn.share_id == share.id))
+            touch(session, f"table:{share.table_id}")
             session.add_all(TableShareColumn(share_id=share.id, column_id=column_id, write=write) for column_id, write in grants.items())
             await session.flush()
             return await self.share_data(session, share)
@@ -1555,6 +1567,7 @@ class Store:
             raise InputError(field, "Il compito ha elaborati: non si possono aggiungere, togliere o riordinare esercizi, né cambiare il tipo, "
                              "il numero di varianti o di risposte degli esercizi. Eliminare prima gli elaborati.", "EXAM_LOCKED")
         await session.execute(delete(ExamVariant).where(ExamVariant.exam_id == exam.id))
+        touch(session, f"exam:{exam.id}")
 
     @staticmethod
     async def ensure_compatible(session, exam: Exam, current: Revision, kind: str, variants: list[dict], field: str):
