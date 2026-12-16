@@ -19,6 +19,7 @@ from gradient.exams import answer_key, copy_of
 from gradient.csv_import import FIELDS, Mapping, preview_csv
 from gradient.recording import FIELD_KINDS, FIELD_NAMES as FIELD_LABELS, ColumnChoice
 from gradient import formulas
+from gradient.omr import suggested_answer
 from gradient.services import UNCHANGED, ComputedCell, InputError, link_issue, sheet_review, sheet_status, submission_score
 from gradient.typst_render import TypstRenderError, render_variant
 
@@ -1129,6 +1130,7 @@ def generated_type(generated):
 class ScanQuestion:
     status: str = strawberry.field(description="answered, corrected, cancelled, blank, multiple, uncertain.")
     levels: list[float] = strawberry.field(description="Annerimento normalizzato di ogni casella: 0 vuota, 1 come le caselle stampate piene.")
+    suggestion: str | None = strawberry.field(default=None, description="Per un segno incerto, risposta proposta da confermare: lettera, '-' per la vuota; null se non si può proporre.")
 
 
 @strawberry.type
@@ -1144,7 +1146,7 @@ class ScanSheet:
     scan_id: strawberry.ID
     page: int
     code: int | None
-    status: str = strawberry.field(description="ok, review (elaborato, risposte o studente da rivedere), reviewed (rivisto a mano), error (pagina non leggibile), discarded (scartato).")
+    status: str = strawberry.field(description="processing (scansione ancora in lettura), ok, review (elaborato, risposte o studente da rivedere), reviewed (rivisto a mano), error (pagina non leggibile), discarded (scartato).")
     answers_to_review: bool = strawberry.field(description="Lettura delle risposte incerta, non ancora confermata.")
     student_to_confirm: bool = strawberry.field(description="Codice anonimo il cui studente è soltanto proposto o non ancora scelto.")
     read_answers: str | None = strawberry.field(description="Una lettera per domanda; '-' vuota o annullata, '*' multipla, '?' incerta.")
@@ -1403,7 +1405,9 @@ def sheet_types(data) -> list["ScanSheet"]:
             last_name=variant.last_name if variant else None, first_name=variant.first_name if variant else None,
             matricola=variant.matricola if variant else None, personal=bool(variant and variant.first_name is not None),
             warnings=list(sheet.warnings or []), error=sheet.error,
-            questions=[ScanQuestion(status=item["status"], levels=list(item["levels"])) for item in sheet.details or []],
+            questions=[ScanQuestion(status=item["status"], levels=list(item["levels"]),
+                                    suggestion=suggested_answer(item["levels"], data.exam.complement_correction) if item["status"] == "uncertain" else None)
+                       for item in sheet.details or []],
             student=scan_student(data.rows.get(submission.row_id)) if submission is not None and submission.row_id else None,
             student_match=submission.student_match if submission is not None else None,
             match_margin=submission.match_margin if submission is not None else None,

@@ -5,8 +5,9 @@ import time
 import pytest
 
 from gradient.auth import COOKIE
-from test_exams import (add_exercises, create_course, create_exam, create_table, generate, gql, printed_variants, read_exam, save_exercise,
-                        users, variant)  # noqa: F401 (fixture)
+from gradient.models import ExamScan
+from test_exams import (add_exercises, add_submission, create_course, create_exam, create_table, delete_submissions, generate, gql, printed_variants,
+                        read_exam, save_exercise, update_submission, users, variant)  # noqa: F401 (fixture)
 from test_omr import scan
 
 pytestmark = [
@@ -27,6 +28,11 @@ def wait_scan(client, scan_id, timeout=60):
         if data["status"] not in ("queued", "running") or time.monotonic() > deadline:
             return data
         time.sleep(0.3)
+
+
+async def set_scan_status(client, scan_id, status):
+    async with client.app.state.store.database.sessions.begin() as session:
+        (await session.get(ExamScan, scan_id)).status = status
 
 
 def print_layout(client, exam_id):
@@ -111,7 +117,23 @@ def test_scan_flow(users):
 
     # Conferma unica: risposte e studente insieme, in una sola transazione.
     confirm = ("mutation($input: ConfirmScanSheetInput!) { confirmScanSheet(input: $input) {"
-               " scan { reviewCount sheets { id status answersToReview studentToConfirm answers studentMatch student { rowId } } } errors { field message } } }")
+               " scan { reviewCount sheets { id status answersToReview studentToConfirm answers studentMatch student { rowId } } } errors { field message code } } }")
+
+    # Finché la scansione è in lettura i suoi fogli non sono da rivedere e non si confermano.
+    client.portal.call(set_scan_status, client, result["id"], "running")
+    running = gql(client, f"query($id: ID!) {{ examScan(id: $id) {{ {SCAN} }} }}", id=result["id"])["examScan"]
+    assert {sheet["status"] for sheet in running["sheets"]} == {"processing"} and running["reviewCount"] == 0
+    assert not any(sheet["answersToReview"] or sheet["studentToConfirm"] for sheet in running["sheets"])
+    busy = gql(client, confirm, input={"id": sheets[102]["id"], "answers": "A---"})["confirmScanSheet"]
+    assert busy["errors"][0]["code"] == "BUSY"
+    # Nemmeno gli elaborati del compito si modificano, aggiungono, eliminano o registrano.
+    submission_id = sheets[102]["submissionId"]
+    assert update_submission(client, submission_id, answers="A---")["errors"][0]["code"] == "BUSY"
+    assert add_submission(client, exam_id)["errors"][0]["code"] == "BUSY"
+    assert delete_submissions(client, exam_id, [submission_id], with_data=True)["errors"][0]["code"] == "BUSY"
+    recorded = gql(client, RECORD, input={"examId": exam_id, "columns": []})["recordExamResults"]
+    assert recorded["errors"][0]["code"] == "BUSY"
+    client.portal.call(set_scan_status, client, result["id"], "done")
     table_id = gql(client, "query($id: ID!) { courseTables(courseId: $id) { id } }", id=course_id)["courseTables"][0]["id"]
     row_id = gql(client, "query($id: ID!) { studentRows(tableId: $id) { id } }", id=table_id)["studentRows"][0]["id"]
     # Un errore nelle risposte non salva neppure lo studente.

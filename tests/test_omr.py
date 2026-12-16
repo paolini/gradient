@@ -111,3 +111,16 @@ def test_reads_corrections(printed):
     assert reading.answers == "A--" and not reading.needs_review
     reading = next(read_sheet(ink, bubbles, complement=False) for ink in render_pages(scan(pdf, bubbles, marks)))
     assert reading.answers == "**-" and reading.needs_review
+
+
+@pytest.mark.parametrize("levels, complement, suggestion", [
+    ([0.0, 0.3, 0.0, 0.0], False, "B"),   # segno leggero
+    ([0.9, 0.3, 0.0, 0.0], False, "A"),   # sbavatura accanto a un segno pieno
+    ([0.0, 0.3, 0.35, 0.0], False, None),  # due segni leggeri
+    ([0.9, 0.9, 0.3, 0.0], False, None),   # più caselle annerite
+    ([0.9, 0.9, 0.9, 0.3], True, "D"),     # correzione complementare
+    ([0.3, 0.3, 0.0, 0.0], True, None),
+])
+def test_suggested_answer(levels, complement, suggestion):
+    from gradient.omr import suggested_answer
+    assert suggested_answer(levels, complement) == suggestion

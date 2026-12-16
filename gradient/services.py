@@ -171,6 +171,10 @@ class PublicAnswers:
     key: str | None = None
 
 
+# Stati di una scansione non ancora terminata.
+SCAN_BUSY = ("queued", "running")
+
+
 @dataclass
 class ScanData:
     """Elaborazione con i suoi fogli (oppure, senza elaborazione, i fogli di tutte le scansioni del
@@ -1864,6 +1868,7 @@ class Store:
         elaborati) non si eliminano: prima vanno eliminati i loro elaborati."""
         async with self.sessions.begin() as session:
             exam = await self.require_exam(session, exam_id)
+            await self.ensure_not_reading(session, exam)
             used = await self.variants_in_use(session, exam.id)
             query = select(ExamVariant).where(ExamVariant.exam_id == exam.id)
             if variant_ids is not None:
@@ -1975,6 +1980,14 @@ class Store:
         return await self.require_exam(session, submission.exam_id, field), submission
 
     @staticmethod
+    async def ensure_not_reading(session, exam: Exam, field: str = "examId"):
+        """Elaborati, revisione dei fogli e registrazione restano fermi mentre una scansione del compito
+        è in lettura: la lettura collega i fogli agli elaborati e al termine abbina gli studenti
+        di tutto il compito, e una modifica nel frattempo si sovrapporrebbe."""
+        if await session.scalar(select(ExamScan.id).where(ExamScan.exam_id == exam.id, ExamScan.status.in_(SCAN_BUSY)).limit(1)):
+            raise InputError(field, "Una scansione del compito è in lettura: attendere la fine per modificare gli elaborati.", "BUSY")
+
+    @staticmethod
     async def single_variant(session, exam: Exam, items: list[ExamItem], create: bool) -> ExamVariant:
         """Variante unica senza codice: esercizi nell'ordine del compito, prima variante di ciascuno,
         risposte nell'ordine scritto. Non esiste se il compito ha varianti con codice."""
@@ -1996,6 +2009,7 @@ class Store:
         in attesa della consegna. Le varianti mai stampate restano in bozza."""
         async with self.sessions.begin() as session:
             exam = await self.require_exam(session, exam_id)
+            await self.ensure_not_reading(session, exam)
             variants = list(await session.scalars(select(ExamVariant).where(ExamVariant.exam_id == exam.id, ExamVariant.printed_at.is_not(None))))
             added = await self.add_variant_submissions(session, exam, variants)
             return await self.load_exam(session, exam), added
@@ -2005,6 +2019,7 @@ class Store:
         ne ha già uno, con lo studente scelto."""
         async with self.sessions.begin() as session:
             exam = await self.require_exam(session, exam_id)
+            await self.ensure_not_reading(session, exam)
             if exam.table_id is None:
                 raise InputError("examId", "Collegare una tabella al compito, nelle impostazioni.", "NO_TABLE")
             variant = await self.single_variant(session, exam, await self.exam_items(session, exam.id), create=True)
@@ -2023,6 +2038,7 @@ class Store:
         variante, l'elaborato della variante unica (creata se il compito non ha varianti)."""
         async with self.sessions.begin() as session:
             exam = await self.require_exam(session, exam_id)
+            await self.ensure_not_reading(session, exam)
             if variant_id is not None:
                 variant = await session.get(ExamVariant, identifier(variant_id, "variantId"))
                 if variant is None or variant.exam_id != exam.id:
@@ -2079,6 +2095,7 @@ class Store:
         (None le toglie) e punti degli esercizi aperti (sostituiti per gli esercizi indicati)."""
         async with self.sessions.begin() as session:
             exam, submission = await self.require_submission(session, submission_id)
+            await self.ensure_not_reading(session, exam, "id")
             variant = await session.get(ExamVariant, submission.variant_id)
             if answers is not UNCHANGED:
                 submission.answers = None if answers is None else await self.checked_answers(session, exam, variant, answers)
@@ -2101,6 +2118,7 @@ class Store:
         ids = {identifier(item, "submissionIds") for item in submission_ids}
         async with self.sessions.begin() as session:
             exam = await self.require_exam(session, exam_id)
+            await self.ensure_not_reading(session, exam)
             submissions = list(await session.scalars(select(ExamSubmission).where(ExamSubmission.exam_id == exam.id, ExamSubmission.id.in_(ids))))
             if len(submissions) != len(ids):
                 raise InputError("submissionIds", "Elaborato non trovato nel compito.", "NOT_FOUND")
@@ -2374,6 +2392,7 @@ class Store:
             if sheet is None:
                 raise InputError("id", "Foglio non trovato.", "NOT_FOUND")
             exam, scan = await self.require_scan(session, sheet.scan_id)
+            await self.ensure_not_reading(session, exam, "id")
             if link is not None:
                 await self.apply_sheet_link(session, exam, sheet, *link)
                 if sheet.status == "discarded":
@@ -2580,6 +2599,7 @@ class Store:
         try:
             async with self.sessions.begin() as session:
                 exam = await self.require_exam(session, exam_id)
+                await self.ensure_not_reading(session, exam)
                 plan = await self.exam_record_plan(session, exam, choices)
                 summary.skipped = len(plan.skipped)
                 last = await session.scalar(select(func.max(TableColumn.position)).where(TableColumn.table_id == plan.table_id))
@@ -2683,7 +2703,8 @@ class Store:
         by_variant: dict[str, list[ExamSubmission]] = {}
         for item in submissions.values():
             by_variant.setdefault(item.variant_id, []).append(item)
-        return SheetContext(exam.table_id, variants, submissions, by_variant)
+        processing = frozenset(await session.scalars(select(ExamScan.id).where(ExamScan.exam_id == exam.id, ExamScan.status.in_(SCAN_BUSY))))
+        return SheetContext(exam.table_id, variants, submissions, by_variant, processing)
 
     async def load_scan(self, session, exam: Exam, scan: ExamScan) -> ScanData:
         sheets = list(await session.scalars(select(ExamScanSheet).where(ExamScanSheet.scan_id == scan.id)
@@ -2735,7 +2756,7 @@ class Store:
         """Elimina la scansione con i fogli letti; gli elaborati conservano i dati già confermati."""
         async with self.sessions.begin() as session:
             exam, scan = await self.require_scan(session, scan_id)
-            if scan.status in ("queued", "running"):
+            if scan.status in SCAN_BUSY:
                 raise InputError("id", "La scansione è in elaborazione: attendere la fine.", "BUSY")
             data = await self.load_scan(session, exam, scan)
             await session.delete(scan)
@@ -2749,6 +2770,9 @@ class SheetContext:
     variants: dict[int, ExamVariant]
     submissions: dict[str, ExamSubmission]
     by_variant: dict[str, list[ExamSubmission]]
+    # Scansioni in coda o in lettura: i loro fogli non sono ancora da rivedere, perché abbinamento
+    # degli studenti e controllo dei duplicati avvengono al termine della lettura.
+    processing: frozenset[str] = frozenset()
 
     def submission(self, sheet: ExamScanSheet) -> ExamSubmission | None:
         return self.submissions.get(sheet.submission_id) if sheet.submission_id else None
@@ -2770,7 +2794,10 @@ def link_issue(sheet: ExamScanSheet, context: SheetContext) -> str | None:
 
 def sheet_review(sheet: ExamScanSheet, context: SheetContext) -> tuple[bool, bool, bool]:
     """Che cosa resta da rivedere in un foglio: l'elaborato a cui appartiene, le risposte (lettura
-    incerta non ancora confermata) e, nei codici anonimi con una tabella, lo studente."""
+    incerta non ancora confermata) e, nei codici anonimi con una tabella, lo studente. Nulla
+    finché la scansione del foglio è in lettura."""
+    if sheet.scan_id in context.processing:
+        return False, False, False
     submission = context.submission(sheet)
     variant = context.variant(sheet)
     link = link_issue(sheet, context) is not None
@@ -2781,7 +2808,10 @@ def sheet_review(sheet: ExamScanSheet, context: SheetContext) -> tuple[bool, boo
 
 
 def sheet_status(sheet: ExamScanSheet, context: SheetContext) -> str:
-    """Stato unico del foglio per chi rivede la scansione: error, discarded, review, reviewed (rivisto a mano), ok."""
+    """Stato unico del foglio per chi rivede la scansione: processing (scansione ancora in lettura),
+    error, discarded, review, reviewed (rivisto a mano), ok."""
+    if sheet.scan_id in context.processing:
+        return "processing"
     if sheet.status in ("error", "discarded"):
         return sheet.status
     if any(sheet_review(sheet, context)):
