@@ -64,7 +64,7 @@
   v(3mm)
   line(length: 100%, stroke: 0.4pt)
   v(1mm)
-  note[Svolgimento dell'esercizio 2, che inizia a pagina 4.]
+  note[Continua lo svolgimento dell'esercizio 2, che inizia a pagina 4.]
 }
 
 // Una pagina logica A4: il contenuto è ritagliato alla pagina e, se non ci sta, la pagina
