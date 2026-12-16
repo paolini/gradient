@@ -2,6 +2,7 @@
 name = "gradient-ocr"
 version = "0.1.0"
 description = "Servizio facoltativo di Gradient per leggere cognome, nome e matricola scritti a mano"
+license = "AGPL-3.0-or-later"
 requires-python = ">=3.12,<3.13"
 dependencies = ["torch", "transformers", "fastapi", "uvicorn", "pillow"]
 
