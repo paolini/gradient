@@ -66,6 +66,19 @@ class Question:
         return None
 
 
+def suggested_answer(levels: list[float], complement: bool = False) -> str | None:
+    """Risposta proposta per una domanda con segni incerti, da confermare a mano: se ci sono
+    caselle annerite si ignorano quelle incerte (segni cancellati, sbavature), altrimenti le
+    incerte valgono come annerite (segni leggeri). Lettera, '-' per vuota o annullata, None se
+    anche così le caselle sono più d'una."""
+    marked = [option for option, level in enumerate(levels) if level > MARKED]
+    candidates = marked or [option for option, level in enumerate(levels) if level > UNCERTAIN]
+    question = Question(marked=candidates, uncertain=[], levels=levels, complement=complement)
+    if question.status in ("blank", "cancelled"):
+        return "-"
+    return None if question.chosen is None else "ABCDEFGHIJ"[question.chosen]
+
+
 @dataclass
 class SheetReading:
     code: int

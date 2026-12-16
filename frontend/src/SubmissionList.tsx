@@ -10,7 +10,7 @@ import { message, scanHref } from './common';
  * La pagina del compito mostra tutto; quella della scansione soltanto le righe dei suoi fogli. */
 
 type Status = ScanSheet['status'] | 'manual' | 'empty';
-const STATUS_LABELS: Record<Status, string> = { ok: 'letto', review: 'da rivedere', reviewed: 'rivisto', error: 'illeggibile', discarded: 'scartato', manual: 'a mano', empty: 'senza dati' };
+const STATUS_LABELS: Record<Status, string> = { processing: 'in lettura', ok: 'letto', review: 'da rivedere', reviewed: 'rivisto', error: 'illeggibile', discarded: 'scartato', manual: 'a mano', empty: 'senza dati' };
 const QUESTION_LABELS: Record<string, string> = {
   answered: 'risposta', corrected: 'correzione complementare', cancelled: 'annullata', blank: 'vuota', multiple: 'più caselle', uncertain: 'segno incerto',
 };
@@ -122,19 +122,58 @@ function Answers({ answers, answerKey }: { answers: string | null; answerKey: st
   })}</span>;
 }
 
+const LETTERS = 'ABCDEFGHIJ';
+const QUESTIONS_PER_BLOCK = 10;
+
+/** Lettura delle domande come sul foglio stampato: una colonna per domanda, le caselle in verticale. */
+function QuestionTable({ sheet }: { sheet: ScanSheet }) {
+  const options = Math.max(...sheet.questions.map(question => question.levels.length));
+  const blocks = Array.from({ length: Math.ceil(sheet.questions.length / QUESTIONS_PER_BLOCK) }, (_, block) => block * QUESTIONS_PER_BLOCK);
+  const doubt = (index: number) => ['multiple', 'uncertain'].includes(sheet.questions[index].status) ? 'doubt' : undefined;
+  return <div className="question-blocks">{blocks.map(start => {
+    const indices = sheet.questions.slice(start, start + QUESTIONS_PER_BLOCK).map((_, offset) => start + offset);
+    return <table key={start} className="question-table">
+      <thead><tr><th scope="row">Domanda</th>{indices.map(index => <th key={index} className={doubt(index)}>{index + 1}</th>)}</tr></thead>
+      <tbody>
+        <tr><th scope="row">Lettura</th>{indices.map(index => {
+          const question = sheet.questions[index];
+          const label = QUESTION_LABELS[question.status] ?? question.status;
+          return <td key={index} className={doubt(index)} title={question.suggestion ? `${label}, proposta ${question.suggestion}` : label}>
+            {sheet.readAnswers?.[index]}{question.suggestion && <small>→{question.suggestion}</small>}</td>;
+        })}</tr>
+        {Array.from({ length: options }, (_, option) => <tr key={option} className="levels">
+          {option === 0 && <th scope="row" rowSpan={options}>Annerimento</th>}
+          {indices.map(index => {
+            const level = sheet.questions[index].levels[option];
+            return <td key={index} className={doubt(index)}>{level !== undefined && <span title={`${LETTERS[option]}: ${level}`}
+              style={{ opacity: Math.min(1, Math.max(0.12, level)) }}>{LETTERS[option]}</span>}</td>;
+          })}
+        </tr>)}
+      </tbody>
+    </table>;
+  })}</div>;
+}
+
 /** Revisione di un foglio: studente (codici anonimi) e risposte, confermati insieme. */
-function SheetReview({ sheet, tableId, onSaved, onClose, onDirty }: {
-  sheet: ScanSheet; tableId: string | null; onSaved: () => void; onClose: () => void; onDirty: (dirty: boolean) => void;
+function SheetReview({ sheet, tableId, reading, onSaved, onClose, onDirty }: {
+  sheet: ScanSheet; tableId: string | null;
+  /** Una scansione del compito è in lettura: elaborati e fogli non si modificano fino al termine. */
+  reading: boolean;
+  onSaved: () => void; onClose: () => void; onDirty: (dirty: boolean) => void;
 }) {
   const [image, setImage] = useState<string | null | undefined>(undefined);
   const [students, setStudents] = useState<Student[] | null>(null);
   // Elaborato a cui appartiene un foglio non collegato: '' da scegliere, NEW_SUBMISSION, DISCARD o l'id di un elaborato.
-  const unlinked = sheet.linkIssue !== null || sheet.status === 'discarded';
+  // Durante la lettura il foglio si guarda soltanto: abbinamenti e duplicati non sono ancora definitivi.
+  const processing = sheet.status === 'processing';
+  const unlinked = !processing && (sheet.linkIssue !== null || sheet.status === 'discarded');
   const [link, setLink] = useState('');
   const linking = unlinked && link !== '' && link !== DISCARD;
-  const withStudent = tableId !== null && !sheet.personal && sheet.code !== null && (sheet.submissionId !== null || linking);
-  const withAnswers = sheet.code !== null && sheet.key !== null && (sheet.submissionId !== null || linking);
-  const savedAnswers = sheet.reviewedAnswers ?? (sheet.readAnswers ?? '').replace(/[*?]/g, '');
+  const withStudent = !processing && tableId !== null && !sheet.personal && sheet.code !== null && (sheet.submissionId !== null || linking);
+  const withAnswers = !processing && sheet.code !== null && sheet.key !== null && (sheet.submissionId !== null || linking);
+  // Le letture incerte entrano nel campo con la risposta proposta, spesso giusta: basta confermare.
+  const savedAnswers = sheet.reviewedAnswers ?? [...sheet.readAnswers ?? ''].map((letter, index) =>
+    letter === '?' ? sheet.questions[index]?.suggestion ?? '' : letter === '*' ? '' : letter).join('');
   const savedRowId = sheet.studentMatch === 'new' ? NEW : sheet.student?.rowId ?? '';
   const savedNew = newStudentData(sheet);
   const [answers, setAnswers] = useState(savedAnswers);
@@ -144,6 +183,7 @@ function SheetReview({ sheet, tableId, onSaved, onClose, onDirty }: {
   const [update, setUpdate] = useState<NewStudent | null>(savedUpdate);
   const sameData = (a: NewStudent | null, b: NewStudent | null) => a === b || (!!a && !!b && a.lastName === b.lastName && a.firstName === b.firstName && a.matricola.trim() === b.matricola.trim());
   const [pending, setPending] = useState(false);
+  const busy = pending || reading;
   const [error, setError] = useState('');
 
   const answersChanged = withAnswers && answers !== savedAnswers;
@@ -188,15 +228,17 @@ function SheetReview({ sheet, tableId, onSaved, onClose, onDirty }: {
   }
 
   const notes: string[] = [];
-  if (sheet.linkIssue === 'unknown') notes.push(`Il codice ${sheet.code} non è una variante del compito: probabilmente è stato letto male. Il foglio non si può correggere: scartalo, oppure inserisci i risultati a mano nell'elaborato giusto, dalla pagina del compito.`);
-  if (sheet.linkIssue === 'unused') notes.push(`La variante ${sheet.code} è in bozza: non ha elaborati, cioè non risulta distribuita. Può essere un errore di lettura del codice, oppure il foglio è stato distribuito senza rendere definitiva la variante: in questo caso crea l'elaborato.`);
-  if (sheet.linkIssue === 'taken') notes.push(`Il codice ${sheet.code} ha già un elaborato con dati o letto in un altro foglio. Se è lo stesso foglio scansionato di nuovo, scegli quale lettura tenere; se è una fotocopia data a un altro studente, crea un nuovo elaborato.`);
+  if (reading && !processing) notes.push('Una scansione del compito è in lettura: il foglio si potrà rivedere quando la lettura sarà finita, perché al termine si abbinano gli studenti di tutto il compito.');
+  if (processing) notes.push('La scansione è ancora in lettura: abbinamento degli studenti e controllo dei codici ripetuti avvengono al termine. Il foglio si potrà rivedere quando la lettura sarà finita.');
+  else if (sheet.linkIssue === 'unknown') notes.push(`Il codice ${sheet.code} non è una variante del compito: probabilmente è stato letto male. Il foglio non si può correggere: scartalo, oppure inserisci i risultati a mano nell'elaborato giusto, dalla pagina del compito.`);
+  if (unlinked && sheet.linkIssue === 'unused') notes.push(`La variante ${sheet.code} è in bozza: non ha elaborati, cioè non risulta distribuita. Può essere un errore di lettura del codice, oppure il foglio è stato distribuito senza rendere definitiva la variante: in questo caso crea l'elaborato.`);
+  if (unlinked && sheet.linkIssue === 'taken') notes.push(`Il codice ${sheet.code} ha già un elaborato con dati o letto in un altro foglio. Se è lo stesso foglio scansionato di nuovo, scegli quale lettura tenere; se è una fotocopia data a un altro studente, crea un nuovo elaborato.`);
   if (sheet.status === 'discarded') notes.push('Il foglio è scartato: non alimenta nessun elaborato. Puoi ricollegarlo scegliendo un elaborato.');
-  if (sheet.answersToReview) notes.push('Controlla le risposte: la lettura di alcune caselle è incerta (righe in giallo nell\'elenco delle domande). Correggi le lettere nel campo «Risposte», una per domanda, «-» per la vuota.');
+  if (sheet.answersToReview) notes.push('Controlla le risposte: la lettura di alcune caselle è incerta (colonne in giallo nella tabella delle domande). Per i segni incerti il campo «Risposte» contiene già la risposta proposta: se è giusta basta confermare, altrimenti correggi le lettere, una per domanda, «-» per la vuota.');
   if (sheet.studentToConfirm) notes.push(sheet.student
     ? 'Controlla se il nome scritto nell\'intestazione corrisponde allo studente proposto. Se non è lui, sceglilo dall\'elenco; se non è nella tabella, scegli «Nuovo studente» e correggi cognome, nome e matricola.'
     : 'Scegli dall\'elenco lo studente che ha scritto l\'intestazione; se non è nella tabella, scegli «Nuovo studente» e correggi cognome, nome e matricola.');
-  if (!notes.length && sheet.status !== 'error') notes.push(withStudent
+  if (!notes.length && sheet.status !== 'error' && !processing) notes.push(withStudent
     ? 'Il foglio non richiede revisioni, ma puoi comunque correggere lo studente e le risposte guardando la scansione.'
     : 'Il foglio non richiede revisioni, ma puoi comunque correggere le risposte guardando la scansione.');
 
@@ -211,7 +253,7 @@ function SheetReview({ sheet, tableId, onSaved, onClose, onDirty }: {
         {notes.map((note, index) => <p key={index}>{note}</p>)}
         {withAnswers && <p className="muted-text">«Conferma» salva risposte e studente nell'elaborato del foglio. La tabella non cambia finché non premi «Registra nella tabella» nella pagina del compito, che mostra un riepilogo da confermare.</p>}
       </div>
-      {(unlinked && sheet.code !== null) && <fieldset className="link-choice" disabled={pending}>
+      {(unlinked && sheet.code !== null) && <fieldset className="link-choice" disabled={busy}>
         <legend>Elaborato del foglio</legend>
         {sheet.linkChoices.map(choice => <label key={choice.submissionId} className="check"><input type="radio" name="link" checked={link === choice.submissionId} onChange={() => setLink(choice.submissionId)} />
           È lo stesso foglio dell'elaborato {choice.student ? `di ${choice.student}` : 'senza studente'}{choice.page !== null ? ` (pagina ${choice.page})` : ''}: {choice.hasData ? 'sostituisci i suoi dati con questa lettura' : 'collega questo foglio'}</label>)}
@@ -221,27 +263,20 @@ function SheetReview({ sheet, tableId, onSaved, onClose, onDirty }: {
       </fieldset>}
       {withStudent && <StudentFields sheet={sheet} students={students} rowId={rowId}
         onRowId={value => { setRowId(value); setUpdate(value === savedRowId ? savedUpdate : null); }}
-        newStudent={newStudent} onNewStudent={setNewStudent} update={update} onUpdate={setUpdate} disabled={pending} />}
+        newStudent={newStudent} onNewStudent={setNewStudent} update={update} onUpdate={setUpdate} disabled={busy} />}
       {sheet.error && <p className="error">{sheet.error}</p>}
       {sheet.warnings.length > 0 && <ul className="sheet-warnings">{sheet.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>}
-      {sheet.questions.length > 0 && <table className="question-table">
-        <thead><tr><th>Domanda</th><th>Lettura</th><th>Annerimento</th></tr></thead>
-        <tbody>{sheet.questions.map((question, index) => <tr key={index} className={question.status === 'multiple' || question.status === 'uncertain' ? 'doubt' : undefined}>
-          <td>{index + 1}</td><td>{sheet.readAnswers?.[index]} <small>{QUESTION_LABELS[question.status] ?? question.status}</small></td>
-          <td className="levels">{question.levels.map((level, option) => <span key={option} title={`${'ABCDEFGHIJ'[option]}: ${level}`}
-            style={{ opacity: Math.min(1, Math.max(0.12, level)) }}>{'ABCDEFGHIJ'[option]}</span>)}</td>
-        </tr>)}</tbody>
-      </table>}
+      {sheet.questions.length > 0 && <QuestionTable sheet={sheet} />}
       {withAnswers && <label>Risposte{sheet.answersToReview && <small className="match match-review"> da rivedere</small>} <small>una lettera per domanda, «-» per la vuota</small>
-        <input className="answers-input" value={answers} disabled={pending} onChange={event => setAnswers(event.target.value.toUpperCase())} maxLength={sheet.key!.length} spellCheck={false} />
+        <input className="answers-input" value={answers} disabled={busy} onChange={event => setAnswers(event.target.value.toUpperCase())} maxLength={sheet.key!.length} spellCheck={false} />
       </label>}
       {error && <p role="alert" className="error">{error}</p>}
       <div className="form-actions">
-        {withStudent && (sheet.studentMatch === 'manual' || sheet.studentMatch === 'new') && sheet.handwriting && <button type="button" className="secondary" disabled={pending}
+        {withStudent && (sheet.studentMatch === 'manual' || sheet.studentMatch === 'new') && sheet.handwriting && <button type="button" className="secondary" disabled={busy}
           onClick={() => void send('assignScanSheetStudent', { automatic: true }, false)}>Torna al riconoscimento</button>}
-        {sheet.reviewedAnswers && <button type="button" className="secondary" disabled={pending} onClick={() => void send('reviewScanSheet', { answers: null }, false)}>Torna alla lettura ottica</button>}
+        {sheet.reviewedAnswers && !processing && <button type="button" className="secondary" disabled={busy} onClick={() => void send('reviewScanSheet', { answers: null }, false)}>Torna alla lettura ottica</button>}
         {(answersChanged || studentChanged || link !== '') && <small className="unsaved" role="status">Modifiche non salvate</small>}
-        {(withAnswers || withStudent || unlinked) && <button disabled={pending || (unlinked && !link) || (sendAnswers && answers.length !== sheet.key!.length) || (sendStudent && !students)}>Conferma</button>}
+        {(withAnswers || withStudent || unlinked) && <button disabled={busy || (unlinked && !link) || (sendAnswers && answers.length !== sheet.key!.length) || (sendStudent && !students)}>Conferma</button>}
       </div>
     </form>
   </div>;
@@ -264,8 +299,8 @@ const NEW_STUDENT = '__new__';
 const EXPECTED = '__expected__';
 
 /** Inserimento a mano di studente, risposte e punti di un elaborato senza foglio scansionato. */
-function SubmissionForm({ exam, submission, variant, onChange, onClose }: {
-  exam: Exam; submission: ExamSubmission; variant: ExamVariant | undefined; onChange: (exam: Exam) => void; onClose: () => void;
+function SubmissionForm({ exam, submission, variant, reading, onChange, onClose }: {
+  exam: Exam; submission: ExamSubmission; variant: ExamVariant | undefined; reading: boolean; onChange: (exam: Exam) => void; onClose: () => void;
 }) {
   const openItems = exam.exercises.filter(item => item.kind === 'OPEN');
   const savedStudent = submission.studentMatch === 'new' ? NEW_STUDENT
@@ -312,7 +347,8 @@ function SubmissionForm({ exam, submission, variant, onChange, onClose }: {
 
   const expected = variant?.personal ? [variant.lastName, variant.firstName].filter(Boolean).join(' ') : '';
   return <form onSubmit={submit} className="submission-form">
-      <fieldset disabled={pending}>
+      {reading && <p className="hint warning">Una scansione del compito è in lettura: l'elaborato si potrà modificare quando la lettura sarà finita.</p>}
+      <fieldset disabled={pending || reading}>
         <label>Studente<select value={student} onChange={event => setStudent(event.target.value)} disabled={students === null}>
           {variant?.personal && <option value={EXPECTED}>Previsto: {expected || 'studente della variante'}</option>}
           <option value="">{students === null ? 'Caricamento…' : 'Nessuno, da identificare'}</option>
@@ -333,7 +369,7 @@ function SubmissionForm({ exam, submission, variant, onChange, onClose }: {
         </label>)}</div>}
         {openItems.length > 0 && <p className="hint">Punti degli esercizi aperti con i modificatori facoltativi <code>+</code>, <code>-</code> e <code>L</code>; vuoto se non ancora corretto.</p>}
         {error && <p role="alert" className="error">{error}</p>}
-        <div className="dialog-actions"><button type="button" className="secondary" onClick={onClose}>Annulla</button><button>Salva</button></div>
+        <div className="dialog-actions"><button type="button" className="secondary" onClick={onClose}>Annulla</button><button disabled={pending || reading}>Salva</button></div>
       </fieldset>
     </form>;
 }
@@ -492,21 +528,24 @@ export default function SubmissionList({ exam, courseId, scanId, version = 0, on
   const previous = current ? [...sorted.slice(0, position)].reverse().find(row => matches(row, filter)) ?? null : null;
   const following = current ? sorted.slice(position + 1).find(row => matches(row, filter)) ?? null : null;
 
+  // Fogli in lettura: la scansione non è finita, e il server rifiuta le modifiche agli elaborati.
+  const reading = (sheets ?? []).some(sheet => sheet.status === 'processing');
   const filters = (['all', 'review', 'error', 'empty', 'discarded'] as Filter[]).filter(value => value === 'all' || value === filter || count(value) > 0);
   return <>
     {!scanId && <div className="section-heading"><h2>Elaborati</h2>
       <div className="actions">
-        {exam.tableId && !coded.length && exam.exercises.length > 0 && <button type="button" className="secondary" disabled={pending} title="Compito a variante unica: un elaborato senza dati per ogni studente della tabella che non ne ha uno" onClick={fromTable}>Uno per ogni studente della tabella</button>}
-        {empty.length > 0 && <button type="button" className="secondary danger" disabled={pending} onClick={() => remove(empty.map(item => item.id), false)}>Elimina quelli senza dati</button>}
-        {exam.exercises.length > 0 && <button type="button" className="secondary" disabled={pending} onClick={() => coded.length ? setAdding(value => !value) : add()}>+ Elaborato</button>}
-        {exam.tableId && withData > 0 && <button type="button" disabled={pending} onClick={() => setRecording(true)}>Registra nella tabella…</button>}
+        {exam.tableId && !coded.length && exam.exercises.length > 0 && <button type="button" className="secondary" disabled={pending || reading} title="Compito a variante unica: un elaborato senza dati per ogni studente della tabella che non ne ha uno" onClick={fromTable}>Uno per ogni studente della tabella</button>}
+        {empty.length > 0 && <button type="button" className="secondary danger" disabled={pending || reading} onClick={() => remove(empty.map(item => item.id), false)}>Elimina quelli senza dati</button>}
+        {exam.exercises.length > 0 && <button type="button" className="secondary" disabled={pending || reading} onClick={() => coded.length ? setAdding(value => !value) : add()}>+ Elaborato</button>}
+        {exam.tableId && withData > 0 && <button type="button" disabled={pending || reading} onClick={() => setRecording(true)}>Registra nella tabella…</button>}
       </div></div>}
     {!scanId && <p className="hint">Un elaborato è il compito svolto da uno studente: variante, studente, risposte e punti degli esercizi aperti. Nasce senza dati quando una variante diventa definitiva o qui, e riceve i dati dalla lettura ottica o dall'inserimento a mano. Nell'elenco compaiono anche i fogli scansionati senza elaborato, da rivedere. La tabella cambia soltanto con «Registra nella tabella».</p>}
     {adding && <form className="inline-form" onSubmit={add}>
       <label>Codice della variante<input value={addCode} onChange={event => setAddCode(event.target.value)} inputMode="numeric" required autoFocus /></label>
-      <button disabled={pending}>Aggiungi</button><button type="button" className="secondary" onClick={() => setAdding(false)}>Annulla</button>
+      <button disabled={pending || reading}>Aggiungi</button><button type="button" className="secondary" onClick={() => setAdding(false)}>Annulla</button>
       <small className="hint">Per esempio la fotocopia di un foglio data a un altro studente.</small>
     </form>}
+    {reading && <p role="status" className="hint warning">Una scansione del compito è in lettura: elaborati, revisione dei fogli e registrazione nella tabella si potranno modificare quando la lettura sarà finita.</p>}
     {error && <p role="alert" className="error">{error}</p>}
     {notice && <p role="status" className="notice">{notice}</p>}
     {sheets === null && !error ? <p role="status">Caricamento…</p> : !all.length
@@ -543,7 +582,7 @@ export default function SubmissionList({ exam, courseId, scanId, version = 0, on
     <p className="hint">Fai clic su una riga per aprirla: per i fogli scansionati vedi la scansione e rivedi risposte e, nei codici anonimi, studente; per gli elaborati senza foglio inserisci a mano studente, risposte e punti. Le frecce passano alle altre righe dell'elenco. Le lettere in verde sono giuste, in rosso sbagliate, in giallo da rivedere. Un foglio con un codice già elaborato, di una variante in bozza o sconosciuta resta da rivedere finché non scegli a quale elaborato appartiene.</p>
     {current && <Dialog large closeOnBackdrop onClose={() => show(null)} title={rowTitle(current)}
       actions={<div className="sheet-nav">
-        {!scanId && current.submission && <button type="button" className="secondary small danger" disabled={pending}
+        {!scanId && current.submission && <button type="button" className="secondary small danger" disabled={pending || reading}
           onClick={() => remove([current.submission!.id], current.submission!.hasData)}>Elimina elaborato</button>}
         <button type="button" className="secondary small" disabled={!previous} onClick={() => previous && show(previous.id)}
           title={previous ? rowTitle(previous) : undefined}>‹ Precedente</button>
@@ -552,9 +591,9 @@ export default function SubmissionList({ exam, courseId, scanId, version = 0, on
       </div>}>
       {current.sheet
         ? <SheetReview key={[current.sheet.id, current.sheet.status, current.sheet.submissionId, current.sheet.reviewedAnswers, current.sheet.studentMatch, current.sheet.student?.rowId, JSON.stringify(current.sheet.newStudent), JSON.stringify(current.sheet.studentUpdate)].join('|')}
-          sheet={current.sheet} tableId={exam.tableId} onSaved={sheetSaved} onDirty={onDirty} onClose={() => { dirty.current = false; setOpen(null); }} />
+          sheet={current.sheet} tableId={exam.tableId} reading={reading} onSaved={sheetSaved} onDirty={onDirty} onClose={() => { dirty.current = false; setOpen(null); }} />
         : <SubmissionForm key={`${current.submission!.id}|${current.submission!.updatedAt}`} exam={exam} submission={current.submission!}
-          variant={variants.get(current.submission!.variantId)} onChange={onChange} onClose={() => { dirty.current = false; setOpen(null); }} />}
+          variant={variants.get(current.submission!.variantId)} reading={reading} onChange={onChange} onClose={() => { dirty.current = false; setOpen(null); }} />}
     </Dialog>}
     {recording && <Dialog large title="Registra nella tabella" onClose={() => setRecording(false)}>
       <RecordPanel examId={exam.id} />

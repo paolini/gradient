@@ -1386,6 +1386,11 @@ type ScanQuestion {
   Annerimento normalizzato di ogni casella: 0 vuota, 1 come le caselle stampate piene.
   """
   levels: [Float!]!
+
+  """
+  Per un segno incerto, risposta proposta da confermare: lettera, '-' per la vuota; null se non si può proporre.
+  """
+  suggestion: String
 }
 
 type ScanSheet {
@@ -1395,7 +1400,7 @@ type ScanSheet {
   code: Int
 
   """
-  ok, review (elaborato, risposte o studente da rivedere), reviewed (rivisto a mano), error (pagina non leggibile), discarded (scartato).
+  processing (scansione ancora in lettura), ok, review (elaborato, risposte o studente da rivedere), reviewed (rivisto a mano), error (pagina non leggibile), discarded (scartato).
   """
   status: String!
 
