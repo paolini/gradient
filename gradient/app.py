@@ -14,7 +14,9 @@ from sqlalchemy.exc import SQLAlchemyError
 from gradient.auth import router, require_user, check_origin, database_error_handler
 from strawberry.fastapi import GraphQLRouter
 
+from gradient.changes import CLIENT_HEADER, client_id
 from gradient.config import Settings
+from gradient.events import router as events_router
 from gradient.database import Database
 from gradient.printing import router as printing_router
 from gradient.answers import router as answers_router
@@ -78,7 +80,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         api_token = getattr(request.state, "api_token", None)
         if request.method == "POST" and api_token is None:
             check_origin(request)
-        return {"store": Store(request.app.state.store.database, user.id), "user": user, "api_token": api_token}
+        client = client_id(request.headers.get(CLIENT_HEADER))
+        return {"store": Store(request.app.state.store.database, user.id, client), "user": user, "api_token": api_token}
 
     @application.get("/healthz", include_in_schema=False)
     async def health():
@@ -89,6 +92,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Pagina pubblica delle risposte giuste: senza login, soltanto se il docente ha attivato il link.
     application.include_router(answers_router)
     application.include_router(scanning.router)
+    application.include_router(events_router)
     application.include_router(GradientGraphQLRouter(schema, context_getter=context, allow_queries_via_get=False), prefix="/graphql")
     frontend = Path(__file__).resolve().parents[1] / "frontend" / "dist"
     if frontend.is_dir():

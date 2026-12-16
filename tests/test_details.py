@@ -42,7 +42,7 @@ class MemoryDatabase:
     def __init__(self):
         self.sessions = MemorySession()
 
-    def sessions_for(self, user_id):
+    def sessions_for(self, user_id, client=None):
         return self.sessions
 
 

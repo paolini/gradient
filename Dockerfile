@@ -34,6 +34,7 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3).close()"]
 # Un solo worker contiene il consumo di RAM. Migrazioni opzionali via GRADIENT_AUTO_MIGRATE.
-# I log di accesso possono contenere i codici OAuth nelle query delle callback.
+# I log di accesso possono contenere i codici OAuth nelle query delle callback. Gli stream degli
+# avvisi in tempo reale non finiscono da soli: all'arresto si chiudono dopo 5 secondi.
 ENTRYPOINT ["gradient-entrypoint"]
-CMD ["uvicorn", "gradient.app:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--no-access-log", "--no-proxy-headers"]
+CMD ["uvicorn", "gradient.app:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--timeout-graceful-shutdown", "5", "--no-access-log", "--no-proxy-headers"]

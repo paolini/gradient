@@ -64,12 +64,29 @@ export type ApiToken = { id: string; name: string; readOnly: boolean; createdAt:
 type FieldError = { field: string; code: string; message: string };
 export type MutationResult<T> = T & { errors: FieldError[] };
 
+/** Scheda del browser: non riceve gli avvisi in tempo reale delle proprie modifiche (vedi live.ts). */
+export const CLIENT_ID = crypto.randomUUID();
+
+// Mutation in corso e concluse: una rilettura in tempo reale vale soltanto se nessuna mutation di questa
+// scheda è in corso o si è conclusa nel frattempo, altrimenti potrebbe riportare valori precedenti.
+let mutationsRunning = 0;
+let mutationsDone = 0;
+/** -1 se una mutation è in corso, altrimenti il numero di mutation concluse. */
+export const mutationStamp = () => mutationsRunning ? -1 : mutationsDone;
+
 export async function graphql<T>(query: string, variables: Record<string, unknown> = {}): Promise<T> {
+  if (!/^\s*mutation\b/.test(query)) return request<T>(query, variables);
+  mutationsRunning++;
+  try { return await request<T>(query, variables); }
+  finally { mutationsRunning--; mutationsDone++; }
+}
+
+async function request<T>(query: string, variables: Record<string, unknown>): Promise<T> {
   let response: Response;
   try {
     response = await fetch('/graphql', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Gradient-Request': '1' },
+      headers: { 'Content-Type': 'application/json', 'X-Gradient-Request': '1', 'X-Gradient-Client': CLIENT_ID },
       body: JSON.stringify({ query, variables }),
     });
   } catch {
@@ -101,6 +118,7 @@ const EXAM = 'id courseId title pointsCorrect pointsWrong pointsBlank header dat
 export const operations = {
   courses: 'query Courses { courses { id name academicYear degreeProgram } }',
   tables: 'query Tables($courseId: ID!) { courseTables(courseId: $courseId) { id courseId name date location } }',
+  tableLive: `query TableLive($tableId: ID!) { tableColumns(tableId: $tableId) { ${COLUMN} } studentRows(tableId: $tableId) { ${ROW} } }`,
   tableRows: `query TableRows($tableId: ID!) { studentRows(tableId: $tableId) { ${ROW} } }`,
   tableData: `query TableData($tableId: ID!) { tableColumns(tableId: $tableId) { ${COLUMN} } studentRows(tableId: $tableId) { ${ROW} } tableViews(tableId: $tableId) { ${VIEW} } }`,
   createCourse: 'mutation CreateCourse($input: CreateCourseInput!) { createCourse(input: $input) { course { id name academicYear degreeProgram } errors { field code message } } }',

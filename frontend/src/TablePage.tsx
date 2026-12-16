@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { graphql, operations, requireSuccess } from './api';
 import type { Course, CourseTable, Formula, MutationResult, RowSort, SharedTable, StudentRow, TableColumn, TableView } from './api';
@@ -11,9 +11,26 @@ import { DEFAULT_CSV_OPTIONS, KIND_LABELS, csvContent, isBuiltin, isNumberKind, 
 import { LoadError, NotFound, courseDetails, courseHref, message, tableDetails, Required, RequiredLegend } from './common';
 import Dialog from './Dialog';
 import Grid from './Grid';
+import { stableRead, useLiveUpdates } from './live';
 import SharesDialog from './Shares';
 
 type TableData = { tableColumns: TableColumn[]; studentRows: StudentRow[]; tableViews: TableView[] };
+
+/** Colonne e righe rilette dopo un avviso in tempo reale. Le viste restano quelle della pagina (ordine
+ *  delle righe e filtro non cambiano finché non si riapplicano), con le colonne nuove in fondo, come sul
+ *  server, e senza quelle eliminate o non più visibili. */
+function mergeLive(current: TableData, fresh: Pick<TableData, 'tableColumns' | 'studentRows'>): TableData {
+  const ids = fresh.tableColumns.map(column => column.id);
+  const known = new Set(ids);
+  return {
+    ...fresh,
+    tableViews: current.tableViews.map(view => {
+      const order = view.columnOrder.filter(id => known.has(id));
+      const present = new Set(order);
+      return { ...view, columnOrder: [...order, ...ids.filter(id => !present.has(id))], hiddenColumns: view.hiddenColumns.filter(id => known.has(id)) };
+    }),
+  };
+}
 type ViewSettings = Pick<TableView, 'columnOrder' | 'hiddenColumns' | 'uncoloredColumns' | 'rowSort' | 'filter' | 'matchingRows'>;
 
 /** Campi della vista per saveTableView. */
@@ -287,6 +304,14 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
     );
     return () => { active = false; };
   }, [tableId, revision]);
+
+  // Modifiche di altri utenti (colleghi, condivisioni): si rileggono colonne e righe.
+  const refreshLive = useCallback(() => {
+    stableRead(() => graphql<Pick<TableData, 'tableColumns' | 'studentRows'>>(operations.tableLive, { tableId })).then(
+      fresh => { if (fresh) setData(current => current && current.studentRows.every(row => row.tableId === tableId) ? mergeLive(current, fresh) : current); },
+      failure => setError(message(failure, 'Aggiornamento della tabella non riuscito: ricaricare la pagina.')));
+  }, [tableId]);
+  useLiveUpdates(data ? `/events/tables/${tableId}` : null, refreshLive);
 
   const view = data?.tableViews.find(item => item.active) ?? data?.tableViews[0];
   viewIdRef.current = view?.id ?? null;

@@ -32,7 +32,7 @@ dev:
 	$(NPM) --prefix frontend run dev
 
 backend:
-	$(UV) run uvicorn gradient.app:app --host 127.0.0.1 --port 8000 --reload
+	$(UV) run uvicorn gradient.app:app --host 127.0.0.1 --port 8000 --reload --timeout-graceful-shutdown 2
 
 migrate:
 	$(UV) run alembic upgrade head
