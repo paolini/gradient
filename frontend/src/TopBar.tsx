@@ -51,6 +51,7 @@ export default function TopBar({ user, pending, onLogout }: { user: User; pendin
         {open && <div className="user-dropdown" role="menu" aria-label="Account">
           <div className="user-info"><strong>{user.name}</strong><span>{user.email}</span><span>Accesso con {provider}</span></div>
           <a ref={firstItemRef} role="menuitem" href="#/token" onClick={() => setOpen(false)}>Token API</a>
+          <a role="menuitem" href="https://codeberg.org/paolini/gradient" target="_blank" rel="noopener noreferrer" onClick={() => setOpen(false)}>Codice sorgente (AGPL)</a>
           <button type="button" role="menuitem" disabled={pending} onClick={() => { setOpen(false); onLogout(); }}>Esci</button>
         </div>}
       </div>
