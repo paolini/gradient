@@ -23,6 +23,7 @@ PRINT_TIMEOUT_SECONDS = 180
 EXAM_TEMPLATE = Path(__file__).parent / "exam_template.typ"
 OPEN_TEMPLATE = Path(__file__).parent / "exam_open_a3.typ"
 ANSWERS_QR_TEMPLATE = Path(__file__).parent / "answers_qr.typ"
+SOLUTIONS_TEMPLATE = Path(__file__).parent / "exam_solutions.typ"
 FILE_PATTERN = re.compile(r"(\w+)\.typ:(\d+):(\d+)")
 # Il processo occupa 50-90 MB: si chiude dopo un periodo di inattività e si ricrea quando serve.
 IDLE_SECONDS = 300

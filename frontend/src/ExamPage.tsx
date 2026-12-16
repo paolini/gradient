@@ -609,14 +609,17 @@ async function reloadExam(id: string) {
   return (await graphql<{ exam: Exam }>(operations.exam, { id })).exam;
 }
 
-/** Link pubblico, senza login, con le risposte giuste di ogni codice compito. Il codice del link
- * si crea una volta e non cambia attivando o disattivando il link: il QR si stampa prima della prova. */
-function AnswersLinkSection({ exam, onChange }: { exam: Exam; onChange: (exam: Exam) => void }) {
+/** Materiale per gli studenti: soluzioni ed esercizi per esercitarsi (PDF), per ogni compito con esercizi, e
+ * link pubblico, senza login, con le risposte giuste di ogni codice compito. Il codice del link si crea una
+ * volta e non cambia attivando o disattivando il link: il QR si stampa prima della prova. */
+function StudentsSection({ exam, onChange }: { exam: Exam; onChange: (exam: Exam) => void }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
-  const [downloading, setDownloading] = useState(false);
+  const [downloading, setDownloading] = useState<'' | 'qr' | 'solutions' | 'practice'>('');
   const url = exam.answersToken ? `${window.location.origin}/r/${exam.answersToken}` : '';
+  // Il link serve ai compiti con varianti con codice e risposta multipla; se esiste resta gestibile.
+  const linkable = Boolean(exam.answersToken) || (exam.variants.some(variant => variant.code !== null) && exam.exercises.some(item => item.kind === 'CHOICE'));
 
   async function run(operation: string, field: string, variables: Record<string, unknown> = {}) {
     setPending(true); setError(''); setCopied(false);
@@ -635,32 +638,43 @@ function AnswersLinkSection({ exam, onChange }: { exam: Exam; onChange: (exam: E
     catch { setError('Copia non riuscita: selezionare il link a mano.'); }
   }
 
-  async function downloadQr() {
-    setPending(true); setDownloading(true); setError('');
-    try { await downloadFile(`/exams/${encodeURIComponent(exam.id)}/answers-qr`, 'risposte-qr.pdf'); }
+  async function download(kind: 'qr' | 'solutions' | 'practice') {
+    const paths = { qr: 'answers-qr', solutions: 'solutions', practice: 'solutions?practice=true' };
+    const names = { qr: 'risposte-qr.pdf', solutions: 'soluzioni.pdf', practice: 'esercitazione.pdf' };
+    setPending(true); setDownloading(kind); setError('');
+    try { await downloadFile(`/exams/${encodeURIComponent(exam.id)}/${paths[kind]}`, names[kind]); }
     catch (failure) { setError(message(failure, 'Scaricamento non riuscito.')); }
-    finally { setPending(false); setDownloading(false); }
+    finally { setPending(false); setDownloading(''); }
   }
 
+  const waiting = { qr: 'Preparazione del foglio con il QR…', solutions: 'Preparazione delle soluzioni…', practice: 'Preparazione degli esercizi…' };
   return <section className="exam-section">
-    <div className="section-heading"><h2>Risposte per gli studenti</h2>
-      {!exam.answersToken
-        ? <button type="button" disabled={pending} onClick={() => void run(operations.createExamAnswersLink, 'createExamAnswersLink')}>Crea link</button>
-        : exam.answersEnabled
-          ? <button type="button" className="secondary danger" disabled={pending} onClick={() => void run(operations.setExamAnswersLink, 'setExamAnswersLink', { enabled: false })}>Disattiva link</button>
-          : <button type="button" disabled={pending} onClick={() => void run(operations.setExamAnswersLink, 'setExamAnswersLink', { enabled: true })}>Attiva link</button>}</div>
-    {exam.answersToken
-      ? <><p className="answers-link"><a href={url} target="_blank" rel="noreferrer">{url}</a>
-          <span className={exam.answersEnabled ? 'answers-state active' : 'answers-state'}>{exam.answersEnabled ? 'Attivo' : 'Non attivo'}</span>
-          <button type="button" className="secondary" onClick={() => void copy()}>{copied ? 'Copiato' : 'Copia'}</button>
-          <button type="button" className="secondary" disabled={pending} onClick={() => void downloadQr()}>{downloading && <Spinner />}Scarica QR (PDF)</button>
-          <button type="button" className="secondary danger" disabled={pending} onClick={remove}>Elimina link</button></p>
-        <p className="hint">{exam.answersEnabled
-          ? 'Chiunque abbia il link, anche senza login, inserendo un codice compito vede le lettere giuste nell\'ordine del foglio; non vede testi né nomi degli studenti. Il link resta attivo finché non lo disattivi.'
-          : 'Il link non mostra ancora nulla: attivarlo a prova conclusa. Attivando e disattivando il link l\'indirizzo resta lo stesso, quindi il QR si può stampare subito.'}
-          {' '}Il PDF contiene il QR e, più in piccolo, le risposte giuste di ogni codice compito: non mostrarlo prima della fine della prova.</p></>
-      : <p className="hint">Il link permetterà a chi lo apre, anche senza login, di vedere le risposte giuste di un codice compito. Si crea disattivato: si può stampare subito il QR e attivare il link a prova conclusa.</p>}
-    {downloading && <Waiting text="Preparazione del foglio con il QR…" />}
+    <div className="section-heading"><h2>Per gli studenti</h2></div>
+    <div className="toolbar">
+      <button type="button" className="secondary" disabled={pending} onClick={() => void download('solutions')}>{downloading === 'solutions' && <Spinner />}Soluzioni (PDF)</button>
+      <button type="button" className="secondary" disabled={pending} onClick={() => void download('practice')}>{downloading === 'practice' && <Spinner />}Esercizi per esercitarsi (PDF)</button>
+    </div>
+    <p className="hint">Tutti gli esercizi del compito con tutte le varianti, senza codici né nomi degli studenti. Le soluzioni segnano la risposta giusta e riportano le soluzioni degli esercizi aperti, se inserite; gli esercizi per esercitarsi non hanno né l\'una né le altre, e le risposte sono mescolate.</p>
+    {linkable && <>
+      <div className="section-heading subsection"><h3>Link alle risposte</h3>
+        {!exam.answersToken
+          ? <button type="button" disabled={pending} onClick={() => void run(operations.createExamAnswersLink, 'createExamAnswersLink')}>Crea link</button>
+          : exam.answersEnabled
+            ? <button type="button" className="secondary danger" disabled={pending} onClick={() => void run(operations.setExamAnswersLink, 'setExamAnswersLink', { enabled: false })}>Disattiva link</button>
+            : <button type="button" disabled={pending} onClick={() => void run(operations.setExamAnswersLink, 'setExamAnswersLink', { enabled: true })}>Attiva link</button>}</div>
+      {exam.answersToken
+        ? <><p className="answers-link"><a href={url} target="_blank" rel="noreferrer">{url}</a>
+            <span className={exam.answersEnabled ? 'answers-state active' : 'answers-state'}>{exam.answersEnabled ? 'Attivo' : 'Non attivo'}</span>
+            <button type="button" className="secondary" onClick={() => void copy()}>{copied ? 'Copiato' : 'Copia'}</button>
+            <button type="button" className="secondary" disabled={pending} onClick={() => void download('qr')}>{downloading === 'qr' && <Spinner />}Scarica QR (PDF)</button>
+            <button type="button" className="secondary danger" disabled={pending} onClick={remove}>Elimina link</button></p>
+          <p className="hint">{exam.answersEnabled
+            ? 'Chiunque abbia il link, anche senza login, inserendo un codice compito vede le lettere giuste nell\'ordine del foglio; non vede testi né nomi degli studenti. Il link resta attivo finché non lo disattivi.'
+            : 'Il link non mostra ancora nulla: attivarlo a prova conclusa. Attivando e disattivando il link l\'indirizzo resta lo stesso, quindi il QR si può stampare subito.'}
+            {' '}Il PDF contiene il QR e, più in piccolo, le risposte giuste di ogni codice compito: non mostrarlo prima della fine della prova.</p></>
+        : <p className="hint">Il link permetterà a chi lo apre, anche senza login, di vedere le risposte giuste di un codice compito. Si crea disattivato: si può stampare subito il QR e attivare il link a prova conclusa.</p>}
+    </>}
+    {downloading && <Waiting text={waiting[downloading]} />}
     {error && <p role="alert" className="error">{error}</p>}
   </section>;
 }
@@ -809,7 +823,7 @@ export default function ExamPage({ courseId, examId }: { courseId: string; examI
       <SettingsForm key={exam.id} exam={exam} tables={tables.items} onSaved={setExam} />
       <ExercisesSection exam={exam} onChange={setExam} />
       <section className="exam-section"><SubmissionList exam={exam} courseId={courseId} version={scansVersion} onChange={setExam} onReload={() => void refresh()} /></section>
-      {(exam.answersToken || (exam.variants.some(variant => variant.code !== null) && exam.exercises.some(item => item.kind === 'CHOICE'))) && <AnswersLinkSection exam={exam} onChange={setExam} />}
+      {exam.exercises.length > 0 && <StudentsSection exam={exam} onChange={setExam} />}
       <VariantsSection exam={exam} tables={tables.items} onChange={setExam} />
       {exam.template === 'A4' && <ScansSection exam={exam} courseId={courseId} live={live} version={scansVersion} onUpdate={onScansUpdate} />}
     </div>
