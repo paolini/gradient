@@ -65,3 +65,7 @@ L'immagine Docker contiene frontend e backend sulla porta 8000. Si può usare qu
 Il controllo di salute è `GET /healthz`. L'immagine non crea database né utenti MariaDB e non richiede volumi.
 
 Facoltativo: il riconoscimento della scrittura a mano, che abbina i fogli dei codici anonimi agli studenti, è un servizio separato (circa 250 MB inattivo, 1,4 GB mentre lavora; il modello si libera dopo 10 minuti senza richieste). Avviare l'immagine `paolini/gradient-ocr:main` nella stessa rete, senza esporre porte (`docker run -d --name gradient-ocr --restart unless-stopped --network app-network -e OCR_THREADS=2 paolini/gradient-ocr:main`), e impostare `OCR_URL=http://gradient-ocr:8001` nel `.env.production`. Senza `OCR_URL` lo studente dei fogli anonimi si sceglie a mano.
+
+## Licenza
+
+Gradient è software libero, distribuito secondo la GNU Affero General Public License, versione 3 o successiva: vedere [LICENSE](LICENSE).
