@@ -301,6 +301,6 @@ async def exam_solutions_typst(exam_id: str, request: Request, practice: bool = 
     if isinstance(source, JSONResponse):
         return source
     title, day, document, files, _ = source
-    what = "degli esercizi per esercitarsi" if practice else "delle soluzioni"
+    what = "del testo degli esercizi" if practice else "delle soluzioni"
     stem = file_stem(title + (" esercitazione" if practice else " soluzioni"), day)
     return typst_zip(stem, SOLUTIONS_TEMPLATE, document, files, SOLUTIONS_README.format(what=what, title=title, stem=stem))
