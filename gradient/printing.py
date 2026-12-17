@@ -173,6 +173,22 @@ stampa di ogni variante: i fogli stampati da questo sorgente modificato potrebbe
 """
 
 
+def typst_zip(title: str, template, document: str, files: dict[str, str], readme: str) -> Response:
+    """Sorgente Typst in uno ZIP compilabile con typst compile main.typ: modello, data.json e testi del docente."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("main.typ", template.read_text(encoding="utf-8"))
+        archive.writestr("data.json", document)
+        for name, content in files.items():
+            archive.writestr(f"{name}.typ", content)
+        archive.writestr("LEGGIMI.txt", readme)
+    name = filename(title).removesuffix(".pdf") + "-typst.zip"
+    return Response(buffer.getvalue(), media_type="application/zip", headers={
+        "Content-Disposition": f"attachment; filename=\"{name}\"; filename*=UTF-8''{quote(name)}",
+        "Cache-Control": "no-store",
+    })
+
+
 @router.get("/exams/{exam_id}/typst", include_in_schema=False)
 async def exam_typst(exam_id: str, request: Request, paper: str = "a3", flip_back: bool = False, unprinted: bool = False, user=Depends(require_user)):
     """Sorgente Typst del PDF in uno ZIP compilabile con typst compile main.typ; non registra stampe."""
@@ -183,18 +199,8 @@ async def exam_typst(exam_id: str, request: Request, paper: str = "a3", flip_bac
     prepared = prepare(course, data, paper, flip_back, unprinted)
     if isinstance(prepared, JSONResponse):
         return prepared
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr("main.typ", prepared.template.read_text(encoding="utf-8"))
-        archive.writestr("data.json", prepared.document)
-        for name, content in prepared.files.items():
-            archive.writestr(f"{name}.typ", content)
-        archive.writestr("LEGGIMI.txt", README.format(title=prepared.title, omr="" if prepared.open else OMR_NOTE))
-    name = filename(prepared.title).removesuffix(".pdf") + "-typst.zip"
-    return Response(buffer.getvalue(), media_type="application/zip", headers={
-        "Content-Disposition": f"attachment; filename=\"{name}\"; filename*=UTF-8''{quote(name)}",
-        "Cache-Control": "no-store",
-    })
+    return typst_zip(prepared.title, prepared.template, prepared.document, prepared.files,
+                     README.format(title=prepared.title, omr="" if prepared.open else OMR_NOTE))
 
 
 @router.get("/exams/{exam_id}/answers-qr", include_in_schema=False)
@@ -226,11 +232,20 @@ async def exam_answers_qr(exam_id: str, request: Request, user=Depends(require_u
     return pdf_response(pdf, data.exam.title + " risposte QR")
 
 
-@router.get("/exams/{exam_id}/solutions", include_in_schema=False)
-async def exam_solutions(exam_id: str, request: Request, practice: bool = False, user=Depends(require_user)):
-    """PDF A4 da distribuire agli studenti: tutti gli esercizi con tutte le varianti, con la risposta giusta
-    segnata e le soluzioni degli aperti; con practice, per esercitarsi, senza soluzioni e con le risposte
-    mescolate. Vale per ogni modello di stampa, non dipende dalle varianti e non registra stampe."""
+SOLUTIONS_README = """Sorgente Typst {what} del compito «{title}», esportato da Gradient.
+
+Per compilarlo con Typst (https://typst.app), dalla cartella estratta:
+
+    typst compile main.typ
+
+main.typ è il modello di stampa, data.json contiene titolo, esercizi e varianti nell'ordine del
+documento e ogni altro file .typ è un testo del docente (esercizi, risposte, soluzioni).
+I pacchetti importati dagli esercizi, se presenti, vengono scaricati da Typst alla prima compilazione.
+"""
+
+
+async def solutions_source(exam_id: str, request: Request, practice: bool, user):
+    """Titolo del compito, data.json, testi e nomi dei campi delle soluzioni del compito; oppure l'errore."""
     loaded = await load(exam_id, request, user)
     if isinstance(loaded, JSONResponse):
         return loaded
@@ -243,8 +258,33 @@ async def exam_solutions(exam_id: str, request: Request, practice: bool = False,
         f"{course.name} · {course.academic_year}", data.exam.title, format_date(data.exam.date) if data.exam.date else "", exercises,
         seed=data.exam.id, practice=practice,
         points=tuple(format_decimal(value) for value in (data.exam.points_correct, data.exam.points_wrong, data.exam.points_blank)))
+    return data.exam.title, document, files, labels
+
+
+@router.get("/exams/{exam_id}/solutions", include_in_schema=False)
+async def exam_solutions(exam_id: str, request: Request, practice: bool = False, user=Depends(require_user)):
+    """PDF A4 da distribuire agli studenti: tutti gli esercizi con tutte le varianti, con la risposta giusta
+    segnata e le soluzioni degli aperti; con practice, per esercitarsi, senza soluzioni e con le risposte
+    mescolate. Vale per ogni modello di stampa, non dipende dalle varianti e non registra stampe."""
+    source = await solutions_source(exam_id, request, practice, user)
+    if isinstance(source, JSONResponse):
+        return source
+    title, document, files, labels = source
     try:
         pdf, _, _ = await to_thread.run_sync(lambda: render_exam_pdf(document, files, SOLUTIONS_TEMPLATE))
     except TypstRenderError as error:
         return typst_problem(error, labels)
-    return pdf_response(pdf, data.exam.title + (" esercitazione" if practice else " soluzioni"))
+    return pdf_response(pdf, title + (" esercitazione" if practice else " soluzioni"))
+
+
+@router.get("/exams/{exam_id}/solutions/typst", include_in_schema=False)
+async def exam_solutions_typst(exam_id: str, request: Request, practice: bool = False, user=Depends(require_user)):
+    """Sorgente Typst delle soluzioni (o, con practice, degli esercizi per esercitarsi) in uno ZIP
+    compilabile con typst compile main.typ."""
+    source = await solutions_source(exam_id, request, practice, user)
+    if isinstance(source, JSONResponse):
+        return source
+    title, document, files, _ = source
+    what = "degli esercizi per esercitarsi" if practice else "delle soluzioni"
+    return typst_zip(title + (" esercitazione" if practice else " soluzioni"), SOLUTIONS_TEMPLATE, document, files,
+                     SOLUTIONS_README.format(what=what, title=title))
