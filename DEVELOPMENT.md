@@ -241,10 +241,12 @@ Le migrazioni automatiche si applicano soltanto quando il comando da avviare è 
 
 ### Pubblicazione su Docker Hub
 
-Il workflow [.github/workflows/docker.yml](.github/workflows/docker.yml) costruisce e pubblica l'immagine `linux/amd64` a ogni push sul branch `main`. Legge la versione da `project.version` in `pyproject.toml` (attualmente `0.7.0`) e pubblica la stessa build con i tag:
+Il workflow [.github/workflows/docker.yml](.github/workflows/docker.yml) costruisce e pubblica l'immagine `linux/amd64` a ogni push sul branch `main`. Legge la versione da `project.version` in `pyproject.toml` e pubblica la stessa build con i tag:
 
 - `paolini/gradient:vX.Y.Z`;
 - `paolini/gradient:main`.
+
+Il workflow non esegue il deploy: il server può aggiornare il container da sé osservando il registro, per esempio con What's Up Docker, oppure si aggiorna a mano. Le migrazioni non sono automatiche, salvo `GRADIENT_AUTO_MIGRATE=true`.
 
 La versione deve avere il formato `X.Y.Z`; una versione non valida interrompe il workflow prima della pubblicazione. I tag versionati sono immutabili: se `paolini/gradient:vX.Y.Z` esiste già su Docker Hub il workflow si interrompe senza pubblicare, e si interrompe anche se la verifica non riesce.
 
