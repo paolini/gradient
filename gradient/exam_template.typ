@@ -2,6 +2,8 @@
 // I dati arrivano da data.json; i testi Typst del docente sono file separati inclusi per nome,
 // mentre nomi e matricole sono stringhe e quindi stampati come testo, senza interpretarli.
 #let data = json("data.json")
+// Cartella dei testi del docente: vuota nella compilazione di Gradient, quella del sorgente scaricato nello ZIP.
+#let dir = data.at("dir", default: "")
 // Tutte le scritte sono nere: le stampanti retinano il grigio e il testo piccolo diventa illeggibile.
 #let letters = "ABCDEFGHIJ".clusters()
 
@@ -116,20 +118,20 @@
   )
   if data.header {
     v(2.5mm)
-    include "header.typ"
+    include dir + "header.typ"
   }
   v(3mm)
   columns(2, gutter: 6mm, for (index, item) in sheet.items.enumerate() {
     let body = grid(columns: (auto, 1fr), column-gutter: 1.5mm,
       text(weight: "bold", str(index + 1) + "."),
       {
-        include item.text + ".typ"
+        include dir + item.text + ".typ"
         v(1mm)
         // Altezza delle righe sull'ingombro reale: le frazioni in linea non si sovrappongono.
         set text(top-edge: "bounds", bottom-edge: "bounds")
         grid(columns: (auto, 1fr), column-gutter: 1.2mm, row-gutter: 1mm, align: (left + horizon, left + horizon),
           ..item.options.enumerate().map(((position, file)) => (
-            text(weight: "bold", letters.at(position) + ")"), include file + ".typ",
+            text(weight: "bold", letters.at(position) + ")"), include dir + file + ".typ",
           )).flatten())
       },
     )

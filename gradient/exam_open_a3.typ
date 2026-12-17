@@ -6,6 +6,8 @@
 // I dati arrivano da data.json; i testi Typst del docente sono file separati inclusi per nome,
 // mentre nomi e matricole sono stringhe e quindi stampati come testo, senza interpretarli.
 #let data = json("data.json")
+// Cartella dei testi del docente: vuota nella compilazione di Gradient, quella del sorgente scaricato nello ZIP.
+#let dir = data.at("dir", default: "")
 // Tutte le scritte sono nere: le stampanti retinano il grigio e il testo piccolo diventa illeggibile.
 #let page-width = 210mm
 #let page-height = 297mm
@@ -31,7 +33,7 @@
   text(size: 12pt, weight: "bold")[Esercizio #number]
   if item.points != "" { text(size: 10.5pt)[ #h(1mm) (#item.points)] }
   v(2mm)
-  include item.text + ".typ"
+  include dir + item.text + ".typ"
 }
 
 #let cover(sheet) = {
@@ -57,7 +59,7 @@
   }
   if data.header {
     v(3mm)
-    include "header.typ"
+    include dir + "header.typ"
   }
   v(3mm)
   line(length: 100%, stroke: 0.4pt)

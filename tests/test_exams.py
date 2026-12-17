@@ -4,6 +4,7 @@ import os
 import re
 import tempfile
 import zipfile
+from pathlib import Path
 from datetime import datetime
 from uuid import uuid4
 
@@ -410,13 +411,26 @@ async def printed_variants(client, exam_id):
         return {variant.code: (variant.bubbles, variant.printed_at) for variant in variants}
 
 
+def zip_stem(content: bytes) -> str:
+    """Prefisso comune dei file del sorgente scaricato: {stem}.typ, {stem}.json, {stem}-LEGGIMI.txt e la cartella {stem}/."""
+    with zipfile.ZipFile(io.BytesIO(content)) as archive:
+        names = archive.namelist()
+    [main] = [name for name in names if "/" not in name and name.endswith(".typ")]
+    stem = main.removesuffix(".typ")
+    assert {f"{stem}.json", f"{stem}-LEGGIMI.txt"} <= set(names)
+    assert all(name in (main, f"{stem}.json", f"{stem}-LEGGIMI.txt") or name.startswith(f"{stem}/") for name in names)
+    return stem
+
+
 def compile_zip(content: bytes) -> bytes:
-    """Compila con Typst il sorgente scaricato, come farebbe il docente sul proprio computer."""
+    """Compila con Typst il sorgente scaricato, come farebbe il docente sul proprio computer, nella
+    stessa cartella di un altro sorgente estratto prima: i file non si sovrappongono."""
+    stem = zip_stem(content)
     with tempfile.TemporaryDirectory() as directory:
+        (Path(directory) / "data.json").write_text("{}")
         with zipfile.ZipFile(io.BytesIO(content)) as archive:
-            assert {"main.typ", "data.json", "LEGGIMI.txt"} <= set(archive.namelist())
             archive.extractall(directory)
-        return typst.compile(os.path.join(directory, "main.typ"))
+        return typst.compile(os.path.join(directory, f"{stem}.typ"))
 
 
 def test_print_pdf(users):
@@ -466,6 +480,15 @@ def test_print_pdf(users):
     assert compile_zip(source.content).startswith(b"%PDF")
     assert client.portal.call(printed_variants, client, exam_id) == printed
     assert client.get(f"/exams/{exam_id}/typst", headers={"X-Gradient-Request": ""}).status_code == 403
+
+    # Con la data del compito i nomi dei file iniziano con la data in formato inverso, anche dentro lo ZIP.
+    gql(client, "mutation($input: UpdateExamInput!) { updateExam(input: $input) { errors { code } } }",
+        input={"id": exam_id, "title": "Scritto di prova", "pointsCorrect": "1", "pointsWrong": "0", "pointsBlank": "0", "date": "2027-01-15"})
+    assert 'filename="2027-01-15-scritto-di-prova.pdf"' in client.get(url).headers["content-disposition"]
+    dated = client.get(f"/exams/{exam_id}/typst")
+    assert 'filename="2027-01-15-scritto-di-prova-typst.zip"' in dated.headers["content-disposition"]
+    assert zip_stem(dated.content) == "2027-01-15-scritto-di-prova" and compile_zip(dated.content).startswith(b"%PDF")
+    printed = client.portal.call(printed_variants, client, exam_id)
 
     # Rese definitive: un elaborato senza dati per variante stampata; le varianti definitive si ristampano soltanto con le stesse caselle.
     made = gql(client, "mutation($id: ID!) { createVariantSubmissions(examId: $id) { createdCount errors { code } } }", id=exam_id)["createVariantSubmissions"]
@@ -609,7 +632,7 @@ def test_open_exercises_and_a3_print(users):
     assert compile_zip(client.get(f"/exams/{exam_id}/typst?paper=a4").content).startswith(b"%PDF")
     assert client.get(url + "?flip_back=true").status_code == 200
     with zipfile.ZipFile(io.BytesIO(client.get(f"/exams/{exam_id}/typst?flip_back=true").content)) as archive:
-        assert json.loads(archive.read("data.json"))["flip_back"] is True
+        assert json.loads(archive.read("scritto-aperto.json"))["flip_back"] is True
     assert client.get(f"/exams/{exam_id}/typst?paper=a5").json()["code"] == "INVALID_INPUT"
     ids = [item["id"] for item in exam["exercises"]]
     # La prima stampa senza codici crea la variante unica, senza codice e ancora inutilizzata.
