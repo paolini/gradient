@@ -4,6 +4,8 @@
 // Niente codici né dati degli studenti: è materiale da distribuire.
 // I dati arrivano da data.json; i testi Typst del docente sono file separati inclusi per nome.
 #let data = json("data.json")
+// Cartella dei testi del docente: vuota nella compilazione di Gradient, quella del sorgente scaricato nello ZIP.
+#let dir = data.at("dir", default: "")
 // Tutte le scritte sono nere: le stampanti retinano il grigio e il testo piccolo diventa illeggibile.
 #let letters = "ABCDEFGHIJ".clusters()
 
@@ -45,14 +47,14 @@
       v(2mm)
       block(sticky: true, text(weight: "bold", style: "italic")[Variante #index])
     }
-    include variant.text + ".typ"
+    include dir + variant.text + ".typ"
     if variant.options.len() > 0 {
       v(1mm)
       // Altezza delle righe sull'ingombro reale: le frazioni in linea non si sovrappongono.
       set text(top-edge: "bounds", bottom-edge: "bounds")
       grid(columns: (auto, 1fr), column-gutter: 2mm, row-gutter: 1.2mm, align: (left + horizon, left + horizon),
         ..variant.options.enumerate().map(((position, file)) => (
-          letter(letters.at(position), position == variant.correct), include file + ".typ",
+          letter(letters.at(position), position == variant.correct), include dir + file + ".typ",
         )).flatten())
     }
     if variant.solution != none {
@@ -60,7 +62,7 @@
       block(width: 100%, stroke: (left: 1pt), inset: (left: 3mm, y: 1mm), {
         text(weight: "bold")[Soluzione]
         v(0.5mm)
-        include variant.solution + ".typ"
+        include dir + variant.solution + ".typ"
       })
     }
   }

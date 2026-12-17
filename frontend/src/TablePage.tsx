@@ -617,7 +617,7 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
       }} hasNameColumns={visibleColumns.some(column => ['MATRICOLA', 'LAST_NAME', 'FIRST_NAME'].includes(column.kind))} />}
       <p className="hint">Frecce per spostarsi · Invio o digitazione per modificare · Invio/Tab per confermare · Esc per annullare · Canc per svuotare · Maiusc+Spazio o casella per selezionare la riga, Maiusc+frecce o Maiusc+clic per un intervallo, Ctrl+A per tutte</p>
     </>}
-    {dialog?.type === 'export' && view && <ExportDialog fileName={`${table.name} - ${view.name}`} columns={visibleColumns} rows={shownRows} selected={selected} onClose={() => setDialog(null)} />}
+    {dialog?.type === 'export' && view && <ExportDialog fileName={`${table.date ? `${table.date}-` : ''}${table.name} - ${view.name}`} columns={visibleColumns} rows={shownRows} selected={selected} onClose={() => setDialog(null)} />}
     {dialog?.type === 'add-column' && <ColumnDialog tableId={tableId} columns={data?.tableColumns ?? []} rows={orderedRows} onSaved={columnSaved} onClose={() => setDialog(null)} />}
     {dialog?.type === 'edit-column' && <ColumnDialog tableId={tableId} column={dialog.column} columns={data?.tableColumns ?? []} rows={orderedRows} onSaved={columnSaved} onClose={() => setDialog(null)} />}
     {dialog?.type === 'columns' && data && view && <ColumnsDialog columns={data.tableColumns} view={view} onChange={updateView} onClose={() => setDialog(null)} />}
