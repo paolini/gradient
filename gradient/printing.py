@@ -279,9 +279,9 @@ async def solutions_source(exam_id: str, request: Request, practice: bool, user)
 
 @router.get("/exams/{exam_id}/solutions", include_in_schema=False)
 async def exam_solutions(exam_id: str, request: Request, practice: bool = False, user=Depends(require_user)):
-    """PDF A4 da distribuire agli studenti: tutti gli esercizi con tutte le varianti, con la risposta giusta
-    segnata e le soluzioni degli aperti; con practice, per esercitarsi, senza soluzioni e con le risposte
-    mescolate. Vale per ogni modello di stampa, non dipende dalle varianti e non registra stampe."""
+    """PDF A4 da distribuire agli studenti: tutti gli esercizi con tutte le varianti, le risposte mescolate,
+    la giusta segnata e le soluzioni degli aperti; con practice, il testo degli esercizi, senza soluzioni e con
+    le risposte nello stesso ordine. Vale per ogni modello di stampa, non dipende dalle varianti e non registra stampe."""
     source = await solutions_source(exam_id, request, practice, user)
     if isinstance(source, JSONResponse):
         return source

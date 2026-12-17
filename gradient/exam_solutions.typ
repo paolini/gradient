@@ -1,6 +1,7 @@
-// Modello di stampa delle soluzioni del compito, o degli esercizi per esercitarsi: A4, tutti gli
-// esercizi nell'ordine del compito, con tutte le varianti. Con le soluzioni la risposta giusta è
-// segnata e gli esercizi aperti hanno la soluzione, se c'è; per esercitarsi né l'una né l'altra.
+// Modello di stampa delle soluzioni del compito, o del testo degli esercizi: A4, tutti gli
+// esercizi nell'ordine del compito, con tutte le varianti e le risposte nello stesso ordine. Con le
+// soluzioni la risposta giusta è segnata e gli esercizi aperti hanno la soluzione, se c'è; nel testo
+// degli esercizi né l'una né l'altra.
 // Niente codici né dati degli studenti: è materiale da distribuire.
 // I dati arrivano da data.json; i testi Typst del docente sono file separati inclusi per nome.
 #let data = json("data.json")

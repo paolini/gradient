@@ -551,7 +551,7 @@ def open_exercise(client, title, points="8", solution="Si integra.", exercise_id
 
 
 def test_solutions_pdf(users):
-    """Soluzioni e versione per esercitarsi: per compiti misti, senza varianti e senza registrare stampe."""
+    """Soluzioni e testo degli esercizi: per compiti misti, senza varianti e senza registrare stampe."""
     import pypdfium2
     client, owner, other = users
     client.cookies.set(COOKIE, owner)

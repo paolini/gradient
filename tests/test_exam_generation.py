@@ -186,8 +186,8 @@ def test_layout_fits():
 
 
 def test_solutions_and_practice_documents():
-    """Soluzioni: tutte le varianti, risposte nell'ordine scritto con la giusta segnata e soluzioni degli aperti.
-    Per esercitarsi: niente soluzioni né risposta segnata, risposte mescolate sempre allo stesso modo."""
+    """Soluzioni: tutte le varianti, risposte mescolate con la giusta segnata e soluzioni degli aperti.
+    Testo degli esercizi: niente soluzioni né risposta segnata, risposte nello stesso ordine delle soluzioni."""
     import json
     import pypdfium2
     from gradient.exams import SolutionExercise, solutions_document
@@ -202,8 +202,11 @@ def test_solutions_and_practice_documents():
     data, files, labels = solutions_document("Analisi · 2026/27", "Scritto", "20.1.2027", exercises, "seme", ("2", "-0,5", "0"))
     document = json.loads(data)
     first, fixed, open_ = document["exercises"]
-    assert [variant["correct"] for variant in first["variants"]] == [5, 1] and fixed["variants"][0]["correct"] == 2
-    assert first["variants"][0]["options"] == [f"x1v1o{n}" for n in range(8)]
+    solution_order = first["variants"][0]["options"]
+    assert sorted(solution_order) == sorted(f"x1v1o{n}" for n in range(8)) and solution_order != sorted(solution_order)
+    assert solution_order[first["variants"][0]["correct"]] == "x1v1o5"
+    assert first["variants"][1]["options"][first["variants"][1]["correct"]] == "x1v2o1"
+    assert fixed["variants"][0]["options"] == [f"x2v1o{n}" for n in range(8)] and fixed["variants"][0]["correct"] == 2
     assert open_ == {"open": True, "points": "8 punti", "variants": [
         {"text": "x3v1", "options": [], "correct": None, "solution": "x3v1s"}, {"text": "x3v2", "options": [], "correct": None, "solution": None}]}
     assert document["points"] == ["2", "\u22120,5", "0"] and files["x3v1s"] == "$x = 2$" and labels["x3v1s"] == "esercizio «Studio», variante 1, soluzione"
@@ -214,8 +217,7 @@ def test_solutions_and_practice_documents():
     practice, files, _ = solutions_document("Analisi · 2026/27", "Scritto", "", exercises, "seme", ("2", "-0,5", "0"), practice=True)
     document = json.loads(practice)
     first, fixed, open_ = document["exercises"]
-    shuffled = first["variants"][0]["options"]
-    assert sorted(shuffled) == sorted(f"x1v1o{n}" for n in range(8)) and shuffled != sorted(shuffled)
+    assert first["variants"][0]["options"] == solution_order
     assert fixed["variants"][0]["options"] == [f"x2v1o{n}" for n in range(8)]
     assert all(variant["correct"] is None and variant["solution"] is None for item in document["exercises"] for variant in item["variants"])
     assert "x3v1s" not in files
