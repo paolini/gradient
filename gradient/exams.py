@@ -173,10 +173,11 @@ def solutions_document(course: str, title: str, date: str, exercises: list[Solut
                        points: tuple[str, str, str] | None = None, practice: bool = False) -> tuple[str, dict[str, str], dict[str, str]]:
     """data.json e frammenti Typst del modello delle soluzioni (gradient/exam_solutions.typ).
 
-    Tutti gli esercizi nell'ordine del compito, con tutte le varianti. Con le soluzioni le risposte sono
-    nell'ordine scritto e la giusta è segnata, con le soluzioni degli aperti se presenti; per esercitarsi
-    nessuna soluzione né risposta segnata, e le risposte mescolate (salvo ordine fisso) in modo
-    riproducibile a partire da seed, così due download danno lo stesso PDF. Niente codici né studenti."""
+    Tutti gli esercizi nell'ordine del compito, con tutte le varianti e le risposte mescolate (salvo ordine
+    fisso) in modo riproducibile a partire da seed: due download danno lo stesso PDF, e soluzioni e testo
+    degli esercizi (practice) hanno le risposte nello stesso ordine, così le soluzioni fanno da chiave del
+    testo. Con le soluzioni la giusta è segnata e gli aperti hanno la soluzione, se presente; con practice
+    né l'una né l'altra. Niente codici né studenti."""
     import json
 
     rng = random.Random(seed)
@@ -192,7 +193,7 @@ def solutions_document(course: str, title: str, date: str, exercises: list[Solut
             entry: dict = {"text": base, "options": [], "correct": None, "solution": None}
             if exercise.kind != OPEN:
                 order = list(range(len(variant["options"])))
-                if practice and not exercise.fixed_options:
+                if not exercise.fixed_options:
                     rng.shuffle(order)
                 for position in order:
                     name = f"{base}o{position}"
