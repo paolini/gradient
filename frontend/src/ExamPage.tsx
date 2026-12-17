@@ -609,6 +609,8 @@ async function reloadExam(id: string) {
   return (await graphql<{ exam: Exam }>(operations.exam, { id })).exam;
 }
 
+type DownloadKind = 'qr' | 'solutions' | 'practice' | 'solutionsTypst' | 'practiceTypst';
+
 /** Materiale per gli studenti: soluzioni ed esercizi per esercitarsi (PDF), per ogni compito con esercizi, e
  * link pubblico, senza login, con le risposte giuste di ogni codice compito. Il codice del link si crea una
  * volta e non cambia attivando o disattivando il link: il QR si stampa prima della prova. */
@@ -616,7 +618,7 @@ function StudentsSection({ exam, onChange }: { exam: Exam; onChange: (exam: Exam
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
-  const [downloading, setDownloading] = useState<'' | 'qr' | 'solutions' | 'practice'>('');
+  const [downloading, setDownloading] = useState<'' | DownloadKind>('');
   const url = exam.answersToken ? `${window.location.origin}/r/${exam.answersToken}` : '';
   // Il link serve ai compiti con varianti con codice e risposta multipla; se esiste resta gestibile.
   const linkable = Boolean(exam.answersToken) || (exam.variants.some(variant => variant.code !== null) && exam.exercises.some(item => item.kind === 'CHOICE'));
@@ -638,21 +640,24 @@ function StudentsSection({ exam, onChange }: { exam: Exam; onChange: (exam: Exam
     catch { setError('Copia non riuscita: selezionare il link a mano.'); }
   }
 
-  async function download(kind: 'qr' | 'solutions' | 'practice') {
-    const paths = { qr: 'answers-qr', solutions: 'solutions', practice: 'solutions?practice=true' };
-    const names = { qr: 'risposte-qr.pdf', solutions: 'soluzioni.pdf', practice: 'esercitazione.pdf' };
+  async function download(kind: DownloadKind) {
+    const paths = { qr: 'answers-qr', solutions: 'solutions', practice: 'solutions?practice=true', solutionsTypst: 'solutions/typst', practiceTypst: 'solutions/typst?practice=true' };
+    const names = { qr: 'risposte-qr.pdf', solutions: 'soluzioni.pdf', practice: 'esercitazione.pdf', solutionsTypst: 'soluzioni-typst.zip', practiceTypst: 'esercitazione-typst.zip' };
     setPending(true); setDownloading(kind); setError('');
     try { await downloadFile(`/exams/${encodeURIComponent(exam.id)}/${paths[kind]}`, names[kind]); }
     catch (failure) { setError(message(failure, 'Scaricamento non riuscito.')); }
     finally { setPending(false); setDownloading(''); }
   }
 
-  const waiting = { qr: 'Preparazione del foglio con il QR…', solutions: 'Preparazione delle soluzioni…', practice: 'Preparazione degli esercizi…' };
+  const waiting = { qr: 'Preparazione del foglio con il QR…', solutions: 'Preparazione delle soluzioni…', practice: 'Preparazione degli esercizi…',
+    solutionsTypst: 'Preparazione del sorgente Typst…', practiceTypst: 'Preparazione del sorgente Typst…' };
   return <section className="exam-section">
     <div className="section-heading"><h2>Per gli studenti</h2></div>
     <div className="toolbar">
       <button type="button" className="secondary" disabled={pending} onClick={() => void download('solutions')}>{downloading === 'solutions' && <Spinner />}Soluzioni (PDF)</button>
       <button type="button" className="secondary" disabled={pending} onClick={() => void download('practice')}>{downloading === 'practice' && <Spinner />}Esercizi per esercitarsi (PDF)</button>
+      <button type="button" className="secondary" disabled={pending} title="Sorgente Typst delle soluzioni in uno ZIP, da compilare con typst compile main.typ" onClick={() => void download('solutionsTypst')}>{downloading === 'solutionsTypst' && <Spinner />}Soluzioni (Typst)</button>
+      <button type="button" className="secondary" disabled={pending} title="Sorgente Typst degli esercizi per esercitarsi in uno ZIP, da compilare con typst compile main.typ" onClick={() => void download('practiceTypst')}>{downloading === 'practiceTypst' && <Spinner />}Esercizi per esercitarsi (Typst)</button>
     </div>
     <p className="hint">Tutti gli esercizi del compito con tutte le varianti, senza codici né nomi degli studenti. Le soluzioni segnano la risposta giusta e riportano le soluzioni degli esercizi aperti, se inserite; gli esercizi per esercitarsi non hanno né l\'una né le altre, e le risposte sono mescolate.</p>
     {linkable && <>

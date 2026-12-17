@@ -539,7 +539,7 @@ def test_solutions_pdf(users):
     open_id = open_exercise(client, "Integrale", points="6")["exercise"]["id"]
     add_exercises(client, exam_id, [save_exercise(client, "Limite", [variant("Primo limite", ["zero", "uno"], 0), variant("Secondo limite", ["due", "tre"], 1)]), open_id])
 
-    text = lambda response: "".join(page.get_textpage().get_text_range() for page in pypdfium2.PdfDocument(response.content))
+    text = lambda response: "".join(page.get_textpage().get_text_range() for page in pypdfium2.PdfDocument(getattr(response, "content", response)))
     response = client.get(url)
     assert response.status_code == 200, response.text
     assert response.headers["content-type"] == "application/pdf" and "soluzioni" in response.headers["content-disposition"]
@@ -548,13 +548,22 @@ def test_solutions_pdf(users):
     practice = client.get(url, params={"practice": "true"})
     assert practice.status_code == 200 and "esercitazione" in practice.headers["content-disposition"]
     assert "Esercizi per esercitarsi" in text(practice) and "Si integra." not in text(practice)
+    # Lo stesso sorgente in Typst, compilabile fuori da Gradient.
+    source = client.get(url + "/typst")
+    assert source.status_code == 200 and "soluzioni-typst.zip" in source.headers["content-disposition"]
+    assert "Si integra." in text(compile_zip(source.content))
+    practice_source = client.get(url + "/typst", params={"practice": "true"})
+    assert "esercitazione-typst.zip" in practice_source.headers["content-disposition"]
+    assert "Si integra." not in text(compile_zip(practice_source.content))
     exam = gql(client, "query($id: ID!) { exam(id: $id) { variants { code } } }", id=exam_id)["exam"]
     assert exam["variants"] == []
 
     client.cookies.set(COOKIE, other)
     assert client.get(url).status_code == 404
+    assert client.get(url + "/typst").status_code == 404
     client.cookies.clear()
     assert client.get(url).status_code == 401
+    assert client.get(url + "/typst").status_code == 401
 
 
 def set_template(client, exam_id, template):
