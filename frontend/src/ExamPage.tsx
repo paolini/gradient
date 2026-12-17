@@ -611,7 +611,7 @@ async function reloadExam(id: string) {
 
 type DownloadKind = 'qr' | 'solutions' | 'practice' | 'solutionsTypst' | 'practiceTypst';
 
-/** Materiale per gli studenti: soluzioni ed esercizi per esercitarsi (PDF), per ogni compito con esercizi, e
+/** Materiale per gli studenti: soluzioni e testo degli esercizi (PDF), per ogni compito con esercizi, e
  * link pubblico, senza login, con le risposte giuste di ogni codice compito. Il codice del link si crea una
  * volta e non cambia attivando o disattivando il link: il QR si stampa prima della prova. */
 function StudentsSection({ exam, onChange }: { exam: Exam; onChange: (exam: Exam) => void }) {
@@ -655,11 +655,11 @@ function StudentsSection({ exam, onChange }: { exam: Exam; onChange: (exam: Exam
     <div className="section-heading"><h2>Per gli studenti</h2></div>
     <div className="toolbar">
       <button type="button" className="secondary" disabled={pending} onClick={() => void download('solutions')}>{downloading === 'solutions' && <Spinner />}Soluzioni (PDF)</button>
-      <button type="button" className="secondary" disabled={pending} onClick={() => void download('practice')}>{downloading === 'practice' && <Spinner />}Esercizi per esercitarsi (PDF)</button>
+      <button type="button" className="secondary" disabled={pending} onClick={() => void download('practice')}>{downloading === 'practice' && <Spinner />}Testo esercizi (PDF)</button>
       <button type="button" className="secondary" disabled={pending} title="Sorgente Typst delle soluzioni in uno ZIP, da compilare con typst compile main.typ" onClick={() => void download('solutionsTypst')}>{downloading === 'solutionsTypst' && <Spinner />}Soluzioni (Typst)</button>
-      <button type="button" className="secondary" disabled={pending} title="Sorgente Typst degli esercizi per esercitarsi in uno ZIP, da compilare con typst compile main.typ" onClick={() => void download('practiceTypst')}>{downloading === 'practiceTypst' && <Spinner />}Esercizi per esercitarsi (Typst)</button>
+      <button type="button" className="secondary" disabled={pending} title="Sorgente Typst del testo degli esercizi in uno ZIP, da compilare con typst compile main.typ" onClick={() => void download('practiceTypst')}>{downloading === 'practiceTypst' && <Spinner />}Testo esercizi (Typst)</button>
     </div>
-    <p className="hint">Tutti gli esercizi del compito con tutte le varianti, senza codici né nomi degli studenti. Le soluzioni segnano la risposta giusta e riportano le soluzioni degli esercizi aperti, se inserite; gli esercizi per esercitarsi non hanno né l\'una né le altre, e le risposte sono mescolate.</p>
+    <p className="hint">Tutti gli esercizi del compito con tutte le varianti, senza codici né nomi degli studenti. Le soluzioni segnano la risposta giusta e riportano le soluzioni degli esercizi aperti, se inserite; il testo degli esercizi non ha né l\'una né le altre, e le risposte sono mescolate.</p>
     {linkable && <>
       <div className="section-heading subsection"><h3>Link alle risposte</h3>
         {!exam.answersToken

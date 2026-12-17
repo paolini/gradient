@@ -222,6 +222,6 @@ def test_solutions_and_practice_documents():
     assert solutions_document("Analisi · 2026/27", "Scritto", "", exercises, "seme", ("2", "-0,5", "0"), practice=True)[0] == practice
     pdf = render_exam_pdf(practice, files, SOLUTIONS_TEMPLATE)[0]
     text = "".join(page.get_textpage().get_text_range() for page in pypdfium2.PdfDocument(pdf))
-    assert "Esercizi per esercitarsi" in text and "Soluzione" not in text
+    assert "Testo esercizi" in text and "Soluzione" not in text
     # Senza esercizi a risposta multipla lo schema di punteggio non compare.
     assert json.loads(solutions_document("A", "B", "", exercises[2:], "seme", ("1", "0", "0"))[0])["points"] is None

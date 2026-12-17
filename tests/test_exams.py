@@ -570,7 +570,7 @@ def test_solutions_pdf(users):
     assert all(part in solutions for part in ("Primo scritto", "Soluzioni", "Variante 2", "Secondo limite", "6 punti", "Si integra."))
     practice = client.get(url, params={"practice": "true"})
     assert practice.status_code == 200 and "esercitazione" in practice.headers["content-disposition"]
-    assert "Esercizi per esercitarsi" in text(practice) and "Si integra." not in text(practice)
+    assert "Testo esercizi" in text(practice) and "Si integra." not in text(practice)
     # Lo stesso sorgente in Typst, compilabile fuori da Gradient.
     source = client.get(url + "/typst")
     assert source.status_code == 200 and "soluzioni-typst.zip" in source.headers["content-disposition"]

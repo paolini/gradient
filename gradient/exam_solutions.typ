@@ -25,7 +25,7 @@
 #linebreak()
 #text(size: 15pt, weight: "bold", data.title)
 #linebreak()
-#text(size: 11pt, if data.practice [Esercizi per esercitarsi] else [Soluzioni])
+#text(size: 11pt, if data.practice [Testo esercizi] else [Soluzioni])
 #if data.points != none {
   let (correct, wrong, blank) = data.points
   // «1 punto» al singolare, anche negativo; altrimenti «punti» (per esempio 0,5 punti).
