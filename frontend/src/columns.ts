@@ -187,9 +187,13 @@ const clamp = (value: number) => Math.min(1, Math.max(0, value));
  * nessun colore; senza massimo i voti sufficienti hanno un verde intermedio.
  */
 export function gradeColor(cell: Cell | undefined, column: TableColumn): string | undefined {
+  return !cell || cell.gradeBase === null ? undefined : scaleColor(Number(cell.gradeBase), column);
+}
+
+/** Colore di un valore secondo la sufficienza e il massimo della colonna, come in gradeColor. */
+export function scaleColor(value: number, column: TableColumn): string | undefined {
   const scale = column.grade;
-  if (!cell || cell.gradeBase === null || !scale?.passThreshold) return undefined;
-  const value = Number(cell.gradeBase);
+  if (!scale?.passThreshold) return undefined;
   const threshold = Number(scale.passThreshold.replace(',', '.'));
   const maximum = scale.maximum === null ? null : Number(scale.maximum.replace(',', '.'));
   if (value >= threshold) {
