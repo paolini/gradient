@@ -16,8 +16,8 @@ from fastapi.responses import JSONResponse, Response
 
 from gradient.auth import check_origin, require_user
 from gradient.cells import format_date, format_decimal
-from gradient.exams import OPEN, PrintSheet, SolutionExercise, answer_key, copy_of, open_print_document, print_document, solutions_document
-from gradient.services import InputError, Store
+from gradient.exams import LETTERS, OPEN, PrintSheet, SolutionExercise, answer_key, copy_of, open_print_document, print_document, review_data, solutions_document
+from gradient.services import InputError, Store, submission_score
 from gradient.answers_sheet import SheetOverflow, sheet_data
 from gradient.typst_render import ANSWERS_QR_TEMPLATE, EXAM_TEMPLATE, OPEN_TEMPLATE, SOLUTIONS_TEMPLATE, TypstRenderError, render_document_pdf, render_exam_pdf
 
@@ -54,6 +54,14 @@ def typst_problem(error: TypstRenderError, labels: dict[str, str]) -> JSONRespon
 
 def pdf_response(pdf: bytes, title: str, day: Date | None) -> Response:
     return attachment(pdf, "application/pdf", file_stem(title, day) + ".pdf")
+
+
+def inline_pdf(pdf: bytes, name: str) -> Response:
+    """PDF da aprire nel browser invece che da scaricare."""
+    return Response(pdf, media_type="application/pdf", headers={
+        "Content-Disposition": f"inline; filename=\"{name}\"; filename*=UTF-8''{quote(name)}",
+        "Cache-Control": "no-store",
+    })
 
 
 @dataclass
@@ -164,6 +172,81 @@ async def exam_pdf(exam_id: str, request: Request, paper: str = "a3", flip_back:
         return problem(str(error), error.code, 409)
     return pdf_response(pdf, prepared.title, data.exam.date)
 
+
+
+def review_student(data, submission, variant) -> tuple[str | None, str | None, str | None]:
+    """Cognome, nome e matricola dello studente dell'elaborato: dalla tabella, quelli corretti dello
+    studente nuovo o quelli previsti dalla variante personalizzata; altrimenti nessuno."""
+    row = data.rows.get(submission.row_id) if submission.row_id else None
+    if row is not None:
+        return row.last_name, row.first_name, row.matricola
+    if submission.new_student:
+        return submission.new_student.get("last_name"), submission.new_student.get("first_name"), submission.new_student.get("matricola")
+    if variant.first_name is not None:
+        return variant.last_name, variant.first_name, variant.matricola
+    return None, None, None
+
+
+def review_summary(answers: str | None, key: str, score) -> str:
+    if answers is None:
+        return "Elaborato senza risposte."
+    counts = [sum(given == right for given, right in zip(answers, key)),
+              sum(given in LETTERS and given != right for given, right in zip(answers, key)), answers.count("-")]
+    parts = [f"Punteggio {format_decimal(score)}" if score is not None else "Punteggio non calcolato: risposte da rivedere",
+             f"esatte {counts[0]}", f"sbagliate {counts[1]}", f"vuote {counts[2]}"]
+    unsure = sum(given in "*?" for given in answers)
+    if unsure:
+        parts.append(f"da rivedere {unsure}")
+    return " · ".join(parts)
+
+
+@router.get("/exams/{exam_id}/submissions/{submission_id}/pdf", include_in_schema=False)
+async def submission_pdf(exam_id: str, submission_id: str, request: Request, user=Depends(require_user)):
+    """Foglio della variante di un elaborato, da consultare: con il modello A4 lo studente effettivo, le
+    risposte date (verdi se giuste, rosse se sbagliate), le giuste cerchiate e il punteggio; con il modello
+    A3 le pagine A4 in ordine. Testo e chiave sono quelli della revisione in uso. Non registra stampe."""
+    loaded = await load(exam_id, request, user)
+    if isinstance(loaded, JSONResponse):
+        return loaded
+    _, course, data = loaded
+    submission = next((item for item in data.submissions if item.id == submission_id), None)
+    if submission is None:
+        return problem("Elaborato non trovato.", "NOT_FOUND", 404)
+    variant = next(item for item in data.variants if item.id == submission.variant_id)
+    last_name, first_name, matricola = review_student(data, submission, variant)
+    date = format_date(data.exam.date) if data.exam.date else ""
+    heading = f"{course.name} · {course.academic_year}"
+    titles = {item.id: item.title for item in data.exercises}
+    exercises = [copy_of(item) for item in data.exercises]
+    if data.exam.template == "a3":
+        if len(data.exercises) != 2 or any(item.kind != OPEN for item in data.exercises):
+            return problem("Il modello A3 richiede esattamente due esercizi a risposta aperta e nessuno a risposta multipla.", "TEMPLATE_MISMATCH")
+        sheet = PrintSheet(variant.code, last_name, first_name, matricola, variant.layout)
+        document, files, labels = open_print_document(
+            heading, data.exam.title, date, data.exam.header or "", exercises, titles,
+            {item.id: format_decimal(item.points) if item.points is not None else None for item in data.exercises},
+            [sheet], duration=data.exam.duration_minutes, paper="a4")
+        template = OPEN_TEMPLATE
+    else:
+        if variant.code is None:
+            return problem("La variante dell'elaborato non ha un codice.", "NO_CODES")
+        if any(item.kind == OPEN for item in data.exercises):
+            return problem("Il modello A4 stampa soltanto esercizi a risposta multipla: scegliere un altro modello o rimuovere gli esercizi aperti.", "TEMPLATE_MISMATCH")
+        copies = {item.id: item for item in exercises}
+        answers, key, score = submission_score(data.exam, variant, copies, submission.answers)
+        review = review_data(variant.layout, copies, answers, review_summary(answers, key, score))
+        sheet = PrintSheet(variant.code, last_name, first_name, matricola, variant.layout, review)
+        document, files, labels = print_document(
+            heading, data.exam.title, date, data.exam.header or "", exercises, titles, [sheet],
+            points=tuple(format_decimal(value) for value in (data.exam.points_correct, data.exam.points_wrong, data.exam.points_blank)),
+            duration=data.exam.duration_minutes, complement=data.exam.complement_correction)
+        template = EXAM_TEMPLATE
+    try:
+        pdf, _, _ = await to_thread.run_sync(lambda: render_exam_pdf(document, files, template))
+    except TypstRenderError as error:
+        return typst_problem(error, labels)
+    suffix = f" {variant.code}" if variant.code is not None else ""
+    return inline_pdf(pdf, file_stem(data.exam.title + suffix, data.exam.date) + ".pdf")
 
 README = """Sorgente Typst del compito «{title}», esportato da Gradient.
 

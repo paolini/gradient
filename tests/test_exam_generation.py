@@ -227,3 +227,37 @@ def test_solutions_and_practice_documents():
     assert "Testo esercizi" in text and "Soluzione" not in text
     # Senza esercizi a risposta multipla lo schema di punteggio non compare.
     assert json.loads(solutions_document("A", "B", "", exercises[2:], "seme", ("1", "0", "0"))[0])["points"] is None
+
+
+def test_review_sheet_marks_given_and_correct_answers():
+    import json
+    from dataclasses import replace
+    from gradient.exams import print_document, review_data
+    from gradient.typst_render import render_exam_pdf
+    layout = [
+        {"exercise": "b", "variant": 0, "options": [2, 0, 1]},
+        {"exercise": "a", "variant": 1, "options": [3, 2, 1, 0]},
+        {"exercise": "c", "variant": 0, "options": [0, 1, 2, 3, 4]},
+    ]
+    by_id = {exercise.id: exercise for exercise in EXERCISES}
+    key = answer_key(layout, by_id)
+    assert key == "CBE"
+    review = review_data(layout, by_id, "CA-", "Punteggio 1")
+    assert review == {"summary": "Punteggio 1", "marks": [
+        {"correct": 2, "given": 2, "status": "right"},
+        {"correct": 1, "given": 0, "status": "wrong"},
+        {"correct": 4, "given": None, "status": "blank"},
+    ]}
+    assert [mark["status"] for mark in review_data(layout, by_id, "*?C", "")["marks"]] == ["unsure", "unsure", "wrong"]
+    assert review_data(layout, by_id, None, "Senza risposte") == {"summary": "Senza risposte", "marks": []}
+
+    titles = {"a": "Primo", "b": "Secondo", "c": "Terzo"}
+    plain = sheets_for([layout])
+    data, files, _ = print_document("Analisi", "Scritto", "", "", EXERCISES, titles, plain)
+    assert "review" not in json.loads(data)["sheets"][0]
+    reviewed, files, _ = print_document("Analisi", "Scritto", "", "", EXERCISES, titles, [replace(plain[0], review=review)])
+    assert json.loads(reviewed)["sheets"][0]["review"] == review
+    pdf, summary, _ = render_exam_pdf(reviewed, files)
+    assert pdf.startswith(b"%PDF") and summary == [{"code": 101, "pages": 1}]
+    empty, files, _ = print_document("Analisi", "Scritto", "", "", EXERCISES, titles, [replace(plain[0], review=review_data(layout, by_id, None, "Senza risposte"))])
+    assert render_exam_pdf(empty, files)[0].startswith(b"%PDF")

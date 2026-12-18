@@ -56,3 +56,34 @@ export const Required = () => <span className="required" aria-hidden="true"> *</
 
 /** Legenda dell'asterisco, da mostrare nei form che hanno campi obbligatori. */
 export const RequiredLegend = () => <p className="required-legend"><span className="required" aria-hidden="true">*</span> campo obbligatorio</p>;
+
+/**
+ * Apre in una nuova scheda un PDF del backend, che con il cookie richiede l'intestazione dell'applicazione.
+ * La scheda si apre subito, durante il clic, perché il browser non la blocchi; se la richiesta fallisce
+ * si chiude e l'errore passa al chiamante.
+ */
+export async function openPdf(path: string) {
+  const tab = window.open('', '_blank');
+  try {
+    let response: Response;
+    try {
+      response = await fetch(path, { headers: { 'X-Gradient-Request': '1' } });
+    } catch {
+      throw new Error('Backend non raggiungibile. Verifica che sia avviato.');
+    }
+    if (response.status === 401) {
+      window.dispatchEvent(new Event('gradient-session-expired'));
+      throw new Error('Sessione scaduta. Accedi nuovamente.');
+    }
+    if (!response.ok) {
+      const body = await response.json().catch(() => null) as { detail?: string } | null;
+      throw new Error(body?.detail ?? `Il backend ha risposto con errore HTTP ${response.status}.`);
+    }
+    const url = URL.createObjectURL(await response.blob());
+    if (tab) tab.location.href = url; else window.location.href = url;
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } catch (failure) {
+    tab?.close();
+    throw failure;
+  }
+}

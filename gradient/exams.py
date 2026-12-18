@@ -72,6 +72,22 @@ def answer_key(layout: list[dict], exercises: dict[str, ExerciseCopy]) -> str:
     return "".join(letters)
 
 
+def review_data(layout: list[dict], exercises: dict[str, ExerciseCopy], answers: str | None, summary: str) -> dict:
+    """Segni del foglio di un elaborato da consultare: per ogni domanda a risposta multipla la posizione
+    della risposta giusta, quella della risposta data e lo stato (right, wrong, blank, unsure per le
+    risposte multiple o incerte ancora da rivedere); senza risposte nessun segno."""
+    marks = []
+    for index, item in enumerate(choice_items(layout, exercises)):
+        correct = item["options"].index(exercises[item["exercise"]].variants[item["variant"]]["correct"])
+        if answers is None or index >= len(answers):
+            continue
+        letter = answers[index]
+        given = LETTERS.index(letter) if letter in LETTERS else None
+        status = "blank" if letter == "-" else "unsure" if given is None else "right" if given == correct else "wrong"
+        marks.append({"correct": correct, "given": given, "status": status})
+    return {"summary": summary, "marks": marks}
+
+
 @dataclass
 class PrintSheet:
     code: int
@@ -79,6 +95,8 @@ class PrintSheet:
     first_name: str | None
     matricola: str | None
     layout: list[dict]
+    # Soltanto per la consultazione di un elaborato: vedi review_data.
+    review: dict | None = None
 
 
 def print_document(course: str, title: str, date: str, header: str, exercises: list[ExerciseCopy], titles: dict[str, str],
@@ -116,6 +134,7 @@ def print_document(course: str, title: str, date: str, header: str, exercises: l
                 "text": names[(item["exercise"], item["variant"])][0],
                 "options": [names[(item["exercise"], item["variant"])][1][original] for original in item["options"]],
             } for item in sheet.layout],
+            **({"review": sheet.review} if sheet.review is not None else {}),
         } for sheet in sheets],
     }
     return json.dumps(data, ensure_ascii=False), files, labels
