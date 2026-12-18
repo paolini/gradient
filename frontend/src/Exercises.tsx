@@ -4,7 +4,7 @@ import { graphql, operations, requireSuccess } from './api';
 import type { Course, Exercise, ExerciseKind, ExerciseRevision, ExerciseSummary, ExerciseVariant, MutationResult, TypstIssue, TypstPreview } from './api';
 import Dialog from './Dialog';
 import { LOADING, useBreadcrumbs, useLeaveGuard } from './breadcrumbs';
-import { LoadError, NotFound, PageDetails, courseDetails, courseHref, courseLabel, examHref, formatDateTime, message, Required, RequiredLegend, useList } from './common';
+import { LoadError, NotFound, courseDetails, courseHref, courseLabel, examHref, formatDateTime, message, Required, RequiredLegend, useList } from './common';
 
 const LETTERS = 'ABCDEFGHIJ';
 const MAX_OPTIONS = 10;
@@ -388,7 +388,7 @@ export function ExerciseEditor({ exerciseId, newKind = 'CHOICE', courseId = null
   useBreadcrumbs([
     ...(container ? [{ label: course ? courseLabel(course) : LOADING, href: courseHref(container) }, { label: 'Esercizi del corso', href: listHref }]
       : [{ label: 'Esercizi personali', href: listHref }]),
-    { label: heading },
+    { label: heading, detail: `${KIND_NAMES[kind]}${container ? ' · esercizio del corso' : ' · archivio personale'}` },
   ]);
 
   async function save(event: FormEvent) {
@@ -447,7 +447,6 @@ export function ExerciseEditor({ exerciseId, newKind = 'CHOICE', courseId = null
 
   return <form onSubmit={save} className="exercise-editor">
     <div className="page-heading"><div>
-      <PageDetails title={heading}>{KIND_NAMES[kind]}{container ? ' · esercizio del corso' : ' · archivio personale'}</PageDetails>
       <p>Testi in <a href="https://typst.app/docs/reference/math/" target="_blank" rel="noreferrer">Typst</a>: formule tra <code>$…$</code>, per esempio <code>$sqrt(2)$</code>, <code>$integral_0^1 f(x) dif x$</code>. Pacchetti disponibili: <code>@preview/cetz:0.5.3</code>, <code>@preview/cetz-plot:0.1.4</code>.</p></div></div>
     <RequiredLegend />
     <div className="title-row">

@@ -1,7 +1,8 @@
 import { useEffect, useSyncExternalStore } from 'react';
 
 /** Segmento delle breadcrumbs nella barra: senza href non è cliccabile (l'ultimo, o un corso condiviso). */
-export type Crumb = { label: string; href?: string };
+export type Crumb = { label: string; href?: string; detail?: string };
+/* detail: dettagli dell'ultimo segmento, mostrati più piccoli dopo il titolo (per esempio data e luogo di una tabella). */
 
 /** Etichetta di un segmento i cui dati sono ancora in caricamento. */
 export const LOADING = '…';

@@ -112,8 +112,8 @@ label.inline select { width: auto; padding: 8px 10px; }
 .menu-button { padding: 9px 12px; background: white; color: #21634f; border-color: #b8c8c2; }
 .menu-button:hover { background: #eef4f2; }
 .menu-list { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; min-width: 210px; background: white; border: 1px solid #dbe3e0; border-radius: 10px; box-shadow: 0 10px 30px rgba(23,44,53,.18); padding: 6px; }
-.menu-list [role="menuitem"] { display: block; width: 100%; text-align: left; background: transparent; color: #172c35; padding: 8px 10px; font-weight: 500; }
-.menu-list [role="menuitem"]:hover:not(:disabled), .menu-list [role="menuitem"]:focus-visible { background: #f3f6f5; }
+.menu-list [role="menuitem"], .menu-list [role="menuitemradio"] { display: block; width: 100%; text-align: left; background: transparent; color: #172c35; padding: 8px 10px; font-weight: 500; }
+.menu-list [role="menuitem"]:hover:not(:disabled), .menu-list [role="menuitem"]:focus-visible, .menu-list [role="menuitemradio"]:hover, .menu-list [role="menuitemradio"]:focus-visible { background: #f3f6f5; }
 .menu-list .danger { color: #a33a1f; }
 .hint { font-size: 12px; color: #71817d; margin: 10px 0 0; }
 
@@ -464,3 +464,28 @@ td.token-actions { text-align: right; }
 .page-heading { align-items: center; }
 /* Il marchio non si accorcia: senza overflow nascosto la gamba della «g» non viene tagliata. */
 .breadcrumbs .topbar-brand { overflow: visible; line-height: 1.3; }
+.breadcrumbs .crumb-detail { font-size: 13px; font-weight: 400; color: rgba(255,255,255,.6); }
+.new-student { display: flex; gap: 8px; align-items: center; }
+.menu-separator { border: 0; border-top: 1px solid #dfe5e3; margin: 4px 0; }
+.menu-check { display: inline-block; width: 1.2em; }
+.menu-list [role="menuitemradio"][aria-checked="true"] { font-weight: 700; }
+/* Elenco ordinabile delle colonne */
+.column-list.sortable li { justify-content: flex-start; position: relative; }
+.column-list.sortable li .check { flex: 1; }
+.drag-handle { cursor: grab; touch-action: none; user-select: none; color: #8a9a9f; padding: 2px 6px; border-radius: 4px; letter-spacing: -2px; }
+.drag-handle:hover, .drag-handle:focus-visible { background: #eef3f1; color: #172c35; }
+.column-list.dragging, .column-list.dragging .drag-handle { cursor: grabbing; }
+.column-list li.picked { background: #eef3f1; opacity: .7; }
+.column-list li.drop-before { box-shadow: inset 0 3px 0 #21634f; }
+.column-list li.drop-after { box-shadow: inset 0 -3px 0 #21634f; }
+/* Pulsanti attaccati in un gruppo (vista, colonne e filtro della vista) */
+.button-group { display: inline-flex; align-items: stretch; }
+.button-group > .menu > .menu-button, .button-group > button { border-radius: 0; margin-left: -1px; }
+.button-group > :first-child > .menu-button, .button-group > button:first-child { border-radius: 6px 0 0 6px; margin-left: 0; }
+.button-group > button:last-child { border-radius: 0 6px 6px 0; }
+.button-group > button:hover, .button-group > .menu > .menu-button:hover { position: relative; z-index: 1; }
+/* Il pulsante della vista è colorato: è il capo del gruppo, a cui appartengono colonne e filtro. */
+.button-group > .menu:first-child > .menu-button { background: #21634f; border-color: #21634f; color: white; }
+.button-group > .menu:first-child > .menu-button:hover { background: #164b3c; }
+/* La barra degli strumenti sta sopra l'intestazione fissa della griglia (z-index 2): i suoi menu non ci passano sotto. */
+.toolbar { position: relative; z-index: 3; }

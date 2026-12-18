@@ -6,7 +6,7 @@ import './style.css';
 import CsvImport from './CsvImport';
 import Dialog from './Dialog';
 import { LOADING, useBreadcrumbs } from './breadcrumbs';
-import { LoadError, NotFound, PageDetails, courseDetails, courseLabel, courseHref, examHref, formatDateTime, message, sharedTableHref, tableDetails, tableHref, useList, Required, RequiredLegend } from './common';
+import { LoadError, NotFound, courseDetails, courseLabel, courseHref, examHref, formatDateTime, message, sharedTableHref, tableDetails, tableHref, useList, Required, RequiredLegend } from './common';
 import ExamPage from './ExamPage';
 import ScanPage from './ScanPage';
 import TablePage from './TablePage';
@@ -184,13 +184,13 @@ function CoursePage({ courseId }: { courseId: string }) {
   const exams = useList<ExamSummary>(operations.exams, 'exams', courseId, revision);
   const exercises = useList<ExerciseSummary>(operations.exercises, 'exercises', courseId, revision);
   const course = courses.items.find(item => item.id === courseId);
-  useBreadcrumbs([{ label: course ? courseLabel(course) : LOADING }]);
+  useBreadcrumbs([course ? { label: course.name, detail: courseDetails(course) } : { label: LOADING }]);
   const loadError = courses.error || tables.error || exams.error || exercises.error;
   if (loadError) return <LoadError text={loadError} onRetry={() => setRevision(value => value + 1)} />;
   if (courses.loading) return <p role="status">Caricamento…</p>;
   if (!course) return <NotFound text="Corso non trovato." />;
   return <>
-    <div className="page-heading"><div><PageDetails title={course.name}>{courseDetails(course)}</PageDetails></div>
+    <div className="page-heading"><div />
       <div className="actions"><button type="button" className="secondary" onClick={() => setDialog('csv')}>Importa da CSV</button>
         <button type="button" onClick={() => setDialog('table')}>+ Nuova tabella</button></div></div>
     <section>
