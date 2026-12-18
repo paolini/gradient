@@ -2,6 +2,7 @@ import hashlib
 import re
 import secrets
 from decimal import Decimal
+from fractions import Fraction
 from datetime import date as DateValue
 from uuid import UUID
 
@@ -13,7 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import defer
 
 from gradient.cells import (
-    BUILTIN_KINDS, BUILTIN_NAMES, CUSTOM_KINDS, NUMBER_KINDS, TEXT_KINDS, CellError, GradeScale,
+    BUILTIN_KINDS, BUILTIN_NAMES, CUSTOM_KINDS, GRADE_DECIMALS, MODIFIERS, NUMBER_KINDS, TEXT_KINDS, CellError, GradeScale,
     format_grade, grade_violation, parse_decimal, parse_flag, parse_grade, parse_number, parse_text,
 )
 from gradient.changes import touch
@@ -801,7 +802,7 @@ class Store:
             raise InputError("formula", str(error)) from None
 
     async def update_column(self, column_id: str, name: str | None = None, grade: dict | None = None, kind: str | None = None,
-                            formula: dict | None = None):
+                            formula: dict | None = None, confirm: bool = False):
         column_id = identifier(column_id, "columnId")
         try:
             async with self.sessions.begin() as session:
@@ -809,7 +810,7 @@ class Store:
                 if name is not None:
                     column.name = text(name, "name", 100)
                 if kind is not None and kind != column.kind:
-                    await self.change_kind(session, column, kind)
+                    await self.change_kind(session, column, kind, confirm)
                 if grade is not None:
                     if column.kind != "grade":
                         raise InputError("grade", "La scala si configura soltanto nelle colonne voto.")
@@ -830,26 +831,118 @@ class Store:
             raise
         return column
 
-    @staticmethod
-    async def change_kind(session, column: TableColumn, kind: str):
-        """Testo e codice hanno le stesse celle; voto e numero lo stesso valore decimale. Il cambio
-        non tocca le celle: da voto a numero soltanto senza modificatori (la scala si perde), da
-        numero a voto senza massimo né sufficienza, con i negativi ammessi se ce ne sono."""
+    async def change_kind(self, session, column: TableColumn, kind: str, confirm: bool):
+        """Testo e codice hanno le stesse celle; voto e numero lo stesso valore decimale: fra questi il
+        cambio non tocca le celle (da voto a numero soltanto senza modificatori, la scala si perde; da
+        numero a voto senza massimo né sufficienza, con i negativi ammessi se ce ne sono). Fra i due
+        gruppi le celle si riscrivono: un numero diventa il testo con il punto decimale e il modificatore
+        (28+), una colonna calcolata diventa il suo risultato, fissato; un testo diventa un numero se
+        si legge come tale, altrimenti la cella si svuota. Se la conversione perde qualcosa, cioè non
+        si può annullare con quella inversa, serve confirm."""
         if kind in TEXT_KINDS and column.kind in TEXT_KINDS:
             column.kind = kind
             return
-        if kind not in NUMBER_KINDS or column.kind not in NUMBER_KINDS:
-            raise InputError("kind", "Il tipo di una colonna si cambia soltanto fra testo e codice o fra voto e numero.")
-        cells = list(await session.scalars(select(Cell).where(Cell.column_id == column.id)))
-        if kind == "number":
-            modified = sum(1 for cell in cells if cell.grade_modifier)
-            if modified:
-                raise InputError("kind", f"{modified} voti hanno un modificatore, che un numero non ammette.", "INVALID_EXISTING_VALUES")
-            column.config = with_formula(None, formula_of(column))
+        if kind in NUMBER_KINDS and column.kind in NUMBER_KINDS:
+            cells = list(await session.scalars(select(Cell).where(Cell.column_id == column.id)))
+            if kind == "number":
+                modified = sum(1 for cell in cells if cell.grade_modifier)
+                if modified:
+                    raise InputError("kind", f"{modified} voti hanno un modificatore, che un numero non ammette.", "INVALID_EXISTING_VALUES")
+                column.config = with_formula(None, formula_of(column))
+            else:
+                scale = GradeScale(allow_negative=any(cell.grade_base is not None and cell.grade_base < 0 for cell in cells)).to_json()
+                column.config = with_formula(scale, formula_of(column))
+            column.kind = kind
+            return
+        if kind in TEXT_KINDS and column.kind in NUMBER_KINDS:
+            losses = await self.number_to_text(session, column)
+        elif kind in NUMBER_KINDS and column.kind in TEXT_KINDS:
+            losses = await self.text_to_number(session, column, kind)
         else:
-            scale = GradeScale(allow_negative=any(cell.grade_base is not None and cell.grade_base < 0 for cell in cells)).to_json()
-            column.config = with_formula(scale, formula_of(column))
+            raise InputError("kind", "Il tipo di una colonna si cambia soltanto fra testo, codice, voto e numero.")
         column.kind = kind
+        columns = await self.load_columns(session, column.table_id)
+        for user in formulas.dependents(column.id, columns):
+            try:
+                formulas.validate(formula_of(user), user.id, columns, formulas.COMPUTED_KINDS[user.kind])
+            except FormulaError as error:
+                raise InputError("kind", f"La colonna calcolata «{user.name}» non accetterebbe più la colonna: {error}", "IN_USE") from None
+        if losses and not confirm:
+            raise InputError("kind", "La conversione non si può annullare: " + "; ".join(losses) + ".", "CONFIRMATION_REQUIRED")
+
+    async def number_to_text(self, session, column: TableColumn) -> list[str]:
+        """Riscrive le celle di una colonna voto o numero (o ne fissa il risultato, se calcolata) come
+        testo; restituisce ciò che si perde."""
+        losses = []
+        formula = formula_of(column)
+        if formula:
+            rows, cells = await self.table_rows(session, column.table_id)
+            columns = await self.load_columns(session, column.table_id)
+            rounded = 0
+            for row in rows:
+                value = formulas.row_values(columns, cells.get(row.id, []), row).get(column.id)
+                if value is None:
+                    continue
+                decimal = formulas.to_decimal(value, GRADE_DECIMALS)
+                rounded += Fraction(decimal) != value
+                session.add(Cell(row_id=row.id, column_id=column.id, text_value=formulas.plain(decimal)))
+            losses.append("la formula si elimina e restano i valori calcolati ora")
+            if rounded:
+                losses.append(f"{rounded} valori sono arrotondati a {GRADE_DECIMALS} decimali")
+            values = []
+        else:
+            values = list(await session.scalars(select(Cell).where(Cell.column_id == column.id)))
+            for cell in values:
+                cell.text_value = formulas.plain(cell.grade_base) + (cell.grade_modifier or "")
+                cell.grade_base, cell.grade_modifier = None, ""
+        if column.kind == "grade":
+            scale = GradeScale.from_json(column.config)
+            used = {cell.text_value[-1] for cell in values if cell.text_value[-1] in MODIFIERS}
+            negative = any(cell.text_value.startswith("-") for cell in values)
+            lost = [what for what, gone in (
+                ("massimo", scale.maximum is not None), ("sufficienza", scale.pass_threshold is not None),
+                ("valori sopra il massimo ammessi", scale.allow_above_maximum),
+                ("negativi ammessi", scale.allow_negative and not negative),
+                ("modificatori ammessi", bool(set(scale.modifiers) - used)),
+            ) if gone]
+            if lost:
+                losses.append("si perde la scala del voto (" + ", ".join(lost) + ")")
+        column.config = None
+        return losses
+
+    @staticmethod
+    async def text_to_number(session, column: TableColumn, kind: str) -> list[str]:
+        """Riscrive come numeri le celle di una colonna testo o codice; quelle che non si leggono come
+        voto o numero si svuotano. Restituisce ciò che si perde."""
+        permissive = GradeScale(allow_negative=True, modifiers=list(MODIFIERS))
+        invalid, changed, negative, used = [], [], False, set()
+        for cell in list(await session.scalars(select(Cell).where(Cell.column_id == column.id))):
+            text = cell.text_value or ""
+            try:
+                if kind == "grade":
+                    base, modifier = parse_grade(text, permissive) or (None, "")
+                else:
+                    base, modifier = parse_number(text), ""
+            except CellError:
+                base = None
+            if base is None:
+                invalid.append(text)
+                await session.delete(cell)
+                continue
+            if formulas.plain(base) + modifier != text:
+                changed.append((text, formulas.plain(base) + modifier))
+            negative = negative or base < 0
+            if modifier:
+                used.add(modifier)
+            cell.text_value, cell.grade_base, cell.grade_modifier = None, base, modifier
+        losses = []
+        if invalid:
+            what = "voti" if kind == "grade" else "numeri"
+            losses.append(f"{len(invalid)} valori non sono {what} validi e si cancellano (per esempio «{invalid[0]}»)")
+        if changed:
+            losses.append(f"{len(changed)} valori cambiano scrittura (per esempio «{changed[0][0]}» diventa «{changed[0][1]}»)")
+        column.config = GradeScale(allow_negative=negative, modifiers=[item for item in MODIFIERS if item in used]).to_json() if kind == "grade" else None
+        return losses
 
     async def delete_column(self, column_id: str):
         column_id = identifier(column_id, "columnId")

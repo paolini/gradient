@@ -192,9 +192,72 @@ def test_number_columns_switch_with_grade(users):
     assert refused == [{"field": "kind", "code": "INVALID_EXISTING_VALUES"}]
     set_cell(client, first["id"], count["id"], "3")
     assert gql(client, update, input={"columnId": count["id"], "kind": "NUMBER"})["updateColumn"]["column"] == {"kind": "NUMBER", "grade": None}
-    assert gql(client, update, input={"columnId": count["id"], "kind": "TEXT"})["updateColumn"]["errors"][0]["field"] == "kind"
     rows = gql(client, f"query($id: ID!) {{ studentRows(tableId: $id) {{ {ROW} }} }}", id=table_id)["studentRows"]
     assert sorted(row["cells"][0]["display"] for row in rows) == ["-2", "3"]
+    flag = add_column(client, table_id, "FLAG", "Presente")["column"]
+    assert gql(client, update, input={"columnId": flag["id"], "kind": "TEXT"})["updateColumn"]["errors"][0]["field"] == "kind"
+
+
+def test_number_and_text_columns_convert_with_confirmation(users):
+    client, owner, _ = users
+    client.cookies.set(COOKIE, owner)
+    _, table_id = setup_table(client)
+    grade = add_column(client, table_id, "GRADE", "Orale", {"maximum": "30", "passThreshold": "18", "modifiers": ["+", "L"]})["column"]
+    count = add_column(client, table_id, "NUMBER", "Esatte")["column"]
+    rows = [add_student(client, table_id, matricola)["id"] for matricola in ("001", "002", "003")]
+    for row, value in zip(rows, ("28+", "30L", "17,5")):
+        set_cell(client, row, grade["id"], value)
+    for row, value in zip(rows, ("3,25", "-2", "")):
+        set_cell(client, row, count["id"], value)
+    update = ("mutation($input: UpdateColumnInput!) { updateColumn(input: $input) { column { kind grade { maximum passThreshold allowNegative modifiers } } "
+              "errors { field code message } } }")
+
+    def texts(column_id):
+        data = gql(client, f"query($id: ID!) {{ studentRows(tableId: $id) {{ {ROW} }} }}", id=table_id)["studentRows"]
+        found = {row["id"]: cell for row in data for cell in row["cells"] if cell["columnId"] == column_id}
+        return [found[row]["text"] if row in found else None for row in rows]
+
+    # Da numero a testo non si perde nulla: punto decimale, nessuna conferma.
+    assert gql(client, update, input={"columnId": count["id"], "kind": "CODE"})["updateColumn"]["column"]["kind"] == "CODE"
+    assert texts(count["id"]) == ["3.25", "-2", None]
+    # E all'indietro si ritrovano i numeri.
+    assert gql(client, update, input={"columnId": count["id"], "kind": "NUMBER"})["updateColumn"]["errors"] == []
+    assert count_cells(client, count["id"]) == 2
+
+    # Una colonna calcolata diventa testo fissando il risultato, arrotondato a quattro decimali.
+    add = "mutation($input: AddColumnInput!) { addColumn(input: $input) { column { id } errors { message } } }"
+    thirds = {"root": 0, "nodes": [{"function": "product", "args": [1, 2]}, {"column": count["id"]}, {"function": "inv", "args": [3]}, {"number": "3"}]}
+    third = gql(client, add, input={"tableId": table_id, "kind": "NUMBER", "name": "Terzo", "formula": thirds})["addColumn"]["column"]
+    refused = gql(client, update, input={"columnId": third["id"], "kind": "TEXT"})["updateColumn"]["errors"][0]
+    assert refused["code"] == "CONFIRMATION_REQUIRED" and "formula" in refused["message"] and "2 valori sono arrotondati" in refused["message"]
+    assert gql(client, update, input={"columnId": third["id"], "kind": "TEXT", "confirm": True})["updateColumn"]["errors"] == []
+    assert texts(third["id"]) == ["1.0833", "-0.6667", None]
+    assert gql(client, "mutation($id: ID!) { deleteColumn(columnId: $id) { errors { code } } }", id=count["id"])["deleteColumn"]["errors"] == []
+
+    # Da voto a testo la scala si perde: serve la conferma, e senza non cambia nulla.
+    refused = gql(client, update, input={"columnId": grade["id"], "kind": "TEXT"})["updateColumn"]
+    assert refused["errors"][0]["code"] == "CONFIRMATION_REQUIRED" and "massimo" in refused["errors"][0]["message"]
+    assert texts(grade["id"]) == [None, None, None]
+    assert gql(client, update, input={"columnId": grade["id"], "kind": "TEXT", "confirm": True})["updateColumn"]["errors"] == []
+    assert texts(grade["id"]) == ["28+", "30L", "17.5"]
+
+    # Da testo a voto: i valori non validi si cancellano e le scritture diverse cambiano, con conferma.
+    set_cell(client, rows[2], grade["id"], "assente")
+    refused = gql(client, update, input={"columnId": grade["id"], "kind": "GRADE"})["updateColumn"]["errors"][0]
+    assert refused["code"] == "CONFIRMATION_REQUIRED" and "«assente»" in refused["message"]
+    set_cell(client, rows[2], grade["id"], "30 e lode")
+    refused = gql(client, update, input={"columnId": grade["id"], "kind": "GRADE"})["updateColumn"]["errors"][0]
+    assert "«30 e lode» diventa «30L»" in refused["message"]
+    set_cell(client, rows[2], grade["id"], "-1")
+    converted = gql(client, update, input={"columnId": grade["id"], "kind": "GRADE"})["updateColumn"]
+    assert converted["errors"] == []
+    assert converted["column"]["grade"] == {"maximum": None, "passThreshold": None, "allowNegative": True, "modifiers": ["+", "L"]}
+
+    # Una colonna testo usata come testo da una formula non diventa numero se la formula non lo accetta più.
+    note = add_column(client, table_id, "TEXT", "Note")["column"]
+    nodes = [{"function": "contains", "args": [1, 2]}, {"column": note["id"]}, {"text": "ok"}]
+    gql(client, add, input={"tableId": table_id, "kind": "FLAG", "name": "Ok", "formula": {"root": 0, "nodes": nodes}})
+    assert gql(client, update, input={"columnId": note["id"], "kind": "NUMBER"})["updateColumn"]["errors"][0]["code"] == "IN_USE"
 
 
 FORMULA_COLUMN = "id kind name grade { maximum passThreshold } formula { root nodes { column number function args } }"
@@ -350,11 +413,11 @@ def test_code_columns_switch_with_text(users):
     row = add_student(client, table_id, "001")
     assert set_cell(client, row["id"], answers["id"], " AB-D  C ")["row"]["cells"][0]["text"] == "AB-D  C"
     update = "mutation($input: UpdateColumnInput!) { updateColumn(input: $input) { column { kind } errors { field } } }"
-    # Testo e codice si scambiano senza toccare le celle; gli altri tipi non cambiano.
+    # Testo e codice si scambiano senza toccare le celle; verso voto serve la conferma, perché il testo non è un voto.
     assert gql(client, update, input={"columnId": answers["id"], "kind": "TEXT"})["updateColumn"]["column"]["kind"] == "TEXT"
     assert gql(client, update, input={"columnId": answers["id"], "kind": "CODE"})["updateColumn"]["column"]["kind"] == "CODE"
     assert gql(client, update, input={"columnId": answers["id"], "kind": "GRADE"})["updateColumn"]["errors"] == [{"field": "kind"}]
-    assert gql(client, update, input={"columnId": grade["id"], "kind": "TEXT"})["updateColumn"]["errors"] == [{"field": "kind"}]
+    assert gql(client, update, input={"columnId": grade["id"], "kind": "FLAG"})["updateColumn"]["errors"] == [{"field": "kind"}]
     rows = gql(client, f"query($id: ID!) {{ studentRows(tableId: $id) {{ {ROW} }} }}", id=table_id)["studentRows"]
     assert rows[0]["cells"][0]["text"] == "AB-D  C"
 

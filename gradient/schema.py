@@ -293,7 +293,7 @@ async def add_column(store, input: "AddColumnInput"):
 
 async def update_column(store, input: "UpdateColumnInput"):
     return await store.update_column(str(input.column_id), input.name, scale_data(input.grade), input.kind.value if input.kind else None,
-                                     formula_data(input.formula))
+                                     formula_data(input.formula), input.confirm)
 
 
 async def save_view(store, input: "SaveViewInput"):
@@ -419,8 +419,14 @@ class UpdateColumnInput:
     column_id: strawberry.ID
     name: str | None = None
     grade: GradeScaleInput | None = None
-    kind: ColumnKind | None = strawberry.field(default=None, description="Nuovo tipo: soltanto fra TEXT e CODE o fra GRADE e NUMBER, senza toccare le celle.")
+    kind: ColumnKind | None = strawberry.field(default=None, description=(
+        "Nuovo tipo, fra TEXT, CODE, GRADE e NUMBER. Fra TEXT e CODE o fra GRADE e NUMBER le celle non cambiano; "
+        "da GRADE o NUMBER a TEXT o CODE diventano testo con il punto decimale (una colonna calcolata fissa il risultato), "
+        "al contrario i testi che non sono numeri si cancellano."))
     formula: FormulaInput | None = strawberry.field(default=None, description="Nuova formula di una colonna già calcolata.")
+    confirm: bool = strawberry.field(default=False, description=(
+        "Conferma un cambio di tipo che non si può annullare (valori cancellati o riscritti, formula o scala perse): "
+        "senza conferma la mutation fallisce con il codice CONFIRMATION_REQUIRED e il messaggio spiega che cosa si perde."))
 
 
 @strawberry.input
