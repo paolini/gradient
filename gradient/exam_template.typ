@@ -5,7 +5,24 @@
 // Cartella dei testi del docente: vuota nella compilazione di Gradient, quella del sorgente scaricato nello ZIP.
 #let dir = data.at("dir", default: "")
 // Tutte le scritte sono nere: le stampanti retinano il grigio e il testo piccolo diventa illeggibile.
+// Fa eccezione il foglio di consultazione di un elaborato (sheet.review), pensato per lo schermo.
 #let letters = "ABCDEFGHIJ".clusters()
+#let right-color = rgb("#1b7f3b")
+#let wrong-color = rgb("#c62828")
+#let unsure-color = rgb("#b26a00")
+// Simbolo e colore dello stato di una domanda nella consultazione.
+#let outcome = (
+  right: ("✓", right-color), wrong: ("✗", wrong-color), blank: ("–", black), unsure: ("?", unsure-color),
+)
+// Aspetto di una risposta nella consultazione: la data è piena (verde se giusta, rossa se sbagliata),
+// la giusta non data ha il bordo verde spesso.
+#let mark-style(mark, position) = {
+  if mark == none { return (filled: false, color: black, ring: false) }
+  let given = mark.given == position
+  let correct = mark.correct == position
+  (filled: given, color: if given and not correct { wrong-color } else if correct { right-color } else { black },
+   ring: correct and not given)
+}
 
 #set document(title: data.title)
 #set text(lang: "it", size: 9.5pt)
@@ -28,8 +45,8 @@
 // Raggio delle caselle; con tag la casella registra il proprio centro (in mm dall'angolo
 // in alto a sinistra della pagina) per la lettura ottica.
 #let radius = 1.9mm
-#let bubble(label, filled: false, tag: none) = box(baseline: 1.2mm, {
-  circle(radius: radius, stroke: 0.5pt, fill: if filled { black } else { none }, inset: 0pt,
+#let bubble(label, filled: false, tag: none, color: black, ring: false) = box(baseline: 1.2mm, {
+  circle(radius: radius, stroke: if ring { 1.2pt + color } else { 0.5pt + color }, fill: if filled { color } else { none }, inset: 0pt,
     align(center + horizon, text(size: 6pt, fill: if filled { white } else { black }, label)))
   if tag != none {
     place(top + left, context {
@@ -57,7 +74,9 @@
 
 // Griglia delle risposte: una colonna per domanda e una riga per lettera, così l'altezza
 // dipende soltanto dal numero massimo di risposte. Oltre per-row domande si va a capo.
-#let answer-grid(code, items, per-row: 30) = {
+// marks: segni della consultazione, uno per domanda, oppure vuoto.
+#let answer-grid(code, items, per-row: 30, marks: ()) = {
+  let mark(index) = if index < marks.len() { marks.at(index) } else { none }
   let rows = calc.max(..items.map(item => item.options.len()))
   let blocks = range(0, items.len(), step: per-row).map(start => {
     let indices = range(start, calc.min(start + per-row, items.len()))
@@ -65,14 +84,21 @@
       ..indices.map(index => text(size: 7.5pt, weight: "bold", str(index + 1))),
       ..range(rows).map(row => indices.map(index =>
         if row < items.at(index).options.len() {
-          bubble(letters.at(row), tag: (code: code, kind: "answer", question: index, option: row))
-        } else { [] })).flatten())
+          bubble(letters.at(row), tag: (code: code, kind: "answer", question: index, option: row), ..mark-style(mark(index), row))
+        } else { [] })).flatten(),
+      ..if marks.len() > 0 { indices.map(index => {
+        let (symbol, color) = if mark(index) == none { ("", black) } else { outcome.at(mark(index).status) }
+        text(size: 8pt, weight: "bold", fill: color, symbol)
+      }) } else { () })
   })
   stack(spacing: 3mm, ..blocks)
 }
 
 #for (number, sheet) in data.sheets.enumerate() {
   if number > 0 { pagebreak() }
+  let review = sheet.at("review", default: none)
+  let marks = if review == none { () } else { review.marks }
+  let mark(index) = if index < marks.len() { marks.at(index) } else { none }
   [#metadata(sheet.code)<sheet-start>]
   grid(columns: (1fr, auto), column-gutter: 6mm, align: (left + top, center + top),
     {
@@ -94,14 +120,14 @@
       }
       v(2mm)
       block(width: 100%, stroke: 0.5pt + black, radius: 2mm, inset: 3mm, layout(size => {
-        let instructions = text(size: 7.5pt)[Annerire con cura il cerchio con la risposta giusta o lasciare in bianco per non rispondere.  
-          #if data.complement [ Per modificare una singola risposta annerire tutti i cerchi tranne quello giusto, annerendo tutti i cerchi la risposta è considerata vuota.]]
+        let instructions = if review != none { text(size: 9pt, review.summary) } else { text(size: 7.5pt)[Annerire con cura il cerchio con la risposta giusta o lasciare in bianco per non rispondere.  
+          #if data.complement [ Per modificare una singola risposta annerire tutti i cerchi tranne quello giusto, annerendo tutti i cerchi la risposta è considerata vuota.]] }
         // Istruzioni sempre accanto alla griglia, in almeno 40 mm: se le domande non ci stanno
         // in una riga, la griglia va a capo in righe di lunghezza bilanciata.
         let gap = 5mm
         let fit = calc.max(1, calc.floor((size.width - gap - 40mm + 0.8mm) / (2 * radius + 0.8mm)))
         let rows = calc.ceil(sheet.items.len() / fit)
-        let answers = answer-grid(sheet.code, sheet.items, per-row: calc.max(1, calc.ceil(sheet.items.len() / calc.max(1, rows))))
+        let answers = answer-grid(sheet.code, sheet.items, per-row: calc.max(1, calc.ceil(sheet.items.len() / calc.max(1, rows))), marks: marks)
         grid(columns: (auto, 1fr), column-gutter: gap, align: (left + top, left + horizon), answers, instructions)
       }))
     },
@@ -122,8 +148,13 @@
   }
   v(3mm)
   columns(2, gutter: 6mm, for (index, item) in sheet.items.enumerate() {
+    let number = text(weight: "bold", str(index + 1) + ".")
+    if mark(index) != none {
+      let (symbol, color) = outcome.at(mark(index).status)
+      number = [#number#h(0.6mm)#text(weight: "bold", fill: color, symbol)]
+    }
     let body = grid(columns: (auto, 1fr), column-gutter: 1.5mm,
-      text(weight: "bold", str(index + 1) + "."),
+      number,
       {
         include dir + item.text + ".typ"
         v(1mm)
@@ -131,7 +162,9 @@
         set text(top-edge: "bounds", bottom-edge: "bounds")
         grid(columns: (auto, 1fr), column-gutter: 1.2mm, row-gutter: 1mm, align: (left + horizon, left + horizon),
           ..item.options.enumerate().map(((position, file)) => (
-            text(weight: "bold", letters.at(position) + ")"), include dir + file + ".typ",
+            if mark(index) == none { text(weight: "bold", letters.at(position) + ")") }
+            else { bubble(letters.at(position), ..mark-style(mark(index), position)) },
+            include dir + file + ".typ",
           )).flatten())
       },
     )

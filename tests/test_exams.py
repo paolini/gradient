@@ -496,6 +496,19 @@ def test_print_pdf(users):
     exam = read_exam(client, exam_id)
     assert sorted(item["code"] for item in exam["submissions"]) == [101, 102, 103] and all(code["inUse"] for code in exam["variants"])
     assert [item["studentMatch"] for item in exam["submissions"] if item["code"] == 101] == ["personal"]
+
+    # Il foglio di un elaborato si apre nel browser, con le risposte date, senza registrare stampe.
+    first = next(item for item in exam["submissions"] if item["code"] == 101)
+    review_url = f"/exams/{exam_id}/submissions/{first['id']}/pdf"
+    blank = client.get(review_url)
+    assert blank.status_code == 200, blank.text
+    assert blank.content.startswith(b"%PDF") and blank.headers["cache-control"] == "no-store"
+    assert blank.headers["content-disposition"].startswith('inline; filename="2027-01-15-scritto-di-prova-101.pdf"')
+    assert update_submission(client, first["id"], answers="b")["errors"] == []
+    assert client.get(review_url).status_code == 200
+    assert client.portal.call(printed_variants, client, exam_id) == printed
+    assert client.get(f"/exams/{exam_id}/submissions/{uuid4()}/pdf").status_code == 404
+    assert client.get(review_url, headers={"X-Gradient-Request": ""}).status_code == 403
     assert client.get(url, params={"unprinted": "true"}).json()["code"] == "NO_CODES"
     assert client.get(url).status_code == 200
     assert len(read_exam(client, exam_id)["submissions"]) == 3
@@ -514,7 +527,7 @@ def test_print_pdf(users):
     broken = client.get(url)
     assert broken.status_code == 422 and broken.json()["code"] == "TYPST_ERROR" and "intestazione" in broken.json()["detail"]
     assert delete_variants(client, exam_id)["exam"]["variants"] != []
-    assert delete_submissions(client, exam_id, [item["id"] for item in read_exam(client, exam_id)["submissions"]])["errors"] == []
+    assert delete_submissions(client, exam_id, [item["id"] for item in read_exam(client, exam_id)["submissions"]], with_data=True)["errors"] == []
     assert delete_variants(client, exam_id)["exam"]["variants"] == []
     assert client.portal.call(printed_variants, client, exam_id) == {}
     client.cookies.set(COOKIE, other)
@@ -658,6 +671,9 @@ def test_open_exercises_and_a3_print(users):
     assert update_submission(client, submission, answers="A")["errors"][0]["field"] == "answers"
     cleared = update_submission(client, submission, points=[{"exerciseId": ids[1], "value": ""}])["exam"]
     assert [item["value"] for entry in cleared["submissions"] if entry["id"] == submission for item in entry["points"]] == ["7+"]
+    # Anche nel modello A3 il foglio dell'elaborato si apre nel browser, in pagine A4.
+    sheet = client.get(f"/exams/{exam_id}/submissions/{submission}/pdf")
+    assert sheet.status_code == 200 and sheet.content.startswith(b"%PDF") and sheet.headers["content-disposition"].startswith("inline;")
     # La variante unica è in uso: non si generano varianti con codice.
     assert generate(client, exam_id, count=3)["errors"][0]["code"] == "EXAM_LOCKED"
     delete_submissions(client, exam_id, [item["id"] for item in cleared["submissions"]], with_data=True)

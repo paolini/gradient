@@ -4,7 +4,7 @@ import { graphql, mutateExam, operations, requireSuccess } from './api';
 import type { Exam, ExamMutation, ExamScan, ExamSubmission, ExamVariant, MutationResult, ScanSheet } from './api';
 import Dialog from './Dialog';
 import RecordPanel, { recordSummaryText } from './RecordPanel';
-import { message, scanHref } from './common';
+import { message, openPdf, scanHref } from './common';
 
 /* Elenco unico degli elaborati del compito, con i fogli scansionati che non ne hanno uno.
  * La pagina del compito mostra tutto; quella della scansione soltanto le righe dei suoi fogli. */
@@ -464,6 +464,12 @@ export default function SubmissionList({ exam, courseId, scanId, version = 0, on
   const openItems = exam.exercises.filter(item => item.kind === 'OPEN');
   const withChoice = exam.exercises.some(item => item.kind === 'CHOICE');
 
+  /** Foglio della variante dell'elaborato con le risposte date, in una nuova scheda. */
+  function openSheet(submission: ExamSubmission) {
+    setError('');
+    openPdf(`/exams/${exam.id}/submissions/${submission.id}/pdf`).catch(failure => setError(message(failure, 'Apertura del foglio non riuscita.')));
+  }
+
   async function run(action: () => Promise<void>, failureText: string) {
     setPending(true); setError(''); setNotice('');
     try { await action(); }
@@ -568,7 +574,10 @@ export default function SubmissionList({ exam, courseId, scanId, version = 0, on
             const code = row.submission?.code ?? row.sheet?.code ?? null;
             return <tr key={row.id} className={`status-${row.status}${open === row.id ? ' open' : ''}`} onClick={() => show(row.id)}>
               {scanId && <td>{row.sheet!.page}</td>}
-              <td className="code">{code ?? '—'}</td>
+              <td className="code">{row.submission
+                ? <button type="button" className="link-button" title="Apri il foglio della variante con le risposte date (PDF)"
+                    onClick={event => { event.stopPropagation(); openSheet(row.submission!); }}>{code ?? 'foglio'}</button>
+                : code ?? '—'}</td>
               <td>{student.name || <span className="muted">da identificare</span>}{student.match && <small className={student.review ? 'match match-review' : 'match'}> {student.match}</small>}</td>
               <td>{student.matricola}{student.update && <small className="match match-review" title="Dati indicati sul foglio: entrano nella tabella con «Registra nella tabella»"> da registrare</small>}</td>
               {withChoice && <><td><Answers answers={answers} answerKey={key} /></td><td className="key">{key ?? ''}</td><td className="score">{score ?? '—'}</td></>}
@@ -579,9 +588,11 @@ export default function SubmissionList({ exam, courseId, scanId, version = 0, on
           })}</tbody>
         </table></div>}
       </>}
-    <p className="hint">Fai clic su una riga per aprirla: per i fogli scansionati vedi la scansione e rivedi risposte e, nei codici anonimi, studente; per gli elaborati senza foglio inserisci a mano studente, risposte e punti. Le frecce passano alle altre righe dell'elenco. Le lettere in verde sono giuste, in rosso sbagliate, in giallo da rivedere. Un foglio con un codice già elaborato, di una variante in bozza o sconosciuta resta da rivedere finché non scegli a quale elaborato appartiene.</p>
+    <p className="hint">Fai clic sul codice per aprire il foglio della variante con le risposte date: in verde le giuste, in rosso le sbagliate, cerchiata la giusta non data. Fai clic su una riga per aprirla: per i fogli scansionati vedi la scansione e rivedi risposte e, nei codici anonimi, studente; per gli elaborati senza foglio inserisci a mano studente, risposte e punti. Le frecce passano alle altre righe dell'elenco. Le lettere in verde sono giuste, in rosso sbagliate, in giallo da rivedere. Un foglio con un codice già elaborato, di una variante in bozza o sconosciuta resta da rivedere finché non scegli a quale elaborato appartiene.</p>
     {current && <Dialog large closeOnBackdrop onClose={() => show(null)} title={rowTitle(current)}
       actions={<div className="sheet-nav">
+        {current.submission && <button type="button" className="secondary small" title="Foglio della variante con le risposte date, in una nuova scheda"
+          onClick={() => openSheet(current.submission!)}>Foglio (PDF)</button>}
         {!scanId && current.submission && <button type="button" className="secondary small danger" disabled={pending || reading}
           onClick={() => remove([current.submission!.id], current.submission!.hasData)}>Elimina elaborato</button>}
         <button type="button" className="secondary small" disabled={!previous} onClick={() => previous && show(previous.id)}
