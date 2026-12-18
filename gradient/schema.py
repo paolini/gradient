@@ -99,6 +99,13 @@ class GradeScale:
     allow_negative: bool
     pass_threshold: str | None
     modifiers: list[str]
+    states: list["GradeState"] = strawberry.field(description="Stati che sostituiscono il voto, come «ritirato»: la cella ne contiene la parola nel testo e nei calcoli vale come vuota.")
+
+
+@strawberry.type(description="Stato di una colonna voto: parola memorizzata nella cella e abbreviazione mostrata nella griglia.")
+class GradeState:
+    word: str
+    abbreviation: str
 
 
 @strawberry.enum(description="Accesso dell'utente alle celle di una colonna.")
@@ -273,7 +280,7 @@ def column_type(column, access=None):
             maximum=None if scale.maximum is None else format_decimal(scale.maximum),
             allow_above_maximum=scale.allow_above_maximum, allow_negative=scale.allow_negative,
             pass_threshold=None if scale.pass_threshold is None else format_decimal(scale.pass_threshold),
-            modifiers=scale.modifiers,
+            modifiers=scale.modifiers, states=[GradeState(word=word, abbreviation=abbreviation) for word, abbreviation in scale.states],
         )
     tree = formulas.formula_of(column)
     teacher = access is None or access.teacher
@@ -394,6 +401,13 @@ class GradeScaleInput:
     allow_negative: bool = False
     pass_threshold: str | None = None
     modifiers: list[str] = strawberry.field(default_factory=list)
+    states: list["GradeStateInput"] = strawberry.field(default_factory=list, description="Stati ammessi; quelli usati nelle celle non si tolgono.")
+
+
+@strawberry.input
+class GradeStateInput:
+    word: str
+    abbreviation: str
 
 
 def scale_data(scale: GradeScaleInput | None) -> dict | None:
@@ -402,6 +416,7 @@ def scale_data(scale: GradeScaleInput | None) -> dict | None:
     return {
         "maximum": scale.maximum, "allow_above_maximum": scale.allow_above_maximum,
         "allow_negative": scale.allow_negative, "pass_threshold": scale.pass_threshold, "modifiers": scale.modifiers,
+        "states": [{"word": item.word, "abbreviation": item.abbreviation} for item in scale.states],
     }
 
 

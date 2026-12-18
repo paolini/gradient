@@ -14,7 +14,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import defer
 
 from gradient.cells import (
-    BUILTIN_KINDS, BUILTIN_NAMES, CUSTOM_KINDS, GRADE_DECIMALS, MODIFIERS, NUMBER_KINDS, TEXT_KINDS, CellError, GradeScale,
+    BUILTIN_KINDS, BUILTIN_NAMES, CUSTOM_KINDS, GRADE_DECIMALS, GRADE_PATTERN, MODIFIERS, NUMBER_KINDS, STATE_ABBREVIATION_MAX, STATE_WORD_MAX,
+    TEXT_KINDS, CellError, GradeScale,
     format_grade, grade_violation, parse_decimal, parse_flag, parse_grade, parse_number, parse_text,
 )
 from gradient.changes import touch
@@ -768,7 +769,28 @@ class Store:
         modifiers = data.get("modifiers") or []
         if any(modifier not in ("+", "-", "L") for modifier in modifiers):
             raise InputError("grade", "Sono ammessi soltanto i modificatori +, - e L.")
-        return GradeScale(maximum, bool(data.get("allow_above_maximum")), bool(data.get("allow_negative")), threshold, list(modifiers))
+        return GradeScale(maximum, bool(data.get("allow_above_maximum")), bool(data.get("allow_negative")), threshold, list(modifiers),
+                          self.grade_states(data.get("states") or []))
+
+    @staticmethod
+    def grade_states(items: list[dict]) -> list[tuple[str, str]]:
+        """Stati di una colonna voto: parola e abbreviazione non vuote, che non si leggono come voti,
+        tutte diverse fra loro senza distinguere maiuscole e minuscole."""
+        states, seen = [], set()
+        for item in items:
+            word, abbreviation = (item.get("word") or "").strip(), (item.get("abbreviation") or "").strip()
+            if not word or not abbreviation:
+                raise InputError("grade", "Ogni stato richiede la parola e l'abbreviazione.")
+            if len(word) > STATE_WORD_MAX or len(abbreviation) > STATE_ABBREVIATION_MAX:
+                raise InputError("grade", f"La parola di uno stato ha al massimo {STATE_WORD_MAX} caratteri, l'abbreviazione {STATE_ABBREVIATION_MAX}.")
+            for value in {word.casefold(), abbreviation.casefold()}:
+                if GRADE_PATTERN.fullmatch(value):
+                    raise InputError("grade", f"«{value}» si leggerebbe come un voto: non può indicare uno stato.")
+                if value in seen:
+                    raise InputError("grade", f"«{value}» indica già un altro stato.")
+                seen.add(value)
+            states.append((word, abbreviation))
+        return states
 
     async def add_column(self, table_id: str, kind: str, name: str, grade: dict | None = None, formula: dict | None = None):
         """formula: albero di valutazione per una colonna calcolata (soltanto voto o numero)."""
@@ -779,6 +801,8 @@ class Store:
             raise InputError("formula", "Soltanto le colonne voto, numero e flag possono essere calcolate.")
         name = text(name, "name", 100)
         config = self.grade_scale(grade).to_json() if kind == "grade" else None
+        if formula is not None and config and config.get("states"):
+            raise InputError("grade", "Una colonna calcolata non ha stati: il risultato è un numero o vuoto.")
         try:
             async with self.sessions.begin() as session:
                 await self.require(session, CourseTable, table_id, "tableId")
@@ -815,10 +839,15 @@ class Store:
                     if column.kind != "grade":
                         raise InputError("grade", "La scala si configura soltanto nelle colonne voto.")
                     scale = self.grade_scale(grade)
-                    cells = await session.scalars(select(Cell).where(Cell.column_id == column_id))
-                    invalid = [cell for cell in cells if grade_violation(cell.grade_base, cell.grade_modifier, scale)]
+                    if scale.states and formula_of(column):
+                        raise InputError("grade", "Una colonna calcolata non ha stati: il risultato è un numero o vuoto.")
+                    cells = list(await session.scalars(select(Cell).where(Cell.column_id == column_id)))
+                    invalid = [cell for cell in cells if cell.grade_base is not None and grade_violation(cell.grade_base, cell.grade_modifier, scale)]
                     if invalid:
                         raise InputError("grade", f"{len(invalid)} voti già inseriti non rispettano la nuova configurazione.", "INVALID_EXISTING_VALUES")
+                    used = sorted({cell.text_value for cell in cells if cell.text_value is not None} - scale.words)
+                    if used:
+                        raise InputError("grade", "Stati ancora usati nelle celle: " + ", ".join(f"«{word}»" for word in used) + ".", "INVALID_EXISTING_VALUES")
                     column.config = with_formula(scale.to_json(), formula_of(column))
                 if formula is not None:
                     if not formula_of(column):
@@ -848,6 +877,12 @@ class Store:
                 modified = sum(1 for cell in cells if cell.grade_modifier)
                 if modified:
                     raise InputError("kind", f"{modified} voti hanno un modificatore, che un numero non ammette.", "INVALID_EXISTING_VALUES")
+                states = [cell for cell in cells if cell.text_value is not None]
+                if states and not confirm:
+                    raise InputError("kind", f"La conversione non si può annullare: {len(states)} celle hanno uno stato "
+                                     f"(per esempio «{states[0].text_value}»), che un numero non ammette, e si cancellano.", "CONFIRMATION_REQUIRED")
+                for cell in states:
+                    await session.delete(cell)
                 column.config = with_formula(None, formula_of(column))
             else:
                 scale = GradeScale(allow_negative=any(cell.grade_base is not None and cell.grade_base < 0 for cell in cells)).to_json()
@@ -891,7 +926,8 @@ class Store:
                 losses.append(f"{rounded} valori sono arrotondati a {GRADE_DECIMALS} decimali")
             values = []
         else:
-            values = list(await session.scalars(select(Cell).where(Cell.column_id == column.id)))
+            # Le celle con uno stato hanno già la parola nel testo.
+            values = [cell for cell in await session.scalars(select(Cell).where(Cell.column_id == column.id)) if cell.grade_base is not None]
             for cell in values:
                 cell.text_value = formulas.plain(cell.grade_base) + (cell.grade_modifier or "")
                 cell.grade_base, cell.grade_modifier = None, ""
@@ -900,6 +936,7 @@ class Store:
             used = {cell.text_value[-1] for cell in values if cell.text_value[-1] in MODIFIERS}
             negative = any(cell.text_value.startswith("-") for cell in values)
             lost = [what for what, gone in (
+                ("stati", bool(scale.states)),
                 ("massimo", scale.maximum is not None), ("sufficienza", scale.pass_threshold is not None),
                 ("valori sopra il massimo ammessi", scale.allow_above_maximum),
                 ("negativi ammessi", scale.allow_negative and not negative),
@@ -1090,9 +1127,13 @@ class Store:
             values["flag"] = parse_flag(value)
             empty = values["flag"] is None
         elif column.kind == "grade":
-            grade = parse_grade(value, GradeScale.from_json(column.config))
-            empty = grade is None
-            if grade:
+            scale = GradeScale.from_json(column.config)
+            state = scale.state(value)
+            grade = None if state else parse_grade(value, scale)
+            empty = grade is None and state is None
+            if state:
+                values["text_value"] = state  # lo stato sostituisce il voto e vale come vuoto
+            elif grade:
                 values["grade_base"], values["grade_modifier"] = grade
         elif column.kind == "number":
             values["grade_base"] = parse_number(value)

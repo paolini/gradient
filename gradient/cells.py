@@ -18,6 +18,11 @@ NUMBER_KINDS = ("grade", "number")
 # e si mostra a spaziatura fissa. Fra questi due tipi una colonna può cambiare tipo.
 TEXT_KINDS = ("text", "code")
 MODIFIERS = ("+", "-", "L")
+# Stati di una colonna voto (18 dicembre 2026): parole che sostituiscono il voto, come «ritirato»,
+# memorizzate per intero nel testo della cella e mostrate con l'abbreviazione; nei calcoli valgono
+# come il vuoto. Proposte nell'interfaccia, ciascuna colonna ha i propri.
+STATE_WORD_MAX = 40
+STATE_ABBREVIATION_MAX = 8
 TEXT_MAX = 1000
 GRADE_LIMIT = Decimal("1000000")
 GRADE_DECIMALS = 4
@@ -37,15 +42,20 @@ class GradeScale:
     allow_negative: bool = False
     pass_threshold: Decimal | None = None
     modifiers: list[str] = field(default_factory=list)
+    # Stati ammessi, come coppie (parola, abbreviazione).
+    states: list[tuple[str, str]] = field(default_factory=list)
 
     def to_json(self) -> dict:
-        return {
+        data = {
             "maximum": None if self.maximum is None else str(self.maximum),
             "allow_above_maximum": self.allow_above_maximum,
             "allow_negative": self.allow_negative,
             "pass_threshold": None if self.pass_threshold is None else str(self.pass_threshold),
             "modifiers": list(self.modifiers),
         }
+        if self.states:
+            data["states"] = [{"word": word, "abbreviation": abbreviation} for word, abbreviation in self.states]
+        return data
 
     @classmethod
     def from_json(cls, data: dict | None) -> "GradeScale":
@@ -56,7 +66,20 @@ class GradeScale:
             allow_negative=bool(data.get("allow_negative")),
             pass_threshold=Decimal(data["pass_threshold"]) if data.get("pass_threshold") is not None else None,
             modifiers=[modifier for modifier in MODIFIERS if modifier in (data.get("modifiers") or [])],
+            states=[(item["word"], item["abbreviation"]) for item in data.get("states") or []],
         )
+
+    @property
+    def words(self) -> set[str]:
+        return {word for word, _ in self.states}
+
+    def state(self, value: str) -> str | None:
+        """Parola dello stato scritto per intero o abbreviato, senza distinguere maiuscole e minuscole."""
+        wanted = value.strip().casefold()
+        for word, abbreviation in self.states:
+            if wanted in (word.casefold(), abbreviation.casefold()):
+                return word
+        return None
 
 
 def parse_decimal(value: str, what: str = "Il valore") -> Decimal:
@@ -84,7 +107,8 @@ def parse_grade(value: str, scale: GradeScale) -> tuple[Decimal, str] | None:
         return None
     match = GRADE_PATTERN.fullmatch(value)
     if not match:
-        raise CellError("Voto non valido. Esempi: 7, 7,5, 7+, 8-, 30L.")
+        states = "; stati: " + ", ".join(f"{abbreviation} ({word})" for word, abbreviation in scale.states) if scale.states else ""
+        raise CellError(f"Voto non valido. Esempi: 7, 7,5, 7+, 8-, 30L{states}.")
     base = parse_decimal(match[1], "Il voto")
     raw_modifier = (match[2] or "").lower()
     modifier = "L" if raw_modifier in ("l",) or raw_modifier.startswith("e") else raw_modifier
