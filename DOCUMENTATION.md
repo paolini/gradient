@@ -109,6 +109,17 @@ Per usare GraphQL da script e programmi ogni utente può creare token API person
 
 La migrazione `0004` ha aggiunto utenti, sessioni e proprietario dei corsi; la migrazione `0016` ha reso il proprietario il primo docente di ogni corso. I corsi precedenti alla `0004` sono conservati senza docenti e non sono visibili a nessun account. La loro assegnazione deve essere esplicita, dopo aver identificato il corso e l'ID dell'utente; non vengono attribuiti automaticamente al primo accesso. Non è ancora presente un pannello amministrativo di gestione o assegnazione.
 
+## Navigazione
+
+Decisa e implementata il 18 dicembre 2026. La barra in alto contiene le breadcrumbs, che sostituiscono le voci «Corsi» ed «Esercizi» e i collegamenti «‹ indietro» in cima alle pagine:
+
+- il primo segmento è il marchio «Gradient» con la versione e porta alla dashboard: elenco dei corsi, tabelle condivise con l'utente ed esercizi personali; in futuro anche gli esercizi pubblici;
+- l'ultimo segmento è il titolo della pagina, che non ha più un `<h1>`, per lasciare spazio soprattutto alle tabelle; è anche il titolo della scheda del browser («Prova parziale n. 1 · Gradient»). Se la pagina ha dettagli (data e luogo di una tabella, stato di una scansione…), li mostra in piccolo preceduti dal titolo, che così si legge intero anche se la barra lo accorcia;
+- i segmenti intermedi sono cliccabili e si accorciano con «…» sugli schermi stretti, con il nome completo al passaggio del mouse. Il corso compare con nome e anno accademico. Tabelle e compiti non hanno un segmento proprio, anche se sono nell'indirizzo, perché la pagina del corso li elenca: per esempio Gradient › Analisi Matematica · 2026/27 › Prova parziale n. 1, oppure Gradient › Corso › Compito › scansione.pdf. Gli esercizi del corso sono Gradient › Corso › Esercizi del corso › Esercizio, quelli personali Gradient › Esercizi personali › Esercizio;
+- in una tabella condivisa il corso non è cliccabile, perché chi riceve la condivisione non vede la pagina del corso;
+- gli esercizi personali sono raggiungibili anche dal menu utente, insieme ai token API;
+- con modifiche non salvate (editor degli esercizi) i segmenti chiedono conferma prima di lasciare la pagina.
+
 ## Entità e organizzazione dei dati
 
 - **Utente**: persona che accede all'applicazione.
@@ -262,7 +273,7 @@ Proposta approvata nelle linee generali, con dettagli da definire durante l'impl
 - i testi Typst sono compilati dal backend con il pacchetto Python `typst`, in SVG per l'anteprima e in PDF per la stampa.
 - i testi possono importare soltanto pacchetti Typst di un elenco approvato, inclusi nel repository e nell'immagine: il server non scarica pacchetti durante l'uso e rifiuta gli import non ammessi. La compilazione usa soltanto i font inclusi in Typst, così il risultato è lo stesso in sviluppo e in produzione.
 
-È implementato l'archivio degli esercizi (sezione «Esercizi»):
+È implementato l'archivio degli esercizi («Esercizi personali», dalla dashboard o dal menu utente):
 
 - ogni esercizio ha un titolo e da 1 a 20 varianti; ogni variante ha un testo e da 2 a 10 risposte, in Typst, e una risposta corretta. Testo e risposte non possono essere vuoti;
 - l'anteprima di ogni variante si aggiorna durante la scrittura e indica la risposta corretta; gli errori Typst indicano il campo (testo o risposta) e la riga;

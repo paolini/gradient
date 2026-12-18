@@ -5,7 +5,8 @@ import type { ExamMutation } from './api';
 import type { Course, CourseTable, Exam, ExamExercise, ExamVariant, ExamScan, ExamTemplate, ExerciseKind, ExerciseRevision, ExerciseSummary, ExerciseVariant, MutationResult } from './api';
 import Dialog from './Dialog';
 import { KIND_NAMES, KindSelect, OpenVariantEditor, Preview, RevisionList, VariantEditor, emptyVariant, exerciseHref, exercisesHref, withoutErrors } from './Exercises';
-import { LoadError, NotFound, courseDetails, courseHref, formatDate, formatDateTime, message, scanHref, useList, Required, RequiredLegend } from './common';
+import { LOADING, useBreadcrumbs } from './breadcrumbs';
+import { LoadError, NotFound, PageDetails, courseDetails, courseHref, courseLabel, formatDate, formatDateTime, message, scanHref, useList, Required, RequiredLegend } from './common';
 import SubmissionList from './SubmissionList';
 import { stableRead, useLiveUpdates } from './live';
 
@@ -813,15 +814,14 @@ export default function ExamPage({ courseId, examId }: { courseId: string; examI
   }
 
   const course = courses.items.find(item => item.id === courseId);
-  const back = <a className="back" href={courseHref(courseId)}>‹ {course?.name ?? 'Corso'}</a>;
+  useBreadcrumbs([{ label: course ? courseLabel(course) : LOADING, href: courseHref(courseId) }, { label: exam?.title ?? LOADING }]);
   if (notFound || (exam && exam.courseId !== courseId)) return <NotFound text="Compito non trovato." />;
-  if (loadError || courses.error || tables.error) return <>{back}<LoadError text={loadError || courses.error || tables.error} onRetry={() => setRevision(value => value + 1)} /></>;
+  if (loadError || courses.error || tables.error) return <LoadError text={loadError || courses.error || tables.error} onRetry={() => setRevision(value => value + 1)} />;
   if (!exam || courses.loading || tables.loading) return <p role="status">Caricamento…</p>;
 
   return <>
-    {back}
-    <div className="page-heading"><div><h1>{exam.title}</h1>
-      <p>{TEMPLATE_NAMES[exam.template]}{course ? ` · ${courseDetails(course)}` : ''}{exam.date ? ` · ${formatDate(exam.date)}` : ''} · {exam.exercises.length} esercizi · {variantsText(exam.variants.length)} · {exam.submissions.length === 1 ? '1 elaborato' : `${exam.submissions.length} elaborati`}</p></div>
+    <div className="page-heading"><div>
+      <PageDetails title={exam.title}>{TEMPLATE_NAMES[exam.template]}{course ? ` · ${courseDetails(course)}` : ''}{exam.date ? ` · ${formatDate(exam.date)}` : ''} · {exam.exercises.length} esercizi · {variantsText(exam.variants.length)} · {exam.submissions.length === 1 ? '1 elaborato' : `${exam.submissions.length} elaborati`}</PageDetails></div>
       <button type="button" className="secondary danger" onClick={() => void remove()}>Elimina compito</button></div>
     {error && <p role="alert" className="error">{error}</p>}
     <div className="exam-layout">

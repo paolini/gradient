@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import type { MouseEvent } from 'react';
+import { mayLeave, useCurrentBreadcrumbs } from './breadcrumbs';
 
 type User = { name: string; email: string; provider: string };
 
@@ -7,7 +9,8 @@ function initials(name: string) {
   return (parts.length > 1 ? parts[0][0] + parts[parts.length - 1][0] : (parts[0] ?? '?').slice(0, 2)).toUpperCase();
 }
 
-export default function TopBar({ user, pending, onLogout }: { user: User; pending: boolean; onLogout: () => void }) {
+/** Barra in alto; senza utente (pagina di accesso) soltanto il marchio e le breadcrumbs, senza menu. */
+export default function TopBar({ user, pending = false, onLogout }: { user: User | null; pending?: boolean; onLogout?: () => void }) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -27,22 +30,25 @@ export default function TopBar({ user, pending, onLogout }: { user: User; pendin
     return () => { document.removeEventListener('pointerdown', onPointer); document.removeEventListener('keydown', onKey); };
   }, [open]);
 
-  const [hash, setHash] = useState(window.location.hash);
-  useEffect(() => {
-    const update = () => setHash(window.location.hash);
-    window.addEventListener('hashchange', update);
-    return () => window.removeEventListener('hashchange', update);
-  }, []);
-  const section = hash.startsWith('#/esercizi') ? 'exercises' : hash.startsWith('#/token') ? 'tokens' : 'courses';
-  const provider = user.provider === 'google' ? 'Google' : 'UniPi';
+  const crumbs = useCurrentBreadcrumbs();
+  const guarded = (event: MouseEvent) => { if (!mayLeave()) event.preventDefault(); };
+  const provider = user?.provider === 'google' ? 'Google' : 'UniPi';
   return <header className="topbar">
     <div className="topbar-inner">
-      <nav className="topbar-nav" aria-label="Sezioni">
-        <a className="topbar-brand" href="#/">Gradient <span className="topbar-version">v{__APP_VERSION__}</span></a>
-        <a href="#/" aria-current={section === 'courses' ? 'page' : undefined}>Corsi</a>
-        <a href="#/esercizi" aria-current={section === 'exercises' ? 'page' : undefined}>Esercizi</a>
+      <nav className="breadcrumbs" aria-label="Percorso">
+        <ol>
+          <li><a className="topbar-brand" href="#/" onClick={guarded} aria-current={crumbs.length ? undefined : 'page'}><svg className="topbar-logo" viewBox="0 0 20 18" aria-hidden="true"><path d="M2 2h16L10 16z" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinejoin="round" /></svg><span className="topbar-name">gradient</span><span className="topbar-version">v{__APP_VERSION__}</span></a></li>
+          {crumbs.map((crumb, index) => {
+            const last = index === crumbs.length - 1;
+            return <li key={index} className={last ? 'crumb-last' : undefined}>
+              {crumb.href && !last
+                ? <a href={crumb.href} title={crumb.label} onClick={guarded}>{crumb.label}</a>
+                : <span title={crumb.label} aria-current={last ? 'page' : undefined}>{crumb.label}</span>}
+            </li>;
+          })}
+        </ol>
       </nav>
-      <div className="user-menu" ref={containerRef}>
+      {user && <div className="user-menu" ref={containerRef}>
         <button ref={buttonRef} type="button" className="user-button" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(value => !value)}>
           <span className="avatar" aria-hidden="true">{initials(user.name)}</span>
           <span className="user-name">{user.name}</span>
@@ -50,11 +56,12 @@ export default function TopBar({ user, pending, onLogout }: { user: User; pendin
         </button>
         {open && <div className="user-dropdown" role="menu" aria-label="Account">
           <div className="user-info"><strong>{user.name}</strong><span>{user.email}</span><span>Accesso con {provider}</span></div>
-          <a ref={firstItemRef} role="menuitem" href="#/token" onClick={() => setOpen(false)}>Token API</a>
+          <a ref={firstItemRef} role="menuitem" href="#/esercizi" onClick={event => { setOpen(false); guarded(event); }}>Esercizi personali</a>
+          <a role="menuitem" href="#/token" onClick={event => { setOpen(false); guarded(event); }}>Token API</a>
           <a role="menuitem" href="https://codeberg.org/paolini/gradient" target="_blank" rel="noopener noreferrer" onClick={() => setOpen(false)}>Codice sorgente (AGPL)</a>
-          <button type="button" role="menuitem" disabled={pending} onClick={() => { setOpen(false); onLogout(); }}>Esci</button>
+          <button type="button" role="menuitem" disabled={pending} onClick={() => { setOpen(false); onLogout?.(); }}>Esci</button>
         </div>}
-      </div>
+      </div>}
     </div>
   </header>;
 }

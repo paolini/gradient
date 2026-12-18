@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { graphql, operations, requireSuccess } from './api';
-import type { Exam, ExamScan, MutationResult } from './api';
+import type { Course, Exam, ExamScan, MutationResult } from './api';
 import { scanStatusText } from './ExamPage';
 import SubmissionList from './SubmissionList';
 import { useLiveUpdates } from './live';
-import { LoadError, NotFound, examHref, formatDateTime, message } from './common';
+import { LoadError, NotFound, PageDetails, courseHref, courseLabel, examHref, formatDateTime, message, useList } from './common';
+import { LOADING, useBreadcrumbs } from './breadcrumbs';
 
 /** Scansione: intestazione e lo stesso elenco della pagina del compito, limitato alle righe dei suoi fogli. */
 export default function ScanPage({ courseId, examId, scanId }: { courseId: string; examId: string; scanId: string }) {
@@ -52,15 +53,17 @@ export default function ScanPage({ courseId, examId, scanId }: { courseId: strin
     } catch (failure) { setError(message(failure, 'Eliminazione non riuscita.')); }
   }
 
-  const back = <a className="back" href={examHref(courseId, examId)}>‹ {exam?.title ?? 'Compito'}</a>;
+  const courses = useList<Course>(operations.courses, 'courses', null, 0);
+  const course = courses.items.find(item => item.id === courseId);
+  useBreadcrumbs([{ label: course ? courseLabel(course) : LOADING, href: courseHref(courseId) },
+    { label: exam?.title ?? LOADING, href: examHref(courseId, examId) }, { label: scan?.filename ?? LOADING }]);
   if (notFound || (scan && scan.examId !== examId)) return <NotFound text="Scansione non trovata." />;
-  if (loadError) return <>{back}<LoadError text={loadError} onRetry={reload} /></>;
+  if (loadError) return <LoadError text={loadError} onRetry={reload} />;
   if (!scan || !exam) return <p role="status">Caricamento…</p>;
 
   const progress = scan.pagesTotal ? Math.round(100 * scan.pagesDone / scan.pagesTotal) : 0;
   return <>
-    {back}
-    <div className="page-heading"><div><h1>{scan.filename}</h1><p>Caricata il {formatDateTime(scan.createdAt)} · {scanStatusText(scan)}</p></div>
+    <div className="page-heading"><div><PageDetails title={scan.filename}>Caricata il {formatDateTime(scan.createdAt)} · {scanStatusText(scan)}</PageDetails></div>
       <div className="heading-actions">
         <button type="button" className="secondary danger" disabled={running} onClick={() => void remove()}>Elimina scansione</button></div></div>
     {error && <p role="alert" className="error">{error}</p>}

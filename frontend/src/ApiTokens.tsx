@@ -3,6 +3,7 @@ import type { FormEvent } from 'react';
 import { graphql, operations, requireSuccess } from './api';
 import type { ApiToken, MutationResult } from './api';
 import Dialog from './Dialog';
+import { useBreadcrumbs } from './breadcrumbs';
 import { LoadError, formatDateTime, message, Required, RequiredLegend } from './common';
 
 const DURATIONS = [{ label: '30 giorni', days: 30 }, { label: '90 giorni', days: 90 }, { label: '1 anno', days: 365 }, { label: 'Nessuna scadenza', days: null }];
@@ -96,8 +97,9 @@ export default function ApiTokensPage() {
   }
 
   const closeDialog = () => { setCreating(false); setCreated(null); };
+  useBreadcrumbs([{ label: 'Token API' }]);
   return <>
-    <div className="page-heading"><div><h1>Token API</h1>
+    <div className="page-heading"><div>
       <p>Per accedere a GraphQL da script e programmi, con l'intestazione <code>Authorization: Bearer …</code>.</p></div>
       <button type="button" onClick={() => setCreating(true)}>+ Nuovo token</button></div>
     {state.error && <LoadError text={state.error} onRetry={() => { setState(current => ({ ...current, loading: true, error: '' })); setRevision(value => value + 1); }} />}
