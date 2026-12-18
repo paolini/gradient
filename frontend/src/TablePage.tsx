@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { FormEvent, ReactNode } from 'react';
+import type { FormEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react';
 import { graphql, operations, requireSuccess } from './api';
 import type { Course, CourseTable, Formula, MutationResult, RowSort, SharedTable, StudentRow, TableColumn, TableView } from './api';
 import ColumnDialog from './ColumnDialog';
@@ -8,7 +8,7 @@ import type { FormulaTree } from './FormulaEditor';
 import type { CsvOptions } from './columns';
 import CsvImport from './CsvImport';
 import { DEFAULT_CSV_OPTIONS, KIND_LABELS, csvContent, isBuiltin, isNumberKind, isTextKind, sortRows, studentName } from './columns';
-import { LoadError, NotFound, PageDetails, courseDetails, courseHref, courseLabel, message, tableDetails, Required, RequiredLegend } from './common';
+import { LoadError, NotFound, courseDetails, courseHref, courseLabel, message, tableDetails, Required, RequiredLegend } from './common';
 import { LOADING, useBreadcrumbs } from './breadcrumbs';
 import Dialog from './Dialog';
 import DistributionDialog from './Distribution';
@@ -180,27 +180,51 @@ function NameDialog({ title, initial, action, onSubmit, onClose }: {
   </Dialog>;
 }
 
+/**
+ * Colonne della vista come elenco ordinabile: si trascina la maniglia ⋮⋮ (mouse, tocco o penna), oppure da
+ * tastiera si usano le frecce, Home e Fine sulla maniglia.
+ */
 function ColumnsDialog({ columns, view, onChange, onClose }: {
   columns: TableColumn[]; view: TableView; onChange: (settings: Partial<ViewSettings>) => void; onClose: () => void;
 }) {
   const byId = new Map(columns.map(column => [column.id, column]));
   const order = view.columnOrder.filter(id => byId.has(id));
-  const swap = (index: number, delta: number) => {
-    const next = [...order];
-    [next[index], next[index + delta]] = [next[index + delta], next[index]];
-    onChange({ columnOrder: next });
+  const listRef = useRef<HTMLUListElement>(null);
+  // Trascinamento in corso: colonna presa e posizione di arrivo (indice prima del quale inserirla).
+  const [drag, setDrag] = useState<{ id: string; target: number } | null>(null);
+  const move = (id: string, target: number) => {
+    const next = order.filter(item => item !== id);
+    const from = order.indexOf(id);
+    next.splice(target > from ? target - 1 : target, 0, id);
+    if (next.some((item, index) => item !== order[index])) onChange({ columnOrder: next });
+    // Dopo lo spostamento da tastiera la maniglia resta sotto il focus.
+    setTimeout(() => listRef.current?.querySelector<HTMLElement>(`[data-handle="${id}"]`)?.focus());
+  };
+  const targetAt = (y: number) => {
+    const items = [...(listRef.current?.querySelectorAll<HTMLElement>('li') ?? [])];
+    const index = items.findIndex(item => { const box = item.getBoundingClientRect(); return y < box.top + box.height / 2; });
+    return index === -1 ? items.length : index;
   };
   const toggle = (id: string) => onChange({ hiddenColumns: view.hiddenColumns.includes(id) ? view.hiddenColumns.filter(item => item !== id) : [...view.hiddenColumns, id] });
+  const onKey = (event: ReactKeyboardEvent, id: string, index: number) => {
+    const target = { ArrowUp: index - 1, ArrowDown: index + 2, Home: 0, End: order.length }[event.key];
+    if (target === undefined) return;
+    event.preventDefault();
+    if (target >= 0 && target <= order.length) move(id, target);
+  };
   return <Dialog title="Colonne della vista" onClose={onClose}>
-    <p>Visibilità e ordine valgono solo per la vista «{view.name}».</p>
-    <ul className="column-list">{order.map((id, index) => {
+    <p>Visibilità e ordine valgono solo per la vista «{view.name}». Trascina ⋮⋮ per spostare una colonna.</p>
+    <ul ref={listRef} className={`column-list sortable${drag ? ' dragging' : ''}`}>{order.map((id, index) => {
       const column = byId.get(id)!;
-      return <li key={id}>
+      const classes = [drag?.id === id && 'picked', drag && drag.target === index && 'drop-before', drag && index === order.length - 1 && drag.target === order.length && 'drop-after'].filter(Boolean).join(' ');
+      return <li key={id} className={classes || undefined}>
+        <span className="drag-handle" data-handle={id} role="button" tabIndex={0} aria-label={`Sposta ${column.name}: frecce, Home o Fine`} title="Trascina per spostare"
+          onKeyDown={event => onKey(event, id, index)}
+          onPointerDown={event => { event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId); setDrag({ id, target: index }); }}
+          onPointerMove={event => { if (drag?.id === id) setDrag({ id, target: targetAt(event.clientY) }); }}
+          onPointerUp={() => { if (drag?.id === id) { move(id, drag.target); setDrag(null); } }}
+          onPointerCancel={() => setDrag(null)}>⋮⋮</span>
         <label className="check"><input type="checkbox" checked={!view.hiddenColumns.includes(id)} onChange={() => toggle(id)} /> {column.name} <small>{KIND_LABELS[column.kind]}</small></label>
-        <span className="order-buttons">
-          <button type="button" className="icon-button" aria-label={`Sposta ${column.name} su`} disabled={index === 0} onClick={() => swap(index, -1)}>↑</button>
-          <button type="button" className="icon-button" aria-label={`Sposta ${column.name} giù`} disabled={index === order.length - 1} onClick={() => swap(index, 1)}>↓</button>
-        </span>
       </li>;
     })}</ul>
     <div className="dialog-actions"><button type="button" onClick={onClose}>Fatto</button></div>
@@ -294,6 +318,8 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
   const saveQueue = useRef<Promise<unknown>>(Promise.resolve());
   const viewIdRef = useRef<string | null>(null);
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
+  // La riga di inserimento di uno studente compare soltanto con «+ Studente».
+  const [adding, setAdding] = useState(false);
   // Selezione temporanea delle righe: non viene salvata e non fa parte della vista.
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [deleting, setDeleting] = useState(false);
@@ -543,49 +569,56 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
   const loaded = meta.meta;
   // Chi riceve una condivisione non apre la pagina del corso: il corso è un segmento non cliccabile.
   useBreadcrumbs(loaded
-    ? [{ label: courseLabel(loaded.course), href: loaded.shared ? undefined : courseHref(loaded.course.id) }, { label: loaded.table.name }]
+    ? [{ label: courseLabel(loaded.course), href: loaded.shared ? undefined : courseHref(loaded.course.id) },
+      // La pagina della tabella non ha una riga di intestazione: i dettagli stanno nella barra.
+      { label: loaded.table.name, detail: [tableDetails(loaded.table), loaded.shared && 'condivisa', data && `${data.studentRows.length} studenti`].filter(Boolean).join(' · ') }]
     : [{ label: LOADING }, { label: LOADING }]);
   if (loadError || meta.error) return <LoadError text={loadError || meta.error} onRetry={() => setRevision(value => value + 1)} />;
   if (meta.loading) return <p role="status">Caricamento…</p>;
   if (!meta.meta) return <NotFound text="Tabella non trovata." />;
   const { course, table, shared } = meta.meta;
-  const details = tableDetails(table);
   const sort = view?.rowSort[0];
   const writable = data?.tableColumns.some(column => column.access === 'WRITE' && column.kind !== 'MATRICOLA') ?? false;
 
   return <>
-    <div className="page-heading"><div>
-        {(shared || details) && <PageDetails title={table.name}>{[shared && `${course.name} · ${courseDetails(course)} · tabella condivisa`, details].filter(Boolean).join(' · ')}</PageDetails>}</div>
-      <div className="heading-actions"><span className="count">{data ? `${data.studentRows.length} studenti` : ''}</span>
-        {!shared && <button type="button" className="secondary" disabled={!data} onClick={() => { setNotice(''); setDialog({ type: 'csv' }); }}>Carica CSV</button>}
-        <button type="button" className="secondary" disabled={!data || !view || !visibleColumns.length} title="Scarica le righe e le colonne visibili della vista, nell'ordine mostrato"
-          onClick={() => setDialog({ type: 'export' })}>Esporta CSV…</button>
-        <button type="button" className="secondary" disabled={!data || !view || !data.tableColumns.some(hasDistribution)} title="Grafico della distribuzione di una colonna voto o numero sulle righe mostrate"
-          onClick={() => setDialog({ type: 'distribution' })}>Distribuzione…</button>
-        {!shared && <button type="button" className="secondary" disabled={!data} title="Condividi la tabella, o alcune colonne, con chi non è docente del corso"
-          onClick={() => setDialog({ type: 'shares' })}>Condivisioni…</button>}
-        {shared
-          ? <button type="button" className="secondary danger" disabled={deleting} onClick={() => void leaveTable(table)}>Esci dalla tabella</button>
-          : <button type="button" className="secondary danger" disabled={deleting} onClick={() => void deleteTable(table)}>Elimina tabella</button>}</div></div>
     {shared && data && <p className="hint">Tabella condivisa da un docente del corso: vedi soltanto le colonne condivise con te{writable
       ? ' e puoi modificare le celle di quelle in scrittura' : ', in sola lettura'}. Per aggiungere studenti o colonne rivolgiti ai docenti.</p>}
     {notice && <div role="status" className="notice">{notice} <button type="button" onClick={() => setNotice('')}>Chiudi</button></div>}
     {error && <div role="alert" className="error">{error} <button type="button" onClick={() => setError('')}>Chiudi</button></div>}
     {!data || !view ? <p role="status">Caricamento…</p> : <>
       <div className="toolbar">
-        <label className="inline">Vista
-          <select value={view.id ?? ''} onChange={event => { if (event.target.value) void selectView(event.target.value); }}>
-            {data.tableViews.map(item => <option key={item.id ?? 'default'} value={item.id ?? ''}>{item.name}</option>)}
-          </select>
-        </label>
-        <Menu label="Vista ▾" title="Gestisci viste">{close => <>
-          <button type="button" role="menuitem" onClick={() => { close(); setDialog({ type: 'new-view' }); }}>Nuova vista (copia di questa)</button>
+        {/* Vista, colonne e filtro in un gruppo: colonne e filtro appartengono alla vista. */}
+        <div className="button-group" role="group" aria-label="Vista">
+        {/* Un solo menu per la vista: le viste da scegliere, poi i comandi per gestirle. */}
+        <Menu label={<>Vista: <strong>{view.name}</strong> ▾</>} title="Scegli o gestisci le viste">{close => <>
+          {data.tableViews.map(item => <button key={item.id ?? 'default'} type="button" role="menuitemradio" aria-checked={item.id === view.id}
+            onClick={() => { close(); if (item.id && item.id !== view.id) void selectView(item.id); }}>
+            <span className="menu-check" aria-hidden="true">{item.id === view.id ? '✓' : ''}</span>{item.name}</button>)}
+          <hr className="menu-separator" />
+          <button type="button" role="menuitem" onClick={() => { close(); setDialog({ type: 'new-view' }); }}>Clona vista</button>
           <button type="button" role="menuitem" onClick={() => { close(); setDialog({ type: 'rename-view' }); }}>Rinomina vista</button>
           <button type="button" role="menuitem" disabled={!view.id} onClick={() => { close(); void deleteView(); }}>Elimina vista</button>
         </>}</Menu>
         <button type="button" className="secondary" onClick={() => setDialog({ type: 'columns' })}>Colonne{view.hiddenColumns.length ? ` (${view.hiddenColumns.length} nascoste)` : ''}</button>
         <button type="button" className="secondary" onClick={() => setDialog({ type: 'filter' })}>{view.filter ? 'Modifica filtro' : 'Filtro'}</button>
+        </div>
         <span className="spacer" />
+        <button type="button" className="secondary" disabled={!data.tableColumns.some(hasDistribution)} title="Grafico della distribuzione di una colonna voto o numero sulle righe mostrate"
+          onClick={() => setDialog({ type: 'distribution' })}>Distribuzione…</button>
+        <Menu label="Tabella ▾" title="Comandi della tabella">{close => <>
+          {!shared && <button type="button" role="menuitem" onClick={() => { close(); setNotice(''); setDialog({ type: 'csv' }); }}>Carica CSV…</button>}
+          <button type="button" role="menuitem" disabled={!visibleColumns.length} title="Scarica le righe e le colonne visibili della vista, nell'ordine mostrato"
+            onClick={() => { close(); setDialog({ type: 'export' }); }}>Esporta CSV…</button>
+          {!shared && <button type="button" role="menuitem" title="Condividi la tabella, o alcune colonne, con chi non è docente del corso"
+            onClick={() => { close(); setDialog({ type: 'shares' }); }}>Condivisioni…</button>}
+          {shared
+            ? <button type="button" role="menuitem" className="danger" disabled={deleting} onClick={() => { close(); void leaveTable(table); }}>Esci dalla tabella…</button>
+            : <button type="button" role="menuitem" className="danger" disabled={deleting} onClick={() => { close(); void deleteTable(table); }}>Elimina tabella…</button>}
+        </>}</Menu>
+        {!shared && <button type="button" className={adding ? 'secondary' : undefined} aria-pressed={adding}
+          disabled={!visibleColumns.some(column => ['MATRICOLA', 'LAST_NAME', 'FIRST_NAME'].includes(column.kind))}
+          title="Aggiunge una riga in fondo alla tabella; servono le colonne matricola, cognome o nome visibili"
+          onClick={() => { setAdding(value => !value); if (!adding) setTimeout(() => document.querySelector<HTMLInputElement>('[data-new-student]')?.focus()); }}>+ Studente</button>}
         {!shared && <button type="button" onClick={() => setDialog({ type: 'add-column' })}>+ Colonna</button>}
       </div>
       {view.filter && <div className="filter-bar" role="region" aria-label="Filtro delle righe">
@@ -620,13 +653,13 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
                 {!shared && !isBuiltin(column) && <button type="button" role="menuitem" className="danger" onClick={() => { close(); void deleteColumn(column); }}>Elimina colonna…</button>}
               </>}</Menu>
             </div>}
-            footer={shared ? undefined : column => <NewStudentField column={column} draft={draft} onChange={setDraft} />} />
+            footer={shared || !adding ? undefined : column => <NewStudentField column={column} draft={draft} onChange={setDraft} />} />
         : <div className="empty-state"><p>Tutte le colonne sono nascoste in questa vista.</p><button type="button" onClick={() => setDialog({ type: 'columns' })}>Mostra colonne</button></div>}
-      {!shared && <NewStudent tableId={tableId} draft={draft} onDraft={setDraft} onAdded={row => {
+      {!shared && adding && <NewStudent tableId={tableId} draft={draft} onDraft={setDraft} onClose={() => { setAdding(false); setDraft(EMPTY_DRAFT); }} onAdded={row => {
         setData(current => current && { ...current, studentRows: [...current.studentRows, row] });
         setRowOrder(order => [...order, row.id]);
         setAddedRows(current => new Set([...current, row.id]));
-      }} hasNameColumns={visibleColumns.some(column => ['MATRICOLA', 'LAST_NAME', 'FIRST_NAME'].includes(column.kind))} />}
+      }} />}
       <p className="hint">Frecce per spostarsi · Invio o digitazione per modificare · Invio/Tab per confermare · Esc per annullare · Canc per svuotare · Maiusc+Spazio o casella per selezionare la riga, Maiusc+frecce o Maiusc+clic per un intervallo, Ctrl+A per tutte</p>
     </>}
     {dialog?.type === 'distribution' && data && view && <DistributionDialog columns={orderedColumns} hidden={view.hiddenColumns}
@@ -635,7 +668,7 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
     {dialog?.type === 'add-column' && <ColumnDialog tableId={tableId} columns={data?.tableColumns ?? []} rows={orderedRows} onSaved={columnSaved} onClose={() => setDialog(null)} />}
     {dialog?.type === 'edit-column' && <ColumnDialog tableId={tableId} column={dialog.column} columns={data?.tableColumns ?? []} rows={orderedRows} onSaved={columnSaved} onClose={() => setDialog(null)} />}
     {dialog?.type === 'columns' && data && view && <ColumnsDialog columns={data.tableColumns} view={view} onChange={updateView} onClose={() => setDialog(null)} />}
-    {dialog?.type === 'new-view' && view && <NameDialog title="Nuova vista" initial={`${view.name} (copia)`} action="Crea vista" onSubmit={createView} onClose={() => setDialog(null)} />}
+    {dialog?.type === 'new-view' && view && <NameDialog title="Clona vista" initial={`${view.name} (copia)`} action="Clona" onSubmit={createView} onClose={() => setDialog(null)} />}
     {dialog?.type === 'csv' && <Dialog title={`Carica CSV in «${table.name}»`} wide onClose={() => { if (!importing) setDialog(null); }}>
       <CsvImport courseId={course.id} tableId={tableId} disabled={false} onBusy={setImporting} onImported={merge => {
         setDialog(null);
@@ -669,8 +702,8 @@ function NewStudentField({ column, draft, onChange }: { column: TableColumn; dra
     value={draft[name]} onChange={event => onChange({ ...draft, [name]: event.target.value })} maxLength={name === 'matricola' ? 64 : 200} autoComplete="off" />;
 }
 
-function NewStudent({ tableId, draft, onDraft, onAdded, hasNameColumns }: {
-  tableId: string; draft: Draft; onDraft: (draft: Draft) => void; onAdded: (row: StudentRow) => void; hasNameColumns: boolean;
+function NewStudent({ tableId, draft, onDraft, onAdded, onClose }: {
+  tableId: string; draft: Draft; onDraft: (draft: Draft) => void; onAdded: (row: StudentRow) => void; onClose: () => void;
 }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
@@ -691,8 +724,7 @@ function NewStudent({ tableId, draft, onDraft, onAdded, hasNameColumns }: {
   }
   return <form id="new-student" className="new-student" onSubmit={submit}>
     {error && <p role="alert" className="error">{error}</p>}
-    {hasNameColumns
-      ? <button className="secondary small" disabled={pending}>Aggiungi studente</button>
-      : <p className="hint">Mostra matricola, cognome o nome per aggiungere studenti.</p>}
+    <button className="small" disabled={pending}>Aggiungi studente</button>
+    <button type="button" className="secondary small" onClick={onClose}>Chiudi</button>
   </form>;
 }

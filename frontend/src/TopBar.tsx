@@ -43,7 +43,7 @@ export default function TopBar({ user, pending = false, onLogout }: { user: User
             return <li key={index} className={last ? 'crumb-last' : undefined}>
               {crumb.href && !last
                 ? <a href={crumb.href} title={crumb.label} onClick={guarded}>{crumb.label}</a>
-                : <span title={crumb.label} aria-current={last ? 'page' : undefined}>{crumb.label}</span>}
+                : <span title={crumb.detail ? `${crumb.label} · ${crumb.detail}` : crumb.label} aria-current={last ? 'page' : undefined}>{crumb.label}{crumb.detail && <small className="crumb-detail"> · {crumb.detail}</small>}</span>}
             </li>;
           })}
         </ol>

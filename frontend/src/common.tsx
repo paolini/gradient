@@ -89,10 +89,5 @@ export async function openPdf(path: string) {
   }
 }
 
-/** Riga dei dettagli di una pagina: il titolo, che sta nella barra, si ripete in piccolo davanti ai dettagli, intero anche se la barra lo accorcia. */
-export function PageDetails({ title, children }: { title: string; children: ReactNode }) {
-  return <p className="page-details"><span className="page-details-title">{title}</span> · {children}</p>;
-}
-
 /** Nome del corso nelle breadcrumbs: nome e anno accademico, perché lo stesso insegnamento ha più edizioni. */
 export const courseLabel = (course: Course) => `${course.name} · ${course.academicYear}`;
