@@ -19,6 +19,7 @@ Sono implementati:
 - importazione iniziale CSV con anteprima, associazione delle colonne e salvataggio atomico, con email e flag DSA/DIS;
 - caricamento di un CSV in una tabella esistente, con aggiunta delle matricole nuove e aggiornamento dell'anagrafica di quelle presenti;
 - esportazione in CSV di una vista della tabella (righe del filtro nell'ordine della vista, colonne visibili);
+- grafico della distribuzione di una colonna voto o numero sulle righe mostrate dalla vista;
 - colonne personalizzate di tipo flag, voto e testo, con modifica delle celle nella griglia da tastiera, comprese le colonne anagrafiche;
 - viste personali con nome: ordine e visibilità delle colonne, ordinamento e filtro delle righe;
 - archivio personale degli esercizi a risposta multipla e a risposta aperta, con varianti, testi Typst, risposta corretta o soluzione, punteggio degli esercizi aperti, ricerca e anteprima;
@@ -179,6 +180,18 @@ Le colonne possono rappresentare voti e punteggi dei singoli esercizi, risposte,
 Per le prove a risposta multipla, un codice compito identifica la variante e permette di determinare le risposte corrette e calcolare il risultato. I dettagli delle regole di correzione restano da definire.
 
 L'interfaccia deve favorire l'inserimento rapido da tastiera e il lavoro su una griglia simile a un foglio di calcolo. Le interazioni precise saranno definite durante la progettazione.
+
+### Distribuzione dei valori
+
+Implementata il 18 dicembre 2026 con il pulsante **Distribuzione…** della pagina della tabella, che apre un istogramma di una sola colonna voto o numero, comprese le calcolate. Il grafico si calcola nel browser dai dati mostrati, senza API e senza librerie di grafici (SVG disegnato dal frontend), quindi funziona anche nelle tabelle condivise, con le sole colonne leggibili.
+
+- Righe: quelle mostrate dalla vista (filtro compreso, come nell'esportazione CSV); se ci sono righe selezionate si può scegliere di usare soltanto quelle (scelta proposta).
+- Colonna proposta: quella del primo criterio di ordinamento della vista, se è un voto o un numero; altrimenti la prima colonna voto o numero visibile. Si può scegliere ogni colonna voto o numero, anche nascosta. La scelta non si salva.
+- Classi: valori arrotondati all'intero, a metà per eccesso, con i modificatori applicati (`+` e `-` valgono 1/3), quindi `18-` e `18+` stanno nel 18; una barra per ogni intero dal valore più basso al più alto, esteso fino al massimo della scala se indicato; se gli interi sarebbero più di 40, classi più ampie (2, 5, 10, …). Le lodi hanno barre a parte (`30L`), dopo le altre.
+- Colori delle barre come nella griglia, secondo sufficienza e massimo della colonna; senza sufficienza un colore neutro.
+- Riepilogo: numero di valori e di righe senza valore (non contate come zero), media e mediana (la lode vale 0 in più), minimo, massimo e, se la colonna ha la sufficienza, numero e percentuale dei sufficienti, giudicati sul voto base come i colori della griglia.
+
+Proposte non ancora decise: più colonne a confronto (un piccolo istogramma per colonna con assi allineati), distribuzione di flag e codici, ampiezza delle classi scelta dall'utente, scaricamento del grafico in SVG o PNG.
 
 ### Storico delle modifiche
 

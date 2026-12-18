@@ -10,6 +10,8 @@ import CsvImport from './CsvImport';
 import { DEFAULT_CSV_OPTIONS, KIND_LABELS, csvContent, isBuiltin, isNumberKind, isTextKind, sortRows, studentName } from './columns';
 import { LoadError, NotFound, courseDetails, courseHref, message, tableDetails, Required, RequiredLegend } from './common';
 import Dialog from './Dialog';
+import DistributionDialog from './Distribution';
+import { hasDistribution } from './distribution';
 import Grid from './Grid';
 import { stableRead, useLiveUpdates } from './live';
 import SharesDialog from './Shares';
@@ -285,7 +287,7 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
   const [loadError, setLoadError] = useState('');
   const [rowOrder, setRowOrder] = useState<string[]>([]);
   const [error, setError] = useState('');
-  const [dialog, setDialog] = useState<null | { type: 'add-column' } | { type: 'edit-column'; column: TableColumn } | { type: 'columns' } | { type: 'new-view' } | { type: 'rename-view' } | { type: 'csv' } | { type: 'fill' } | { type: 'filter' } | { type: 'export' } | { type: 'shares' }>(null);
+  const [dialog, setDialog] = useState<null | { type: 'add-column' } | { type: 'edit-column'; column: TableColumn } | { type: 'columns' } | { type: 'new-view' } | { type: 'rename-view' } | { type: 'csv' } | { type: 'fill' } | { type: 'filter' } | { type: 'export' } | { type: 'distribution' } | { type: 'shares' }>(null);
   const [importing, setImporting] = useState(false);
   const [notice, setNotice] = useState('');
   const saveQueue = useRef<Promise<unknown>>(Promise.resolve());
@@ -328,6 +330,12 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
     if (!data || !view) return [];
     const byId = new Map(data.tableColumns.map(column => [column.id, column]));
     return view.columnOrder.filter(id => !view.hiddenColumns.includes(id)).map(id => byId.get(id)).filter(Boolean) as TableColumn[];
+  }, [data, view]);
+  // Tutte le colonne leggibili nell'ordine della vista, anche quelle nascoste.
+  const orderedColumns = useMemo(() => {
+    if (!data || !view) return [];
+    const byId = new Map(data.tableColumns.map(column => [column.id, column]));
+    return view.columnOrder.map(id => byId.get(id)).filter(Boolean) as TableColumn[];
   }, [data, view]);
   const orderedRows = useMemo(() => {
     if (!data) return [];
@@ -550,6 +558,8 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
         {!shared && <button type="button" className="secondary" disabled={!data} onClick={() => { setNotice(''); setDialog({ type: 'csv' }); }}>Carica CSV</button>}
         <button type="button" className="secondary" disabled={!data || !view || !visibleColumns.length} title="Scarica le righe e le colonne visibili della vista, nell'ordine mostrato"
           onClick={() => setDialog({ type: 'export' })}>Esporta CSV…</button>
+        <button type="button" className="secondary" disabled={!data || !view || !data.tableColumns.some(hasDistribution)} title="Grafico della distribuzione di una colonna voto o numero sulle righe mostrate"
+          onClick={() => setDialog({ type: 'distribution' })}>Distribuzione…</button>
         {!shared && <button type="button" className="secondary" disabled={!data} title="Condividi la tabella, o alcune colonne, con chi non è docente del corso"
           onClick={() => setDialog({ type: 'shares' })}>Condivisioni…</button>}
         {shared
@@ -617,6 +627,8 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
       }} hasNameColumns={visibleColumns.some(column => ['MATRICOLA', 'LAST_NAME', 'FIRST_NAME'].includes(column.kind))} />}
       <p className="hint">Frecce per spostarsi · Invio o digitazione per modificare · Invio/Tab per confermare · Esc per annullare · Canc per svuotare · Maiusc+Spazio o casella per selezionare la riga, Maiusc+frecce o Maiusc+clic per un intervallo, Ctrl+A per tutte</p>
     </>}
+    {dialog?.type === 'distribution' && data && view && <DistributionDialog columns={orderedColumns} hidden={view.hiddenColumns}
+      sortColumnId={view.rowSort[0]?.columnId ?? null} rows={shownRows} selected={selected} onClose={() => setDialog(null)} />}
     {dialog?.type === 'export' && view && <ExportDialog fileName={`${table.date ? `${table.date}-` : ''}${table.name} - ${view.name}`} columns={visibleColumns} rows={shownRows} selected={selected} onClose={() => setDialog(null)} />}
     {dialog?.type === 'add-column' && <ColumnDialog tableId={tableId} columns={data?.tableColumns ?? []} rows={orderedRows} onSaved={columnSaved} onClose={() => setDialog(null)} />}
     {dialog?.type === 'edit-column' && <ColumnDialog tableId={tableId} column={dialog.column} columns={data?.tableColumns ?? []} rows={orderedRows} onSaved={columnSaved} onClose={() => setDialog(null)} />}

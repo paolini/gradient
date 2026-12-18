@@ -419,3 +419,10 @@ td.token-actions { text-align: right; }
 .waiting { margin: 14px 0 0; padding: 10px 14px; background: #eef4f2; border: 1px solid #b8c8c2; border-radius: 8px; font-size: 14px; color: #172c35; }
 .waiting .spinner { color: #21634f; }
 .waiting-time { color: #172c35; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.histogram { display: block; width: 100%; height: auto; margin: 4px 0 8px; font-size: 12px; }
+.histogram text { fill: #1f2d33; }
+.histogram .grid-line { stroke: #e3ebe8; }
+.histogram .axis-line { stroke: #71817d; }
+.histogram .bar { stroke: #55746a; stroke-width: 1; }
+.histogram .bar-count { font-weight: 600; }
+.distribution-summary { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 0; font-size: 14px; }
