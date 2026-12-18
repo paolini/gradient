@@ -18,7 +18,8 @@ const NUMBER_LABEL = 'Numero: conteggi e altre quantità che non sono voti';
 const MODIFIERS: [string, string][] = [['+', '+ (più)'], ['-', '− (meno)'], ['L', 'L (lode)']];
 
 /**
- * Crea una colonna (column assente) oppure ne modifica nome e scala, o il tipo fra testo e codice o fra voto e numero.
+ * Crea una colonna (column assente) oppure ne modifica nome e scala, o il tipo fra testo, codice, voto e numero: fra testo
+ * o codice e voto o numero le celle si convertono, e il server chiede conferma se la conversione perde qualcosa.
  * Le colonne voto, numero e flag possono essere calcolate, con una formula scelta alla creazione: columns e rows servono
  * all'editor della formula e alla sua anteprima.
  */
@@ -38,13 +39,16 @@ export default function ColumnDialog({ tableId, column, columns, rows, onSaved, 
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
 
+  const fromText = Boolean(column && isTextKind(column.kind));
+
   async function submit(event: FormEvent) {
     event.preventDefault();
     const calculated = computed && Boolean(FORMULA_TYPES[kind]);
     if (calculated && !isComplete(tree)) { setError('Completa la formula prima di salvare.'); return; }
     setPending(true); setError('');
     // Le colonne calcolate usano della scala soltanto massimo e sufficienza, per i colori.
-    const grade = kind === 'GRADE' ? {
+    // Da testo a voto il server ricava la scala dai valori: massimo e sufficienza si impostano dopo.
+    const grade = kind === 'GRADE' && !fromText ? {
       maximum: maximum.trim() || null, passThreshold: threshold.trim() || null,
       allowAboveMaximum: calculated ? false : aboveMaximum, allowNegative: calculated ? false : negative, modifiers: calculated ? [] : modifiers,
     } : null;
@@ -52,9 +56,13 @@ export default function ColumnDialog({ tableId, column, columns, rows, onSaved, 
     try {
       let saved: TableColumn | null;
       if (column) {
-        const data = await graphql<{ updateColumn: MutationResult<{ column: TableColumn | null }> }>(operations.updateColumn, {
-          input: { columnId: column.id, name, ...(grade ? { grade } : {}), ...(kind !== column.kind ? { kind } : {}), ...(formula && column.formula ? { formula } : {}) },
-        });
+        const input = { columnId: column.id, name, ...(grade ? { grade } : {}), ...(kind !== column.kind ? { kind } : {}), ...(formula && column.formula ? { formula } : {}) };
+        let data = await graphql<{ updateColumn: MutationResult<{ column: TableColumn | null }> }>(operations.updateColumn, { input });
+        const loss = data.updateColumn.errors.find(item => item.code === 'CONFIRMATION_REQUIRED');
+        if (loss) {
+          if (!window.confirm(`${loss.message}\n\nProcedere con la conversione?`)) return;
+          data = await graphql<{ updateColumn: MutationResult<{ column: TableColumn | null }> }>(operations.updateColumn, { input: { ...input, confirm: true } });
+        }
         saved = requireSuccess(data.updateColumn).column;
       } else {
         const data = await graphql<{ addColumn: MutationResult<{ column: TableColumn | null }> }>(operations.addColumn, {
@@ -71,6 +79,8 @@ export default function ColumnDialog({ tableId, column, columns, rows, onSaved, 
   const toggle = (modifier: string) => setModifiers(current => current.includes(modifier) ? current.filter(item => item !== modifier) : [...current, modifier]);
   const formulaType = FORMULA_TYPES[kind];
   const calculated = computed && Boolean(formulaType);
+  const convertible = Boolean(column && (isNumberKind(column.kind) || isTextKind(column.kind)));
+  const crossing = Boolean(column && convertible && isNumberKind(column.kind) !== isNumberKind(kind));
   return <Dialog title={column ? `Colonna «${column.name}»` : 'Nuova colonna'} wide={calculated} onClose={onClose}>
     <form onSubmit={submit}>{error && <p role="alert" className="error">{error}</p>}
       <fieldset disabled={pending}>
@@ -88,17 +98,19 @@ export default function ColumnDialog({ tableId, column, columns, rows, onSaved, 
           <option value="TEXT">Testo</option>
           <option value="CODE">{CODE_LABEL}</option>
         </select></label>}
-        {column && isNumberKind(column.kind) && <label>Tipo<select value={kind} onChange={event => setKind(event.target.value as ColumnKind)}>
+        {convertible && <label>Tipo<select value={kind} onChange={event => setKind(event.target.value as ColumnKind)}>
           <option value="GRADE">{GRADE_LABEL}</option>
           <option value="NUMBER">{NUMBER_LABEL}</option>
-        </select></label>}
-        {column && isTextKind(column.kind) && <label>Tipo<select value={kind} onChange={event => setKind(event.target.value as ColumnKind)}>
           <option value="TEXT">Testo</option>
           <option value="CODE">{CODE_LABEL}</option>
         </select></label>}
+        {crossing && <p className="hint">{isTextKind(kind)
+          ? `I valori diventano testo, con il punto come separatore decimale (7.5, 28+).${column?.formula ? ' La formula si elimina: restano i valori calcolati ora.' : ''}`
+          : `I testi che si leggono come ${kind === 'GRADE' ? 'voti' : 'numeri'} si convertono, gli altri si cancellano.${kind === 'GRADE' ? ' Massimo e sufficienza si impostano dopo la conversione.' : ''}`}
+          {' '}Se si perde qualcosa viene chiesta conferma.</p>}
         {!column && formulaType && <label className="check"><input type="checkbox" checked={computed} onChange={event => setComputed(event.target.checked)} />
           {' '}Calcolata con una formula dalle altre colonne (si sceglie soltanto alla creazione)</label>}
-        {kind === 'GRADE' && (!column || !isBuiltin(column)) && <>
+        {kind === 'GRADE' && !fromText && (!column || !isBuiltin(column)) && <>
           <div className="field-row">
             <label>Massimo<input value={maximum} onChange={event => setMaximum(event.target.value)} inputMode="decimal" /></label>
             <label>Sufficienza<input value={threshold} onChange={event => setThreshold(event.target.value)} inputMode="decimal" /></label>

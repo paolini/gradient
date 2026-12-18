@@ -1724,12 +1724,17 @@ input UpdateColumnInput {
   grade: GradeScaleInput = null
 
   """
-  Nuovo tipo: soltanto fra TEXT e CODE o fra GRADE e NUMBER, senza toccare le celle.
+  Nuovo tipo, fra TEXT, CODE, GRADE e NUMBER. Fra TEXT e CODE o fra GRADE e NUMBER le celle non cambiano; da GRADE o NUMBER a TEXT o CODE diventano testo con il punto decimale (una colonna calcolata fissa il risultato), al contrario i testi che non sono numeri si cancellano.
   """
   kind: ColumnKind = null
 
   """Nuova formula di una colonna già calcolata."""
   formula: FormulaInput = null
+
+  """
+  Conferma un cambio di tipo che non si può annullare (valori cancellati o riscritti, formula o scala perse): senza conferma la mutation fallisce con il codice CONFIRMATION_REQUIRED e il messaggio spiega che cosa si perde.
+  """
+  confirm: Boolean! = false
 }
 
 input UpdateExamExerciseInput {
