@@ -87,3 +87,55 @@ export function distribution(column: TableColumn, rows: StudentRow[]): Distribut
   }
   return result;
 }
+
+/** Valore di una cella voto o numero, con + e - che valgono 1/3 e la lode 0; null se vuota. */
+export function numericValue(row: StudentRow, column: TableColumn): number | null {
+  const cell = findCell(row, column);
+  const base = parse(cell?.gradeBase);
+  if (!cell || base === null || Number.isNaN(base)) return null;
+  return base + (column.kind === 'GRADE' ? MODIFIER_VALUE[cell.gradeModifier] ?? 0 : 0);
+}
+
+/** Addendo di una somma: una colonna voto o numero oppure una costante. */
+export type Part = { column: TableColumn; constant?: undefined } | { column?: undefined; constant: number };
+
+/**
+ * Addendi di una colonna calcolata la cui formula è una somma di colonne e costanti, al primo livello;
+ * null per ogni altra formula (per esempio una somma riscalata), che si mostra senza scomposizione,
+ * e quando un addendo non è fra le colonne leggibili.
+ */
+export function sumParts(column: TableColumn, columns: TableColumn[]): Part[] | null {
+  const formula = column.formula;
+  if (!column.computed || !formula) return null;
+  const root = formula.nodes[formula.root];
+  if (root?.function !== 'sum') return null;
+  const byId = new Map(columns.map(item => [item.id, item]));
+  const parts: Part[] = [];
+  for (const index of root.args) {
+    const node = formula.nodes[index];
+    if (node?.column) {
+      const part = byId.get(node.column);
+      if (!part || !hasDistribution(part)) return null;
+      parts.push({ column: part });
+    } else if (node?.number !== null && node?.number !== undefined) {
+      parts.push({ constant: Number(node.number.replace(',', '.')) });
+    } else return null;
+  }
+  return parts.length > 1 ? parts : null;
+}
+
+export type Ranked = { row: StudentRow; total: number; segments: (number | null)[] };
+
+/**
+ * Righe con un valore nella colonna, dal valore più alto al più basso e a parità per cognome e nome;
+ * con gli addendi, il valore di ciascuno (null se vuoto). Le righe senza valore restano fuori.
+ */
+export function ranking(column: TableColumn, rows: StudentRow[], parts: Part[] | null): Ranked[] {
+  const name = (row: StudentRow) => `${row.lastName ?? ''} ${row.firstName ?? ''}`;
+  return rows.flatMap(row => {
+    const total = numericValue(row, column);
+    if (total === null) return [];
+    const segments = (parts ?? []).map(part => part.column ? numericValue(row, part.column) : part.constant);
+    return [{ row, total, segments }];
+  }).sort((a, b) => b.total - a.total || name(a.row).localeCompare(name(b.row), 'it'));
+}

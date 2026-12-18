@@ -426,3 +426,10 @@ td.token-actions { text-align: right; }
 .histogram .bar { stroke: #55746a; stroke-width: 1; }
 .histogram .bar-count { font-weight: 600; }
 .distribution-summary { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 0; font-size: 14px; }
+.histogram .ranked:hover .segment { opacity: .75; }
+.histogram .threshold-line { stroke: #1f2d33; stroke-width: 1; stroke-dasharray: 4 3; }
+.segmented { display: flex; gap: 6px; margin: 0 0 6px; }
+.chart-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; list-style: none; margin: 0 0 10px; padding: 0; font-size: 13px; }
+.chart-legend li { display: flex; align-items: center; gap: 6px; }
+.chart-legend .swatch { width: 12px; height: 12px; border-radius: 3px; }
+.histogram .segment.stacked { stroke: #fff; stroke-width: 1; }
