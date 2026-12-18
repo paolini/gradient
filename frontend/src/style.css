@@ -437,3 +437,4 @@ td.token-actions { text-align: right; }
 /* Stati di una colonna voto nella finestra della colonna */
 .grade-states .field-row { grid-template-columns: 9em 1fr auto; align-items: end; }
 .grade-states .actions { justify-content: flex-start; }
+.formula-separator { display: flex; gap: 6px; align-items: center; font-size: 0.9em; }

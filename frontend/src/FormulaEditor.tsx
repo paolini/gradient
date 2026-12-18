@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
 import { graphql, operations } from './api';
 import type { ColumnKind, Formula, FormulaFunction, FormulaPreview, FormulaValueType, StudentRow, TableColumn } from './api';
 import { message } from './common';
@@ -42,7 +43,7 @@ export function treeFromFormula(formula: Formula | null): FormulaTree {
 export function isComplete(tree: FormulaTree): boolean {
   if (tree.t === 'empty') return false;
   if (tree.t === 'num') return NUMBER.test(tree.text.trim());
-  if (tree.t === 'text') return tree.text.trim() !== '';
+  if (tree.t === 'text') return tree.text !== '';
   if (tree.t === 'fn') return tree.args.every(isComplete);
   return true;
 }
@@ -56,7 +57,7 @@ export function formulaInput(tree: FormulaTree) {
     if (node.t === 'col') nodes[index] = { column: node.id };
     else if (node.t === 'num') nodes[index] = { number: node.text.trim().replace(',', '.') };
     else if (node.t === 'bool') nodes[index] = { boolean: node.value };
-    else if (node.t === 'text') nodes[index] = { text: node.text.trim() };
+    else if (node.t === 'text') nodes[index] = { text: node.text };  // gli spazi contano, per esempio nei separatori
     else if (node.t === 'fn') nodes[index] = { function: node.key, args: node.args.map(add) };
     return index;
   };
@@ -223,7 +224,7 @@ function NodeView({ node, label, context, wanted, onChange, onRemove }: {
     {node.t === 'col' && <span className="formula-column">{context.names.get(node.id) ?? 'colonna eliminata'}</span>}
     {node.t === 'num' && <input className={`formula-number${NUMBER.test(node.text.trim()) ? '' : ' invalid'}`} value={node.text} inputMode="decimal"
       aria-label="Numero" autoFocus={!node.text} onChange={event => onChange({ t: 'num', text: event.target.value })} />}
-    {node.t === 'text' && <input className={`formula-text-value${node.text.trim() ? '' : ' invalid'}`} value={node.text} maxLength={200}
+    {node.t === 'text' && <input className={`formula-text-value${node.text ? '' : ' invalid'}`} value={node.text} maxLength={200}
       aria-label="Testo" autoFocus={!node.text} onChange={event => onChange({ t: 'text', text: event.target.value })} />}
     {node.t === 'bool' && <select className="formula-bool" value={node.value ? 'yes' : 'no'} aria-label="Sì o no"
       onChange={event => onChange({ t: 'bool', value: event.target.value === 'yes' })}><option value="yes">sì</option><option value="no">no</option></select>}
@@ -232,6 +233,7 @@ function NodeView({ node, label, context, wanted, onChange, onRemove }: {
     {onRemove && <button type="button" className="icon-button" aria-label="Togli l'argomento" title="Togli l'argomento" onClick={onRemove}>✕</button>}
   </div>;
   if (node.t !== 'fn' || !fn) return head;
+  if (node.key === 'concat') return <ConcatView node={node} head={head} context={context} onChange={onChange} />;
   const variadic = fn.maxArgs === null;
   const setArg = (index: number, value: FormulaTree) => onChange({ ...node, args: node.args.map((arg, at) => at === index ? value : arg) });
   return <div className="formula-branch">
@@ -242,6 +244,41 @@ function NodeView({ node, label, context, wanted, onChange, onRemove }: {
         onChange={value => setArg(index, value)}
         onRemove={variadic && node.args.length > fn.minArgs ? () => onChange({ ...node, args: node.args.filter((_, at) => at !== index) }) : undefined} />)}
       {variadic && <button type="button" className="secondary small formula-add" onClick={() => onChange({ ...node, args: [...node.args, EMPTY] })}>+ aggiungi</button>}
+    </div>
+  </div>;
+}
+
+/** Separatori proposti per «Concatena»: nella formula sono testi inseriti fra un valore e l'altro. */
+const SEPARATORS: [string, string][] = [['', 'nessuno'], [' ', 'spazio'], [', ', 'virgola'], ['; ', 'punto e virgola'], [' - ', 'trattino'], ['/', 'barra']];
+
+/** Separatore di una concatenazione: lo stesso testo proposto in tutte le posizioni dispari, oppure nessuno. */
+function separatorOf(args: FormulaTree[]): string {
+  if (args.length < 3 || args.length % 2 === 0) return '';
+  const first = args[1];
+  if (first.t !== 'text' || !SEPARATORS.some(([value]) => value && value === first.text)) return '';
+  return args.every((arg, index) => index % 2 === 0 || (arg.t === 'text' && arg.text === first.text)) ? first.text : '';
+}
+
+/** Valori separati: con un separatore gli argomenti dispari diventano copie del separatore. */
+function separated(values: FormulaTree[], separator: string): FormulaTree[] {
+  return separator ? values.flatMap((value, index) => index ? [{ t: 'text' as const, text: separator }, value] : [value]) : values;
+}
+
+/** «Concatena» con la scelta del separatore: l'utente vede soltanto i valori. */
+function ConcatView({ node, head, context, onChange }: { node: FormulaTree & { t: 'fn' }; head: ReactNode; context: Context; onChange: (node: FormulaTree) => void }) {
+  const separator = separatorOf(node.args);
+  const values = separator ? node.args.filter((_, index) => index % 2 === 0) : node.args;
+  const set = (next: FormulaTree[], nextSeparator = separator) => onChange({ ...node, args: separated(next, nextSeparator) });
+  return <div className="formula-branch">
+    {head}
+    <div className="formula-args">
+      <label className="formula-separator">Separatore <select value={separator} onChange={event => set(values, event.target.value)}>
+        {SEPARATORS.map(([value, label]) => <option key={label} value={value}>{label}{value.trim() ? ` «${value.trim()}»` : ''}</option>)}
+      </select></label>
+      {values.map((value, index) => <NodeView key={index} node={value} context={context} wanted="ANY"
+        onChange={next => set(values.map((item, at) => at === index ? next : item))}
+        onRemove={values.length > 2 ? () => set(values.filter((_, at) => at !== index)) : undefined} />)}
+      <button type="button" className="secondary small formula-add" onClick={() => set([...values, EMPTY])}>+ aggiungi</button>
     </div>
   </div>;
 }

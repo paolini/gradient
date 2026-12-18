@@ -246,9 +246,9 @@ def table_type(row):
 
 def cell_type(cell):
     if isinstance(cell, ComputedCell):
-        boolean = isinstance(cell.value, bool)
+        boolean, text = isinstance(cell.value, bool), isinstance(cell.value, str)
         return Cell(column_id=strawberry.ID(cell.column_id), display=formulas.display_text(cell.value), flag=cell.value if boolean else None,
-                    grade_base=None if boolean else formulas.value_text(cell.value), grade_modifier="", text=None)
+                    grade_base=None if boolean or text else formulas.value_text(cell.value), grade_modifier="", text=cell.value if text else None)
     if cell.flag is not None:
         display = format_flag(cell.flag)
     elif cell.grade_base is not None:

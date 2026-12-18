@@ -795,3 +795,32 @@ def test_grade_states_replace_the_grade_and_count_as_empty(users):
     assert refused["code"] == "CONFIRMATION_REQUIRED" and "«respinto»" in refused["message"]
     assert gql(client, kind, input={"columnId": written["id"], "kind": "NUMBER", "confirm": True})["updateColumn"]["errors"] == []
     assert count_cells(client, written["id"]) == 1
+
+
+def test_computed_text_columns(users):
+    client, owner, _ = users
+    client.cookies.set(COOKIE, owner)
+    _, table_id = setup_table(client)
+    oral = add_column(client, table_id, "GRADE", "Orale", {"modifiers": ["+"], "states": [{"word": "ritirato", "abbreviation": "R"}]})["column"]
+    first, second = add_student(client, table_id, "001"), add_student(client, table_id, "002")
+    set_cell(client, first["id"], oral["id"], "28+")
+    set_cell(client, second["id"], oral["id"], "R")
+    names = {column["kind"]: column["id"] for column in columns(client, table_id)}
+    nodes = [{"function": "concat", "args": [1, 2, 3, 4, 5]}, {"column": names["LAST_NAME"]}, {"text": " "}, {"column": names["MATRICOLA"]},
+             {"text": ": "}, {"function": "text", "args": [6]}, {"column": oral["id"]}]
+    add = "mutation($input: AddColumnInput!) { addColumn(input: $input) { column { id kind computed } errors { message } } }"
+    label = gql(client, add, input={"tableId": table_id, "kind": "TEXT", "name": "Etichetta", "formula": {"root": 0, "nodes": nodes}})["addColumn"]
+    assert label["errors"] == [] and label["column"]["computed"]
+    label = label["column"]
+    rows = gql(client, f"query($id: ID!) {{ studentRows(tableId: $id) {{ {ROW} }} }}", id=table_id)["studentRows"]
+    texts = {row["matricola"]: next(cell for cell in row["cells"] if cell["columnId"] == label["id"]) for row in rows}
+    assert texts["001"] == {"columnId": label["id"], "display": "Rossi 001: 28+", "flag": None, "gradeBase": None, "gradeModifier": "", "text": "Rossi 001: 28+"}
+    assert texts["002"]["text"] == "Rossi 002: ritirato"
+    assert set_cell(client, first["id"], label["id"], "x")["errors"][0]["field"] == "value"
+    # Una colonna testo calcolata diventa codice conservando la formula, e numero fissando i valori.
+    update = "mutation($input: UpdateColumnInput!) { updateColumn(input: $input) { column { kind computed } errors { code message } } }"
+    assert gql(client, update, input={"columnId": label["id"], "kind": "CODE"})["updateColumn"]["column"] == {"kind": "CODE", "computed": True}
+    refused = gql(client, update, input={"columnId": label["id"], "kind": "NUMBER"})["updateColumn"]["errors"][0]
+    assert refused["code"] == "CONFIRMATION_REQUIRED" and "formula" in refused["message"] and "2 valori non sono numeri" in refused["message"]
+    assert gql(client, update, input={"columnId": label["id"], "kind": "NUMBER", "confirm": True})["updateColumn"]["column"] == {"kind": "NUMBER", "computed": False}
+    assert count_cells(client, label["id"]) == 0

@@ -97,7 +97,7 @@ def test_functions():
 def test_validation():
     N, B = formulas.NUMBER, formulas.BOOLEAN
     assert formulas.validate(fn("sum", col("a"), num("1,50")), None, COLUMNS, N) == fn("sum", col("a"), num("1.50"))
-    assert formulas.validate(fn("and", col("f"), fn("text_eq", col("g"), {"text": " B "})), None, COLUMNS, B) == fn("and", col("f"), fn("text_eq", col("g"), {"text": "B"}))
+    assert formulas.validate(fn("and", col("f"), fn("text_eq", col("g"), {"text": " B "})), None, COLUMNS, B) == fn("and", col("f"), fn("text_eq", col("g"), {"text": " B "}))
     for tree, expected, message in [
         (fn("sum", col("a")), N, "numero di argomenti"),
         (fn("neg", col("a"), col("b")), N, "numero di argomenti"),
@@ -112,7 +112,7 @@ def test_validation():
         (fn("and", col("f"), col("a")), B, "serve un sì/no"),
         (fn("if", col("f"), col("a"), col("t")), N, "«Note» contiene un testo: qui serve un numero"),
         (fn("if", col("f"), col("t"), col("g")), N, "serve un numero"),
-        (fn("text_eq", col("g"), {"text": "  "}), B, "da 1"),
+        (fn("text_eq", col("g"), {"text": ""}), B, "da 1"),
     ]:
         with pytest.raises(FormulaError, match=message):
             formulas.validate(tree, None, COLUMNS, expected)
@@ -166,3 +166,34 @@ def test_conditions_and_filters():
     tree = fn("lt", col("a"), num("18"))
     assert formulas.matches(tree, COLUMNS, cells, row) and not formulas.matches(tree, COLUMNS, [], row)
     assert formulas.display_text(True) == "sì" and formulas.display_text(False) == "no"
+
+
+def test_text_and_concat():
+    def text(value):
+        return {"text": value}
+
+    cells = [Cell("a", Decimal("28"), "+"), Cell("b", Decimal("3.5000")), Cell("f", flag=True), Cell("g", text_value="AB-C"),
+             Cell("c", text_value="ritirato")]
+    row = Row(matricola="123", last_name="Rossi", first_name="Anna", dsa=False)
+    label = Column("x", "text", "Etichetta", {"formula": fn("concat", col("a"), text(" "), col("b"), text("/"), col("f"), text(" "), col("g"), text(" "), col("d"))})
+    # Ogni colonna entra come appare nella tabella, con il punto decimale; DSA vuoto vale no.
+    assert formulas.row_values(COLUMNS + [label], cells, row)["x"] == "28+ 3.5/sì AB-C no"
+    # Uno stato di una colonna voto vale vuoto nei calcoli, ma Testo ne dà la parola.
+    state = Column("s", "text", "Stato", {"formula": fn("text", col("c"))})
+    assert formulas.row_values(COLUMNS + [state], cells, row)["s"] == "ritirato"
+    # Un vuoto rende vuota la concatenazione, salvo passare da Testo, che ne fa il testo vuoto.
+    empty = Column("e", "text", "Vuota", {"formula": fn("concat", col("t"), text("-"), col("a"))})
+    forced = Column("o", "code", "Forzata", {"formula": fn("concat", fn("text", col("t")), text("-"), col("a"))})
+    result = formulas.row_values(COLUMNS + [empty, forced], cells, row)
+    assert "e" not in result and result["o"] == "-28+"
+    # Un numero calcolato ha al massimo quattro decimali; una colonna calcolata con il testo vuoto è vuota.
+    third = Column("q", "text", "Terzo", {"formula": fn("text", fn("inv", num("3")))})
+    blank = Column("z", "text", "Nulla", {"formula": fn("text", col("t"))})
+    result = formulas.row_values(COLUMNS + [third, blank], cells, row)
+    assert result["q"] == "0.3333" and "z" not in result
+    # I testi conservano gli spazi, ma non possono essere vuoti; Testo accetta qualunque tipo.
+    assert formulas.validate(fn("concat", col("a"), text(" "), col("f")), None, COLUMNS, formulas.TEXT)["args"][1] == {"text": " "}
+    with pytest.raises(FormulaError):
+        formulas.validate(fn("concat", col("a"), text("")), None, COLUMNS, formulas.TEXT)
+    with pytest.raises(FormulaError):
+        formulas.validate(fn("text", col("a")), None, COLUMNS, formulas.NUMBER)
