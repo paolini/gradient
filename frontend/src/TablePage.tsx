@@ -8,7 +8,8 @@ import type { FormulaTree } from './FormulaEditor';
 import type { CsvOptions } from './columns';
 import CsvImport from './CsvImport';
 import { DEFAULT_CSV_OPTIONS, KIND_LABELS, csvContent, isBuiltin, isNumberKind, isTextKind, sortRows, studentName } from './columns';
-import { LoadError, NotFound, courseDetails, courseHref, message, tableDetails, Required, RequiredLegend } from './common';
+import { LoadError, NotFound, PageDetails, courseDetails, courseHref, courseLabel, message, tableDetails, Required, RequiredLegend } from './common';
+import { LOADING, useBreadcrumbs } from './breadcrumbs';
 import Dialog from './Dialog';
 import DistributionDialog from './Distribution';
 import { hasDistribution } from './distribution';
@@ -539,8 +540,12 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
     } catch (failure) { return message(failure, 'Salvataggio non riuscito.'); }
   }
 
-  const back = courseId ? courseHref(courseId) : '#/';
-  if (loadError || meta.error) return <><a className="back" href={back}>‹ {courseId ? 'Corso' : 'Corsi'}</a><LoadError text={loadError || meta.error} onRetry={() => setRevision(value => value + 1)} /></>;
+  const loaded = meta.meta;
+  // Chi riceve una condivisione non apre la pagina del corso: il corso è un segmento non cliccabile.
+  useBreadcrumbs(loaded
+    ? [{ label: courseLabel(loaded.course), href: loaded.shared ? undefined : courseHref(loaded.course.id) }, { label: loaded.table.name }]
+    : [{ label: LOADING }, { label: LOADING }]);
+  if (loadError || meta.error) return <LoadError text={loadError || meta.error} onRetry={() => setRevision(value => value + 1)} />;
   if (meta.loading) return <p role="status">Caricamento…</p>;
   if (!meta.meta) return <NotFound text="Tabella non trovata." />;
   const { course, table, shared } = meta.meta;
@@ -549,11 +554,8 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
   const writable = data?.tableColumns.some(column => column.access === 'WRITE' && column.kind !== 'MATRICOLA') ?? false;
 
   return <>
-    {shared
-      ? <a className="back" href="#/">‹ Corsi</a>
-      : <a className="back" href={courseHref(course.id)}>‹ {course.name} · {course.academicYear}</a>}
-    <div className="page-heading"><div><h1>{table.name}</h1>
-        {shared && <p>{course.name} · {courseDetails(course)} · tabella condivisa</p>}{details && <p>{details}</p>}</div>
+    <div className="page-heading"><div>
+        {(shared || details) && <PageDetails title={table.name}>{[shared && `${course.name} · ${courseDetails(course)} · tabella condivisa`, details].filter(Boolean).join(' · ')}</PageDetails>}</div>
       <div className="heading-actions"><span className="count">{data ? `${data.studentRows.length} studenti` : ''}</span>
         {!shared && <button type="button" className="secondary" disabled={!data} onClick={() => { setNotice(''); setDialog({ type: 'csv' }); }}>Carica CSV</button>}
         <button type="button" className="secondary" disabled={!data || !view || !visibleColumns.length} title="Scarica le righe e le colonne visibili della vista, nell'ordine mostrato"

@@ -2,6 +2,13 @@ import { useEffect, useState } from 'react';
 import App from './App';
 import TopBar from './TopBar';
 import './style.css';
+import { useBreadcrumbs } from './breadcrumbs';
+
+/** Segmento della pagina di accesso nella barra. */
+function LoginPage() {
+  useBreadcrumbs([{ label: 'Accesso' }]);
+  return null;
+}
 
 // Il link di invito si apre anche prima del login: l'indirizzo si conserva e si riapre dopo
 // l'accesso, che torna alla pagina iniziale.
@@ -48,13 +55,14 @@ export default function Auth() {
     } catch { setError('Uscita non riuscita. Riprova.'); }
     finally { setPending(false); }
   }
-  if (!session) return <main><h1>Gradient</h1><p role="status">{error || 'Verifica della sessione…'}</p></main>;
-  if (!session.user) return <main><h1>Gradient</h1><p>{window.location.hash.startsWith('#/invito/') ? 'Accedi con l\'account che vuoi usare per accettare l\'invito al corso.'
+  if (!session) return <><TopBar user={null} /><main className="app"><p role="status">{error || 'Verifica della sessione…'}</p></main></>;
+  if (!session.user) return <><TopBar user={null} /><LoginPage /><main className="app login"><p>{window.location.hash.startsWith('#/invito/') ? 'Accedi con l\'account che vuoi usare per accettare l\'invito al corso.'
       : invitation() ? 'Accedi con l\'account che vuoi usare per accettare l\'invito alla tabella condivisa.' : 'Accedi per gestire i tuoi corsi e le valutazioni.'}</p>
     {new URLSearchParams(window.location.search).has('auth_error') && <p role="alert">Accesso non riuscito o annullato. Riprova.</p>}
-    {session.providers.map(provider => <p key={provider}><a href={`/auth/login/${provider}`}>Accedi con {provider === 'google' ? 'Google' : 'UniPi'}</a></p>)}
+    {session.providers.length > 0 && <div className="login-buttons">{session.providers.map(provider =>
+      <a key={provider} className="button" href={`/auth/login/${provider}`}>Accedi con {provider === 'google' ? 'Google' : 'UniPi'}</a>)}</div>}
     {!session.providers.length && <p>Nessun metodo di accesso configurato. Contatta chi gestisce il servizio.</p>}
-  </main>;
+  </main></>;
   return <><TopBar user={session.user} pending={pending} onLogout={logout} />
     {error && <p role="alert" className="error topbar-error">{error}</p>}<App key={session.user.id} /></>;
 }

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { graphql, operations, requireSuccess } from './api';
 import type { Course, CourseInvitation, CourseTeacher, MutationResult } from './api';
 import Dialog from './Dialog';
+import { useBreadcrumbs } from './breadcrumbs';
 import { LoadError, courseDetails, courseHref, formatDateTime, message } from './common';
 
 export const invitationHref = (token: string) => `#/invito/${encodeURIComponent(token)}`;
@@ -112,6 +113,7 @@ export function InvitationPage({ token }: { token: string }) {
   const [loadError, setLoadError] = useState('');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
+  useBreadcrumbs([{ label: 'Invito al corso' }]);
 
   useEffect(() => {
     let active = true;
@@ -132,12 +134,10 @@ export function InvitationPage({ token }: { token: string }) {
     } catch (failure) { setError(message(failure, 'Accettazione non riuscita.')); setPending(false); }
   }
 
-  if (loadError) return <><a className="back" href="#/">‹ Corsi</a><h1>Invito</h1><p role="alert" className="error">{loadError}</p></>;
+  if (loadError) return <p role="alert" className="error">{loadError}</p>;
   if (!preview) return <p role="status">Caricamento…</p>;
   const { course } = preview;
   return <>
-    <a className="back" href="#/">‹ Corsi</a>
-    <h1>Invito al corso</h1>
     <p>Hai ricevuto un invito come docente del corso <strong>{course.name}</strong> ({courseDetails(course)}).</p>
     {preview.alreadyTeacher
       ? <p>Sei già docente di questo corso. <a href={courseHref(course.id)}>Apri il corso ›</a></p>

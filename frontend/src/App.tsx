@@ -5,7 +5,8 @@ import type { Course, CourseTable, Exam, ExamSummary, ExerciseKind, ExerciseSumm
 import './style.css';
 import CsvImport from './CsvImport';
 import Dialog from './Dialog';
-import { LoadError, NotFound, courseDetails, courseHref, examHref, formatDateTime, message, sharedTableHref, tableDetails, tableHref, useList, Required, RequiredLegend } from './common';
+import { LOADING, useBreadcrumbs } from './breadcrumbs';
+import { LoadError, NotFound, PageDetails, courseDetails, courseLabel, courseHref, examHref, formatDateTime, message, sharedTableHref, tableDetails, tableHref, useList, Required, RequiredLegend } from './common';
 import ExamPage from './ExamPage';
 import ScanPage from './ScanPage';
 import TablePage from './TablePage';
@@ -142,20 +143,32 @@ function HomePage() {
   const [creating, setCreating] = useState(false);
   const courses = useList<Course>(operations.courses, 'courses', null, revision);
   const shared = useList<SharedTable>(operations.sharedTables, 'sharedTables', null, revision);
+  useBreadcrumbs([]);
   return <>
-    <div className="page-heading"><div><h1>I tuoi corsi</h1><p>Ogni corso è una specifica edizione dell'insegnamento.</p></div>
+    <section>
+    <div className="section-heading"><h2>I tuoi corsi</h2>
       <button type="button" onClick={() => setCreating(true)}>+ Nuovo corso</button></div>
+    <p className="hint">Ogni corso è una specifica edizione dell'insegnamento.</p>
     {courses.error && <LoadError text={courses.error} onRetry={() => setRevision(value => value + 1)} />}
     {courses.loading ? <p role="status">Caricamento…</p> : !courses.error && !courses.items.length
       ? <div className="empty-state"><p>Non hai ancora creato corsi.</p><button type="button" onClick={() => setCreating(true)}>Crea il primo corso</button></div>
       : <ul className="card-grid">{courses.items.map(course => <li key={course.id}><a className="card" href={courseHref(course.id)}>
           <strong>{course.name}</strong><span>{courseDetails(course)}</span></a></li>)}</ul>}
+    </section>
     {shared.items.length > 0 && <section className="course-section">
       <h2>Tabelle condivise con te</h2>
       <p className="hint">Tabelle di corsi di cui non sei docente, condivise da un docente del corso: vedi soltanto le colonne condivise con te.</p>
       <ul className="link-list">{shared.items.map(({ table, course }) => <li key={table.id}><a href={sharedTableHref(table.id)}>
         <strong>{table.name}</strong><span>{[course.name, courseDetails(course), tableDetails(table)].filter(Boolean).join(' · ')}</span><span aria-hidden="true">›</span></a></li>)}</ul>
     </section>}
+    <section className="course-section">
+      <h2>Esercizi</h2>
+      <ul className="link-list"><li><a href={exercisesHref(null)}>
+        <strong>Esercizi personali</strong>
+        <span>Archivio personale degli esercizi a risposta multipla e aperta, utilizzabile in tutti i tuoi corsi</span>
+        <span aria-hidden="true">›</span></a></li></ul>
+      <p className="hint">Gli esercizi di un corso sono nella pagina del corso.</p>
+    </section>
     {creating && <Dialog title="Nuovo corso" onClose={() => setCreating(false)}>
       <CourseForm onCreated={course => { window.location.hash = courseHref(course.id); }} />
     </Dialog>}
@@ -171,13 +184,13 @@ function CoursePage({ courseId }: { courseId: string }) {
   const exams = useList<ExamSummary>(operations.exams, 'exams', courseId, revision);
   const exercises = useList<ExerciseSummary>(operations.exercises, 'exercises', courseId, revision);
   const course = courses.items.find(item => item.id === courseId);
+  useBreadcrumbs([{ label: course ? courseLabel(course) : LOADING }]);
   const loadError = courses.error || tables.error || exams.error || exercises.error;
-  if (loadError) return <><a className="back" href="#/">‹ Corsi</a><LoadError text={loadError} onRetry={() => setRevision(value => value + 1)} /></>;
+  if (loadError) return <LoadError text={loadError} onRetry={() => setRevision(value => value + 1)} />;
   if (courses.loading) return <p role="status">Caricamento…</p>;
   if (!course) return <NotFound text="Corso non trovato." />;
   return <>
-    <a className="back" href="#/">‹ Corsi</a>
-    <div className="page-heading"><div><h1>{course.name}</h1><p>{courseDetails(course)}</p></div>
+    <div className="page-heading"><div><PageDetails title={course.name}>{courseDetails(course)}</PageDetails></div>
       <div className="actions"><button type="button" className="secondary" onClick={() => setDialog('csv')}>Importa da CSV</button>
         <button type="button" onClick={() => setDialog('table')}>+ Nuova tabella</button></div></div>
     <section>

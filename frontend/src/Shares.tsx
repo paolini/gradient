@@ -3,6 +3,7 @@ import type { FormEvent } from 'react';
 import { graphql, operations, requireSuccess } from './api';
 import type { CourseInvitation, CourseTable, MutationResult, SharedTable, TableColumn, TableShare } from './api';
 import { isBuiltin } from './columns';
+import { useBreadcrumbs } from './breadcrumbs';
 import { LoadError, courseDetails, formatDateTime, message, sharedTableHref } from './common';
 import Dialog from './Dialog';
 import { CreatedInvitation } from './Teachers';
@@ -165,6 +166,7 @@ export function ShareInvitationPage({ token }: { token: string }) {
   const [loadError, setLoadError] = useState('');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
+  useBreadcrumbs([{ label: 'Invito a una tabella condivisa' }]);
 
   useEffect(() => {
     let active = true;
@@ -185,12 +187,10 @@ export function ShareInvitationPage({ token }: { token: string }) {
     } catch (failure) { setError(message(failure, 'Accettazione non riuscita.')); setPending(false); }
   }
 
-  if (loadError) return <><a className="back" href="#/">‹ Corsi</a><h1>Invito</h1><p role="alert" className="error">{loadError}</p></>;
+  if (loadError) return <p role="alert" className="error">{loadError}</p>;
   if (!preview) return <p role="status">Caricamento…</p>;
   const { table, course } = preview.table;
   return <>
-    <a className="back" href="#/">‹ Corsi</a>
-    <h1>Invito a una tabella condivisa</h1>
     <p>Hai ricevuto un invito alla tabella <strong>{table.name}</strong> del corso <strong>{course.name}</strong> ({courseDetails(course)}).</p>
     {preview.teacher
       ? <p>Sei docente di questo corso e vedi già tutta la tabella.</p>

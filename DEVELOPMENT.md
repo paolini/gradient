@@ -262,3 +262,8 @@ git switch develop
 ```
 
 Servono i repository secret `DOCKERHUB_USERNAME` (utente con accesso a `paolini/gradient`) e `DOCKERHUB_TOKEN` (token con permesso di scrittura), configurati in **Settings → Secrets and variables → Actions**. Le action sono fissate a commit specifici e Buildx usa la cache di GitHub Actions, seguendo le [action ufficiali Docker](https://docs.docker.com/build/ci/github-actions/). Il workflow non distribuisce né riavvia l'applicazione sul server.
+
+### Navigazione
+
+Le breadcrumbs della barra (`frontend/src/TopBar.tsx`) vengono da `frontend/src/breadcrumbs.ts`: ogni pagina chiama `useBreadcrumbs([...])` prima di ogni ritorno anticipato, con `LOADING` per i nomi ancora in caricamento, e i segmenti dopo «Gradient» sono `{ label, href? }`; l'ultimo è il titolo della pagina e del documento. `useLeaveGuard(attivo, domanda)` fa chiedere conferma ai collegamenti della barra e del menu utente. Le pagine non hanno `<h1>`; `PageDetails` (`common.tsx`) ripete il titolo in piccolo davanti ai dettagli.
+

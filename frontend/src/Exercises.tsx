@@ -3,7 +3,8 @@ import type { FormEvent } from 'react';
 import { graphql, operations, requireSuccess } from './api';
 import type { Course, Exercise, ExerciseKind, ExerciseRevision, ExerciseSummary, ExerciseVariant, MutationResult, TypstIssue, TypstPreview } from './api';
 import Dialog from './Dialog';
-import { LoadError, NotFound, courseDetails, courseHref, examHref, formatDateTime, message, Required, RequiredLegend, useList } from './common';
+import { LOADING, useBreadcrumbs, useLeaveGuard } from './breadcrumbs';
+import { LoadError, NotFound, PageDetails, courseDetails, courseHref, courseLabel, examHref, formatDateTime, message, Required, RequiredLegend, useList } from './common';
 
 const LETTERS = 'ABCDEFGHIJ';
 const MAX_OPTIONS = 10;
@@ -40,14 +41,14 @@ export function ExercisesPage({ courseId = null }: { courseId?: string | null })
   const filtered = Boolean(query || kind);
   const courses = useList<Course>(operations.courses, 'courses', null, 0);
   const course = courseId ? courses.items.find(item => item.id === courseId) : undefined;
+  useBreadcrumbs(courseId ? [{ label: course ? courseLabel(course) : LOADING, href: courseHref(courseId) }, { label: 'Esercizi del corso' }] : [{ label: 'Esercizi personali' }]);
   if (courseId && !courses.loading && !courses.error && !course) return <NotFound text="Corso non trovato." />;
   const base = exercisesHref(courseId);
 
   return <>
-    {courseId && <a className="back" href={courseHref(courseId)}>‹ {course?.name ?? 'Corso'}</a>}
     <div className="page-heading"><div>{courseId
-      ? <><h1>Esercizi del corso</h1><p>{course ? `${course.name} · ${courseDetails(course)}. ` : ''}Proposte di esercizi da cui scegliere per i compiti del corso, accessibili a chi vi insegna.</p></>
-      : <><h1>Esercizi</h1><p>Archivio personale degli esercizi a risposta multipla e a risposta aperta, utilizzabile in tutti i tuoi corsi.</p></>}</div>
+      ? <p>{course ? `${course.name} · ${courseDetails(course)}. ` : ''}Proposte di esercizi da cui scegliere per i compiti del corso, accessibili a chi vi insegna.</p>
+      : <p>Archivio personale degli esercizi a risposta multipla e a risposta aperta, utilizzabile in tutti i tuoi corsi.</p>}</div>
       <div className="actions"><a className="button secondary" href={`${base}/nuovo-aperto`}>+ Risposta aperta</a>
         <a className="button" href={`${base}/nuovo`}>+ Risposta multipla</a></div></div>
     <div className="search-row">
@@ -380,7 +381,15 @@ export function ExerciseEditor({ exerciseId, newKind = 'CHOICE', courseId = null
     setError(Object.values(remaining).join(' '));
   }
   function change(next: ExerciseVariant[], field = 'variants') { setVariants(next); edited(field); }
-  const leave = (event: React.MouseEvent) => { if (dirty && !window.confirm('Ci sono modifiche non salvate. Uscire comunque?')) event.preventDefault(); };
+  useLeaveGuard(dirty, 'Ci sono modifiche non salvate. Uscire comunque?');
+  const courses = useList<Course>(operations.courses, 'courses', null, 0);
+  const course = container ? courses.items.find(item => item.id === container) : undefined;
+  const heading = exerciseId ? loaded?.title || LOADING : `Nuovo esercizio a ${kind === 'OPEN' ? 'risposta aperta' : 'risposta multipla'}`;
+  useBreadcrumbs([
+    ...(container ? [{ label: course ? courseLabel(course) : LOADING, href: courseHref(container) }, { label: 'Esercizi del corso', href: listHref }]
+      : [{ label: 'Esercizi personali', href: listHref }]),
+    { label: heading },
+  ]);
 
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -433,13 +442,12 @@ export function ExerciseEditor({ exerciseId, newKind = 'CHOICE', courseId = null
 
   const EditorFor = kind === 'OPEN' ? OpenVariantEditor : VariantEditor;
   if (notFound) return <NotFound text="Esercizio non trovato." />;
-  if (loadError) return <><a className="back" href={exercisesHref(courseId)}>‹ Esercizi</a><LoadError text={loadError} onRetry={() => setRevision(value => value + 1)} /></>;
+  if (loadError) return <LoadError text={loadError} onRetry={() => setRevision(value => value + 1)} />;
   if (exerciseId && !loaded) return <p role="status">Caricamento…</p>;
 
   return <form onSubmit={save} className="exercise-editor">
-    <a className="back" href={listHref} onClick={leave}>‹ {container ? 'Esercizi del corso' : 'Esercizi'}</a>
-    <div className="page-heading"><div><h1>{exerciseId ? title || 'Esercizio' : `Nuovo esercizio a ${kind === 'OPEN' ? 'risposta aperta' : 'risposta multipla'}`}</h1>
-      <p className="kind-label">{KIND_NAMES[kind]}{container ? ' · esercizio del corso' : ' · archivio personale'}</p>
+    <div className="page-heading"><div>
+      <PageDetails title={heading}>{KIND_NAMES[kind]}{container ? ' · esercizio del corso' : ' · archivio personale'}</PageDetails>
       <p>Testi in <a href="https://typst.app/docs/reference/math/" target="_blank" rel="noreferrer">Typst</a>: formule tra <code>$…$</code>, per esempio <code>$sqrt(2)$</code>, <code>$integral_0^1 f(x) dif x$</code>. Pacchetti disponibili: <code>@preview/cetz:0.5.3</code>, <code>@preview/cetz-plot:0.1.4</code>.</p></div></div>
     <RequiredLegend />
     <div className="title-row">
