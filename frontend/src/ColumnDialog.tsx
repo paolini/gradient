@@ -9,7 +9,7 @@ import FormulaEditor, { EMPTY, formulaInput, isComplete, treeFromFormula } from 
 import type { FormulaTree, ValueType } from './FormulaEditor';
 
 /** Tipi di colonna che possono essere calcolati, con il tipo del risultato della formula. */
-const FORMULA_TYPES: Partial<Record<ColumnKind, ValueType>> = { GRADE: 'NUMBER', NUMBER: 'NUMBER', FLAG: 'BOOLEAN' };
+const FORMULA_TYPES: Partial<Record<ColumnKind, ValueType>> = { GRADE: 'NUMBER', NUMBER: 'NUMBER', FLAG: 'BOOLEAN', TEXT: 'TEXT', CODE: 'TEXT' };
 
 const CODE_LABEL = 'Codice: risposte, codici, sigle (spaziatura fissa)';
 const GRADE_LABEL = 'Voto (anche punteggio di un esercizio)';
@@ -114,7 +114,7 @@ export default function ColumnDialog({ tableId, column, columns, rows, onSaved, 
         </select></label>}
         {crossing && <p className="hint">{isTextKind(kind)
           ? `I valori diventano testo, con il punto come separatore decimale (7.5, 28+).${column?.formula ? ' La formula si elimina: restano i valori calcolati ora.' : ''}`
-          : `I testi che si leggono come ${kind === 'GRADE' ? 'voti' : 'numeri'} si convertono, gli altri si cancellano.${kind === 'GRADE' ? ' Massimo e sufficienza si impostano dopo la conversione.' : ''}`}
+          : `${column?.formula ? 'La formula si elimina e si fissano i valori calcolati ora. ' : ''}I testi che si leggono come ${kind === 'GRADE' ? 'voti' : 'numeri'} si convertono, gli altri si cancellano.${kind === 'GRADE' ? ' Massimo e sufficienza si impostano dopo la conversione.' : ''}`}
           {' '}Se si perde qualcosa viene chiesta conferma.</p>}
         {!column && formulaType && <label className="check"><input type="checkbox" checked={computed} onChange={event => setComputed(event.target.checked)} />
           {' '}Calcolata con una formula dalle altre colonne (si sceglie soltanto alla creazione)</label>}

@@ -14,13 +14,13 @@ anagrafica). Il catalogo dichiara il tipo degli argomenti e del risultato, e la 
 controlla. I riferimenti alle colonne sono identificativi, così rinominare una colonna non cambia le
 formule. Il calcolo avviene sul server a ogni lettura, con frazioni esatte (7+ vale esattamente 22/3),
 e i risultati non si memorizzano. Un valore vuoto rende vuoto il risultato di qualunque funzione che
-lo riceve, salvo «È vuoto», e «Se» valuta soltanto il ramo scelto; anche la divisione per zero dà un risultato vuoto (in futuro potrebbe
+lo riceve, salvo «È vuoto» e «Testo», che ne fa il testo vuoto, e «Se» valuta soltanto il ramo scelto; anche la divisione per zero dà un risultato vuoto (in futuro potrebbe
 diventare un valore «errore» distinto). Un filtro mostra una riga soltanto se la formula dà sì."""
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from fractions import Fraction
 
-from gradient.cells import BUILTIN_KINDS, CellError, parse_decimal
+from gradient.cells import BUILTIN_KINDS, GRADE_DECIMALS, CellError, parse_decimal
 
 NUMBER, BOOLEAN, TEXT = "number", "boolean", "text"
 ANY, SAME = "any", "same"  # nei parametri: qualunque tipo; lo stesso tipo del risultato
@@ -31,7 +31,7 @@ COLUMN_TYPES = {
     "text": TEXT, "code": TEXT, "matricola": TEXT, "last_name": TEXT, "first_name": TEXT, "email": TEXT,
 }
 # Tipi di colonna che possono essere calcolati, con il tipo della formula.
-COMPUTED_KINDS = {"grade": NUMBER, "number": NUMBER, "flag": BOOLEAN}
+COMPUTED_KINDS = {"grade": NUMBER, "number": NUMBER, "flag": BOOLEAN, "text": TEXT, "code": TEXT}
 
 # Valore nei calcoli dei modificatori dei voti; per ora fisso per tutte le colonne voto.
 MODIFIER_VALUES = {"": Fraction(0), "+": Fraction(1, 3), "-": Fraction(-1, 3), "L": Fraction(0)}
@@ -84,6 +84,12 @@ FUNCTIONS = (
     FormulaFunction("or", "O", "Sì se almeno una condizione è sì.", 2, None, (BOOLEAN,), BOOLEAN),
     FormulaFunction("not", "Non", "Sì se la condizione è no, e viceversa.", 1, 1, (BOOLEAN,), BOOLEAN, ("condizione",)),
     FormulaFunction("is_empty", "È vuoto", "Sì se il valore è vuoto. È l'unica funzione che non dà mai un risultato vuoto.", 1, 1, (ANY,), BOOLEAN, ("valore",)),
+    FormulaFunction("text", "Testo", "Il valore come testo: una colonna come appare nella tabella (28+, 30L, ritirato, sì), "
+                    "un numero calcolato con il punto decimale e al massimo quattro decimali (per meno decimali, arrotondarlo prima). "
+                    "Un valore vuoto dà il testo vuoto.", 1, 1, (ANY,), TEXT, ("valore",)),
+    FormulaFunction("concat", "Concatena", "Unisce i valori in un testo, ciascuno convertito come in «Testo». Un valore vuoto rende vuoto "
+                    "il risultato: per evitarlo, applicare «Testo» al valore. Il separatore scelto nell'editor si inserisce come testo fra i valori.",
+                    2, None, (ANY,), TEXT),
     FormulaFunction("if", "Se", "Il secondo valore se la condizione è sì, il terzo se è no.", 3, 3, (BOOLEAN, SAME, SAME), SAME, ("condizione", "allora", "altrimenti")),
 )
 CATALOG = {function.key: function for function in FUNCTIONS}
@@ -206,7 +212,8 @@ def validate(tree: dict, column_id: str | None, columns: list, expected: str) ->
                 raise FormulaError("Valore sì/no non valido.")
             normalized, found = {"bool": node["bool"]}, BOOLEAN
         elif "text" in node:
-            value = str(node["text"]).strip()
+            # Gli spazi si conservano: un testo fatto di un solo spazio separa i valori di «Concatena».
+            value = str(node["text"])
             if not value or len(value) > MAX_TEXT:
                 raise FormulaError(f"I testi nelle formule devono avere da 1 a {MAX_TEXT} caratteri.")
             normalized, found = {"text": value}, TEXT
@@ -305,8 +312,36 @@ def fold(text: str) -> str:
     return text.strip().casefold()
 
 
-def evaluate(tree: dict, value_of):
-    """value_of(column_id) restituisce il valore di una colonna nella riga (None se vuoto)."""
+def to_text(value) -> str | None:
+    """Testo di un valore calcolato: sì/no, numero con il punto e al massimo quattro decimali."""
+    if value is None or isinstance(value, str):
+        return value
+    if isinstance(value, bool):
+        return "sì" if value else "no"
+    return plain(to_decimal(value, GRADE_DECIMALS))
+
+
+def cell_text(column, cell, row) -> str | None:
+    """Testo di una colonna non calcolata come appare nella tabella, ma con il punto decimale:
+    28+, 30L, uno stato con la parola, sì/no (DSA e DIS vuoti valgono no); None se vuota."""
+    if column.kind in BUILTIN_KINDS or cell is None:
+        return to_text(cell_value(column, cell, row))
+    if cell.grade_base is not None:
+        return plain(cell.grade_base) + (cell.grade_modifier or "")
+    if cell.text_value is not None:  # testo, codice o stato di una colonna voto
+        return cell.text_value or None
+    return to_text(cell.flag)
+
+
+def text_args(tree: dict, value_of, text_of) -> list[str | None]:
+    """Argomenti di «Testo» e «Concatena»: una colonna con il testo della tabella, il resto convertito."""
+    return [text_of(arg["col"]) if "col" in arg else to_text(evaluate(arg, value_of, text_of)) for arg in tree["args"]]
+
+
+def evaluate(tree: dict, value_of, text_of=None):
+    """value_of(column_id) restituisce il valore di una colonna nella riga (None se vuoto), text_of il
+    suo testo come appare nella tabella (in mancanza, il valore convertito)."""
+    text_of = text_of or (lambda column_id: to_text(value_of(column_id)))
     if "col" in tree:
         return value_of(tree["col"])
     if "num" in tree:
@@ -316,12 +351,17 @@ def evaluate(tree: dict, value_of):
     if "text" in tree:
         return tree["text"]
     if tree["fn"] == "is_empty":
-        return evaluate(tree["args"][0], value_of) is None
+        return evaluate(tree["args"][0], value_of, text_of) is None
     if tree["fn"] == "if":
         # Si valuta soltanto il ramo scelto: così Se(È vuoto(x); …; …) può gestire i valori vuoti.
-        condition = evaluate(tree["args"][0], value_of)
-        return None if condition is None else evaluate(tree["args"][1 if condition else 2], value_of)
-    args = [evaluate(arg, value_of) for arg in tree["args"]]
+        condition = evaluate(tree["args"][0], value_of, text_of)
+        return None if condition is None else evaluate(tree["args"][1 if condition else 2], value_of, text_of)
+    if tree["fn"] == "text":
+        return text_args(tree, value_of, text_of)[0] or ""
+    if tree["fn"] == "concat":
+        parts = text_args(tree, value_of, text_of)
+        return None if any(part is None for part in parts) else "".join(parts)
+    args = [evaluate(arg, value_of, text_of) for arg in tree["args"]]
     if any(arg is None for arg in args):
         return None
     match tree["fn"]:
@@ -386,10 +426,18 @@ class RowContext:
         if column_id in self.formulas:
             if column_id not in self.results:
                 self.results[column_id] = None  # protezione da cicli, che la validazione già esclude
-                self.results[column_id] = evaluate(self.formulas[column_id], self.value)
+                result = evaluate(self.formulas[column_id], self.value, self.text)
+                # Un testo vuoto calcolato è una cella vuota, come per le celle di testo inserite.
+                self.results[column_id] = None if result == "" else result
             return self.results[column_id]
         column = self.by_id.get(column_id)
         return None if column is None else cell_value(column, self.cells.get(column_id), self.row)
+
+    def text(self, column_id: str) -> str | None:
+        if column_id in self.formulas:
+            return to_text(self.value(column_id))
+        column = self.by_id.get(column_id)
+        return None if column is None else cell_text(column, self.cells.get(column_id), self.row)
 
 
 def row_values(columns: list, cells: list, row=None, extra: dict[str, dict] | None = None) -> dict:
@@ -403,7 +451,8 @@ def row_values(columns: list, cells: list, row=None, extra: dict[str, dict] | No
 
 def matches(tree: dict, columns: list, cells: list, row) -> bool:
     """Una riga soddisfa il filtro soltanto se la formula dà sì: vuoto e no la escludono."""
-    return evaluate(tree, RowContext(columns, cells, row).value) is True
+    context = RowContext(columns, cells, row)
+    return evaluate(tree, context.value, context.text) is True
 
 
 def to_decimal(value: Fraction, decimals: int) -> Decimal:

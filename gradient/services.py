@@ -15,7 +15,7 @@ from sqlalchemy.orm import defer
 
 from gradient.cells import (
     BUILTIN_KINDS, BUILTIN_NAMES, CUSTOM_KINDS, GRADE_DECIMALS, GRADE_PATTERN, MODIFIERS, NUMBER_KINDS, STATE_ABBREVIATION_MAX, STATE_WORD_MAX,
-    TEXT_KINDS, CellError, GradeScale,
+    TEXT_KINDS, TEXT_MAX, CellError, GradeScale,
     format_grade, grade_violation, parse_decimal, parse_flag, parse_grade, parse_number, parse_text,
 )
 from gradient.changes import touch
@@ -892,7 +892,8 @@ class Store:
         if kind in TEXT_KINDS and column.kind in NUMBER_KINDS:
             losses = await self.number_to_text(session, column)
         elif kind in NUMBER_KINDS and column.kind in TEXT_KINDS:
-            losses = await self.text_to_number(session, column, kind)
+            fixed = await self.fix_text_results(session, column)
+            losses = fixed + await self.text_to_number(session, column, kind)
         else:
             raise InputError("kind", "Il tipo di una colonna si cambia soltanto fra testo, codice, voto e numero.")
         column.kind = kind
@@ -946,6 +947,20 @@ class Store:
                 losses.append("si perde la scala del voto (" + ", ".join(lost) + ")")
         column.config = None
         return losses
+
+    async def fix_text_results(self, session, column: TableColumn) -> list[str]:
+        """Una colonna testo calcolata diventa una colonna con i risultati di ora nelle celle."""
+        if not formula_of(column):
+            return []
+        rows, cells = await self.table_rows(session, column.table_id)
+        columns = await self.load_columns(session, column.table_id)
+        for row in rows:
+            value = formulas.row_values(columns, cells.get(row.id, []), row).get(column.id)
+            if value is not None:
+                session.add(Cell(row_id=row.id, column_id=column.id, text_value=value[:TEXT_MAX]))
+        column.config = None
+        await session.flush()
+        return ["la formula si elimina e restano i valori calcolati ora"]
 
     @staticmethod
     async def text_to_number(session, column: TableColumn, kind: str) -> list[str]:
