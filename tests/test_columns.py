@@ -734,3 +734,64 @@ def test_history_records_previous_values_of_changes_and_deletions(users):
     assert sources.count("table_columns") == 7
     table_entry = deleted[-1][5]
     assert table_entry["name"] == "Compitino" and table_entry["course_id"] == course_id
+
+
+def test_grade_states_replace_the_grade_and_count_as_empty(users):
+    client, owner, _ = users
+    client.cookies.set(COOKIE, owner)
+    _, table_id = setup_table(client)
+    states = [{"word": "ritirato", "abbreviation": "R"}, {"word": "respinto", "abbreviation": "X"}]
+    oral = add_column(client, table_id, "GRADE", "Orale", {"maximum": "30", "passThreshold": "18", "modifiers": ["L"], "states": states})["column"]
+    written = add_column(client, table_id, "GRADE", "Scritto")["column"]
+    first, second = add_student(client, table_id, "001"), add_student(client, table_id, "002")
+    total = gql(client, "mutation($input: AddColumnInput!) { addColumn(input: $input) { column { id } errors { message } } }",
+                input={"tableId": table_id, "kind": "GRADE", "name": "Totale",
+                       "formula": {"root": 0, "nodes": [{"function": "sum", "args": [1, 2]}, {"column": oral["id"]}, {"column": written["id"]}]}})["addColumn"]["column"]
+    empty = gql(client, "mutation($input: AddColumnInput!) { addColumn(input: $input) { column { id } errors { message } } }",
+                input={"tableId": table_id, "kind": "FLAG", "name": "Vuoto",
+                       "formula": {"root": 0, "nodes": [{"function": "is_empty", "args": [1]}, {"column": oral["id"]}]}})["addColumn"]["column"]
+    set_cell(client, first["id"], written["id"], "20")
+    set_cell(client, second["id"], written["id"], "20")
+
+    # Si scrive l'abbreviazione o la parola, senza distinguere maiuscole e minuscole; si memorizza la parola.
+    cells = {cell["columnId"]: cell for cell in set_cell(client, first["id"], oral["id"], "r")["row"]["cells"]}
+    assert cells[oral["id"]] == {"columnId": oral["id"], "display": "ritirato", "flag": None, "gradeBase": None, "gradeModifier": "", "text": "ritirato"}
+    # Nei calcoli vale come vuoto.
+    assert total["id"] not in cells and cells[empty["id"]]["flag"] is True
+    def oral_cell(value):
+        return next(cell for cell in set_cell(client, second["id"], oral["id"], value)["row"]["cells"] if cell["columnId"] == oral["id"])
+    assert oral_cell("Respinto")["text"] == "respinto"
+    assert oral_cell("30L")["gradeBase"] == "30"
+    refused = set_cell(client, second["id"], oral["id"], "assente")["errors"][0]["message"]
+    assert "R (ritirato), X (respinto)" in refused
+
+    update = "mutation($input: UpdateColumnInput!) { updateColumn(input: $input) { column { grade { states { word abbreviation } } } errors { field code message } } }"
+    read = "query($id: ID!) { tableColumns(tableId: $id) { id grade { states { word abbreviation } } } }"
+    listed = {column["id"]: column for column in gql(client, read, id=table_id)["tableColumns"]}
+    assert listed[oral["id"]]["grade"]["states"] == states and listed[written["id"]]["grade"]["states"] == []
+    # Uno stato usato non si toglie; uno inutilizzato sì. Le sigle non possono essere voti né ripetersi.
+    base = {"maximum": "30", "passThreshold": "18", "modifiers": ["L"]}
+    used = gql(client, update, input={"columnId": oral["id"], "grade": {**base, "states": states[1:]}})["updateColumn"]["errors"][0]
+    assert used["code"] == "INVALID_EXISTING_VALUES" and "«ritirato»" in used["message"]
+    assert gql(client, update, input={"columnId": oral["id"], "grade": {**base, "states": states[:1]}})["updateColumn"]["errors"] == []
+    for wrong in ([{"word": "trenta", "abbreviation": "30"}], [{"word": "ritirato", "abbreviation": "R"}, {"word": "rinviato", "abbreviation": "r"}],
+                  [{"word": "", "abbreviation": "R"}]):
+        assert gql(client, update, input={"columnId": oral["id"], "grade": {**base, "states": wrong}})["updateColumn"]["errors"][0]["field"] == "grade"
+    assert gql(client, update, input={"columnId": total["id"], "grade": {"states": states}})["updateColumn"]["errors"][0]["field"] == "grade"
+
+    # Da voto a numero gli stati si cancellano, con conferma; da voto a testo restano come parola.
+    kind = "mutation($input: UpdateColumnInput!) { updateColumn(input: $input) { errors { code message } } }"
+    gql(client, "mutation($id: ID!) { deleteColumn(columnId: $id) { errors { code } } }", id=total["id"])
+    gql(client, "mutation($id: ID!) { deleteColumn(columnId: $id) { errors { code } } }", id=empty["id"])
+    refused = gql(client, kind, input={"columnId": oral["id"], "kind": "TEXT"})["updateColumn"]["errors"][0]
+    assert refused["code"] == "CONFIRMATION_REQUIRED" and "stati" in refused["message"]
+    assert gql(client, kind, input={"columnId": oral["id"], "kind": "TEXT", "confirm": True})["updateColumn"]["errors"] == []
+    rows = gql(client, f"query($id: ID!) {{ studentRows(tableId: $id) {{ {ROW} }} }}", id=table_id)["studentRows"]
+    assert sorted(cell["text"] for row in rows for cell in row["cells"] if cell["columnId"] == oral["id"]) == ["30L", "ritirato"]
+    set_cell(client, first["id"], written["id"], "")
+    gql(client, update, input={"columnId": written["id"], "grade": {"states": states}})
+    set_cell(client, first["id"], written["id"], "X")
+    refused = gql(client, kind, input={"columnId": written["id"], "kind": "NUMBER"})["updateColumn"]["errors"][0]
+    assert refused["code"] == "CONFIRMATION_REQUIRED" and "«respinto»" in refused["message"]
+    assert gql(client, kind, input={"columnId": written["id"], "kind": "NUMBER", "confirm": True})["updateColumn"]["errors"] == []
+    assert count_cells(client, written["id"]) == 1

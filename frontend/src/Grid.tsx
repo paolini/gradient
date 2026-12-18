@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import type { StudentRow, TableColumn } from './api';
-import { belowThreshold, editText, findCell, gradeColor, groupEdges, headerRows, studentName } from './columns';
+import { belowThreshold, editText, findCell, gradeColor, gradeState, groupEdges, headerRows, studentName } from './columns';
 
 type Position = { row: number; column: number };
 type CellState = { status: 'saving' | 'error'; draft: string; message?: string };
@@ -16,7 +16,10 @@ function display(row: StudentRow, column: TableColumn): ReactNode {
     case 'EMAIL': return row.email;
     case 'DSA': return row.dsa ? 'Sì' : '';
     case 'DIS': return row.dis ? 'Sì' : '';
-    default: return findCell(row, column)?.display ?? '';
+    default: {
+      const cell = findCell(row, column);
+      return gradeState(cell, column)?.abbreviation ?? cell?.display ?? '';
+    }
   }
 }
 
@@ -235,7 +238,7 @@ export default function Grid({ columns, rows, header, footer, onCommit, selected
           return <td key={column.id} data-cell={`${rowIndex}:${columnIndex}`} tabIndex={isActive ? 0 : -1} className={classes.join(' ')}
             style={background ? { background } : undefined}
             title={state?.status === 'error' ? state.message : column.formula ? 'Colonna calcolata: si modifica la formula, dal menu della colonna'
-              : column.computed ? 'Colonna calcolata' : column.access !== 'WRITE' ? 'Colonna in sola lettura' : undefined}
+              : column.computed ? 'Colonna calcolata' : column.access !== 'WRITE' ? 'Colonna in sola lettura' : gradeState(findCell(row, column), column)?.word}
             onClick={() => { if (!isActive) setActive({ row: rowIndex, column: columnIndex }); }}
             onDoubleClick={() => { setActive({ row: rowIndex, column: columnIndex }); startEdit(); }}>
             {isActive && editing

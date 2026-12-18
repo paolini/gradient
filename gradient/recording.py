@@ -76,7 +76,7 @@ def current_text(kind: str, current) -> str | None:
     if kind in TEXT_KINDS:
         return current.text_value
     if current.grade_base is None:
-        return None
+        return current.text_value  # stato di una colonna voto, come «ritirato»
     return format_decimal(current.grade_base) + current.grade_modifier
 
 

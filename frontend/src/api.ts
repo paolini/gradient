@@ -6,7 +6,9 @@ export type Cell = { columnId: string; display: string; flag: boolean | null; gr
 /** Per chi riceve una condivisione i campi anagrafici delle colonne non condivise sono null. */
 export type StudentRow = { id: string; tableId: string; matricola: string | null; firstName: string | null; lastName: string | null; email: string | null; dsa: boolean | null; dis: boolean | null; cells: Cell[] };
 export type ColumnKind = 'MATRICOLA' | 'LAST_NAME' | 'FIRST_NAME' | 'EMAIL' | 'DSA' | 'DIS' | 'FLAG' | 'GRADE' | 'NUMBER' | 'TEXT' | 'CODE';
-export type GradeScale = { maximum: string | null; allowAboveMaximum: boolean; allowNegative: boolean; passThreshold: string | null; modifiers: string[] };
+export type GradeScale = { maximum: string | null; allowAboveMaximum: boolean; allowNegative: boolean; passThreshold: string | null; modifiers: string[]; states: GradeState[] };
+/** Stato di una colonna voto (ritirato, respinto…): la cella ne contiene la parola nel testo e vale come vuota. */
+export type GradeState = { word: string; abbreviation: string };
 export type FormulaNode = { column: string | null; number: string | null; boolean: boolean | null; text: string | null; function: string | null; args: number[] };
 export type Formula = { root: number; nodes: FormulaNode[] };
 export type FormulaValueType = 'NUMBER' | 'BOOLEAN' | 'TEXT' | 'ANY' | 'SAME';
@@ -104,7 +106,7 @@ async function request<T>(query: string, variables: Record<string, unknown>): Pr
 }
 
 const ROW = 'id tableId matricola firstName lastName email dsa dis cells { columnId display flag gradeBase gradeModifier text }';
-const COLUMN = 'id tableId kind name grade { maximum allowAboveMaximum allowNegative passThreshold modifiers } formula { root nodes { column number boolean text function args } } computed access';
+const COLUMN = 'id tableId kind name grade { maximum allowAboveMaximum allowNegative passThreshold modifiers states { word abbreviation } } formula { root nodes { column number boolean text function args } } computed access';
 const SHARE = 'id tableId name readColumns writeColumns members { userId name email since } invitations { id createdAt expiresAt createdBy }';
 const SHARED_TABLE = 'table { id courseId name date location } course { id name academicYear degreeProgram }';
 const VIEW = 'id name active columnOrder hiddenColumns uncoloredColumns rowSort { columnId descending } filter { root nodes { column number boolean text function args } } matchingRows';

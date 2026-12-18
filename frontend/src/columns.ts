@@ -1,4 +1,4 @@
-import type { Cell, ColumnKind, RowSort, StudentRow, TableColumn } from './api';
+import type { Cell, ColumnKind, GradeState, RowSort, StudentRow, TableColumn } from './api';
 
 export const KIND_LABELS: Record<ColumnKind, string> = {
   MATRICOLA: 'Matricola', LAST_NAME: 'Cognome', FIRST_NAME: 'Nome', EMAIL: 'Email', DSA: 'DSA', DIS: 'DIS',
@@ -17,6 +17,12 @@ export function findCell(row: StudentRow, column: TableColumn): Cell | undefined
   return row.cells.find(cell => cell.columnId === column.id);
 }
 
+/** Stato di una cella voto (ritirato, respinto…): la parola è nel testo; uno stato tolto dalla colonna resta come parola. */
+export function gradeState(cell: Cell | undefined, column: TableColumn): GradeState | null {
+  if (column.kind !== 'GRADE' || !cell?.text) return null;
+  return column.grade?.states.find(state => state.word === cell.text) ?? { word: cell.text, abbreviation: cell.text };
+}
+
 /** Nome dello studente per etichette e messaggi; i campi non condivisi sono null. */
 export const studentName = (row: StudentRow) => [row.lastName, row.firstName].filter(Boolean).join(' ');
 
@@ -29,7 +35,10 @@ export function editText(row: StudentRow, column: TableColumn): string {
     case 'EMAIL': return row.email ?? '';
     case 'DSA': return row.dsa ? 'sì' : '';
     case 'DIS': return row.dis ? 'sì' : '';
-    default: return findCell(row, column)?.display ?? '';
+    default: {
+      const cell = findCell(row, column);
+      return gradeState(cell, column)?.abbreviation ?? cell?.display ?? '';
+    }
   }
 }
 
@@ -58,6 +67,9 @@ function exportValues(row: StudentRow, column: TableColumn, options: CsvOptions)
   }
   if (!isNumberKind(column.kind)) return [editText(row, column)];
   const cell = findCell(row, column);
+  // Uno stato esce con la parola intera, che è il dato memorizzato.
+  const state = gradeState(cell, column);
+  if (state) return hasModifiers(column) && options.grades === 'split' ? [state.word, ''] : [state.word];
   const decimal = (text: string) => options.decimal === '.' ? text.replace(',', '.') : text.replace('.', ',');
   if (hasModifiers(column) && options.grades !== 'text') {
     if (!cell?.gradeBase) return options.grades === 'split' ? ['', ''] : [''];
@@ -84,7 +96,7 @@ export function csvContent(columns: TableColumn[], rows: StudentRow[], options: 
   return '\uFEFF' + lines.map(line => line.map(field).join(options.delimiter)).join('\r\n') + '\r\n';
 }
 
-type SortKey = { missing: true } | { missing: false; text?: string; exact?: boolean; number?: number; rank?: number };
+type SortKey = { missing: true } | { missing: false; text?: string; exact?: boolean; number?: number; rank?: number; state?: string };
 
 const MODIFIER_RANK: Record<string, number> = { '-': 0, '': 1, '+': 2, L: 3 };
 
@@ -101,7 +113,7 @@ function sortKey(row: StudentRow, column: TableColumn): SortKey {
   const cell = findCell(row, column);
   if (!cell) return { missing: true };
   if (column.kind === 'FLAG') return { missing: false, number: cell.flag ? 1 : 0 };
-  if (column.kind === 'GRADE') return { missing: false, number: Number(cell.gradeBase), rank: MODIFIER_RANK[cell.gradeModifier] ?? 1 };
+  if (column.kind === 'GRADE') return cell.text ? { missing: false, state: cell.text } : { missing: false, number: Number(cell.gradeBase), rank: MODIFIER_RANK[cell.gradeModifier] ?? 1 };
   if (column.kind === 'NUMBER') return { missing: false, number: Number(cell.gradeBase) };
   if (column.kind === 'CODE') return cell.text ? { missing: false, text: cell.text, exact: true } : { missing: true };
   return textKey(cell.text);
@@ -111,13 +123,14 @@ const collator = new Intl.Collator('it', { numeric: true, sensitivity: 'base' })
 
 function compareKeys(a: SortKey, b: SortKey): number {
   if (a.missing || b.missing) return 0;
+  if (a.state !== undefined && b.state !== undefined) return collator.compare(a.state, b.state);
   // I codici si confrontano carattere per carattere, senza le regole della lingua.
   if (a.exact && b.exact) return a.text! < b.text! ? -1 : a.text! > b.text! ? 1 : 0;
   if (a.text !== undefined && b.text !== undefined) return collator.compare(a.text, b.text);
   return (a.number ?? 0) - (b.number ?? 0) || (a.rank ?? 0) - (b.rank ?? 0);
 }
 
-/** Ordina le righe secondo la vista; i valori mancanti restano sempre in fondo. */
+/** Ordina le righe secondo la vista; i valori mancanti restano sempre in fondo, e gli stati delle colonne voto subito prima. */
 export function sortRows(rows: StudentRow[], sort: RowSort[], columns: TableColumn[]): string[] {
   const byId = new Map(columns.map(column => [column.id, column]));
   const criteria = sort.map(item => ({ column: byId.get(item.columnId), descending: item.descending })).filter(item => item.column) as { column: TableColumn; descending: boolean }[];
@@ -126,6 +139,8 @@ export function sortRows(rows: StudentRow[], sort: RowSort[], columns: TableColu
       const left = sortKey(a, column);
       const right = sortKey(b, column);
       if (left.missing !== right.missing) return left.missing ? 1 : -1;
+      const leftState = !left.missing && left.state !== undefined, rightState = !right.missing && right.state !== undefined;
+      if (leftState !== rightState) return leftState ? 1 : -1;
       const result = compareKeys(left, right);
       if (result) return descending ? -result : result;
     }

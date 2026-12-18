@@ -150,6 +150,7 @@ export default function DistributionDialog({ columns, hidden, sortColumnId, rows
   const column = choices.find(item => item.id === columnId);
   const used = onlySelected ? chosen : rows;
   const result = column ? distribution(column, used) : null;
+  const blank = result ? result.missing - result.states.reduce((sum, state) => sum + state.count, 0) : 0;
   const [view, setView] = useState<'histogram' | 'ranking'>('histogram');
   const parts = column ? sumParts(column, columns) : null;
   const stacked = parts && parts.filter(part => part.column).length <= MAX_PARTS ? parts : null;
@@ -179,7 +180,8 @@ export default function DistributionDialog({ columns, hidden, sortColumnId, rows
               <span className="swatch" style={{ background: partColor(stacked, index) }} />{partName(part)}</li>)}</ul>}
           </>}
         <p className="distribution-summary">
-          <span><strong>{students(result.count)}</strong>{result.missing ? `, ${result.missing} senza valore` : ''}</span>
+          <span><strong>{students(result.count)}</strong>{result.missing ? `, ${result.missing} senza valore` : ''}{result.states.length
+            ? ` (${[...result.states.map(state => `${state.word} ${state.count}`), ...(blank ? [`vuote ${blank}`] : [])].join(', ')})` : ''}</span>
           <span>Media <strong>{formatNumber(result.mean!)}</strong></span>
           <span>Mediana <strong>{formatNumber(result.median!)}</strong></span>
           <span>Minimo <strong>{formatNumber(result.minimum!)}</strong> · massimo <strong>{formatNumber(result.maximum!)}</strong></span>

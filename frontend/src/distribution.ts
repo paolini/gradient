@@ -1,5 +1,5 @@
 import type { StudentRow, TableColumn } from './api';
-import { findCell, isNumberKind } from './columns';
+import { findCell, gradeState, isNumberKind } from './columns';
 
 /** Classe dell'istogramma: valori interi da low a high compresi, oppure lode di un voto base. */
 export type Bin = { label: string; low: number; high: number; lode: boolean; count: number };
@@ -9,6 +9,8 @@ export type Distribution = {
   /** Valori presenti e righe senza valore (contate a parte, non come zero). */
   count: number;
   missing: number;
+  /** Righe senza valore per stato della colonna voto (ritirato, respinto…), nell'ordine della colonna. */
+  states: { word: string; count: number }[];
   mean: number | null;
   median: number | null;
   minimum: number | null;
@@ -44,10 +46,13 @@ export function distribution(column: TableColumn, rows: StudentRow[]): Distribut
   const lodes = new Map<number, number>();
   let missing = 0;
   let passed = 0;
+  const states = new Map<string, number>((column.grade?.states ?? []).map(state => [state.word, 0]));
   const threshold = parse(column.grade?.passThreshold);
   for (const row of rows) {
     const cell = findCell(row, column);
     const base = parse(cell?.gradeBase);
+    const state = gradeState(cell, column);
+    if (state) states.set(state.word, (states.get(state.word) ?? 0) + 1);
     if (!cell || base === null || Number.isNaN(base)) { missing += 1; continue; }
     const modifier = column.kind === 'GRADE' ? cell.gradeModifier : '';
     values.push(base + (MODIFIER_VALUE[modifier] ?? 0));
@@ -60,7 +65,7 @@ export function distribution(column: TableColumn, rows: StudentRow[]): Distribut
   const count = sorted.length;
   const middle = Math.floor(count / 2);
   const result: Distribution = {
-    bins: [], count, missing,
+    bins: [], count, missing, states: [...states].filter(([, count]) => count).map(([word, count]) => ({ word, count })),
     mean: count ? sorted.reduce((sum, value) => sum + value, 0) / count : null,
     median: count ? (count % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2) : null,
     minimum: count ? sorted[0] : null,

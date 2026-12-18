@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { graphql, operations, requireSuccess } from './api';
-import type { ColumnKind, GradeScale, MutationResult, StudentRow, TableColumn } from './api';
+import type { ColumnKind, GradeScale, GradeState, MutationResult, StudentRow, TableColumn } from './api';
 import { message, Required, RequiredLegend } from './common';
 import { isBuiltin, isNumberKind, isTextKind } from './columns';
 import Dialog from './Dialog';
@@ -17,6 +17,9 @@ const NUMBER_LABEL = 'Numero: conteggi e altre quantità che non sono voti';
 
 const MODIFIERS: [string, string][] = [['+', '+ (più)'], ['-', '− (meno)'], ['L', 'L (lode)']];
 
+/** Stati proposti per le colonne voto, da aggiungere con un clic. */
+const SUGGESTED_STATES: GradeState[] = [{ abbreviation: 'R', word: 'ritirato' }, { abbreviation: 'X', word: 'respinto' }, { abbreviation: 'A', word: 'assente' }];
+
 /**
  * Crea una colonna (column assente) oppure ne modifica nome e scala, o il tipo fra testo, codice, voto e numero: fra testo
  * o codice e voto o numero le celle si convertono, e il server chiede conferma se la conversione perde qualcosa.
@@ -30,12 +33,13 @@ export default function ColumnDialog({ tableId, column, columns, rows, onSaved, 
   const [tree, setTree] = useState<FormulaTree>(() => treeFromFormula(column?.formula ?? null));
   const [name, setName] = useState(column?.name ?? '');
   const [kind, setKind] = useState<ColumnKind>(column?.kind ?? 'GRADE');
-  const scale: GradeScale = column?.grade ?? { maximum: null, allowAboveMaximum: false, allowNegative: false, passThreshold: null, modifiers: [] };
+  const scale: GradeScale = column?.grade ?? { maximum: null, allowAboveMaximum: false, allowNegative: false, passThreshold: null, modifiers: [], states: [] };
   const [maximum, setMaximum] = useState(scale.maximum ?? '');
   const [threshold, setThreshold] = useState(scale.passThreshold ?? '');
   const [aboveMaximum, setAboveMaximum] = useState(scale.allowAboveMaximum);
   const [negative, setNegative] = useState(scale.allowNegative);
   const [modifiers, setModifiers] = useState<string[]>(scale.modifiers);
+  const [states, setStates] = useState<GradeState[]>(scale.states);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
 
@@ -51,6 +55,7 @@ export default function ColumnDialog({ tableId, column, columns, rows, onSaved, 
     const grade = kind === 'GRADE' && !fromText ? {
       maximum: maximum.trim() || null, passThreshold: threshold.trim() || null,
       allowAboveMaximum: calculated ? false : aboveMaximum, allowNegative: calculated ? false : negative, modifiers: calculated ? [] : modifiers,
+      states: calculated ? [] : states.map(state => ({ word: state.word.trim(), abbreviation: state.abbreviation.trim() })).filter(state => state.word || state.abbreviation),
     } : null;
     const formula = calculated ? formulaInput(tree) : null;
     try {
@@ -76,6 +81,9 @@ export default function ColumnDialog({ tableId, column, columns, rows, onSaved, 
     finally { setPending(false); }
   }
 
+  const setState = (index: number, change: Partial<GradeState>) => setStates(current => current.map((state, at) => at === index ? { ...state, ...change } : state));
+  const known = new Set(states.flatMap(state => [state.word.trim().toLowerCase(), state.abbreviation.trim().toLowerCase()]));
+  const suggestions = SUGGESTED_STATES.filter(state => !known.has(state.word) && !known.has(state.abbreviation.toLowerCase()));
   const toggle = (modifier: string) => setModifiers(current => current.includes(modifier) ? current.filter(item => item !== modifier) : [...current, modifier]);
   const formulaType = FORMULA_TYPES[kind];
   const calculated = computed && Boolean(formulaType);
@@ -122,6 +130,18 @@ export default function ColumnDialog({ tableId, column, columns, rows, onSaved, 
           </div>
           <fieldset className="checks"><legend>Modificatori ammessi</legend>
             {MODIFIERS.map(([value, label]) => <label key={value} className="check"><input type="checkbox" checked={modifiers.includes(value)} onChange={() => toggle(value)} /> {label}</label>)}
+          </fieldset>
+          <fieldset className="grade-states"><legend>Stati al posto del voto</legend>
+            {states.map((state, index) => <div key={index} className="field-row">
+              <label>Abbreviazione<input value={state.abbreviation} onChange={event => setState(index, { abbreviation: event.target.value })} maxLength={8} required /></label>
+              <label>Parola<input value={state.word} onChange={event => setState(index, { word: event.target.value })} maxLength={40} required /></label>
+              <button type="button" className="secondary small" onClick={() => setStates(current => current.filter((_, at) => at !== index))} aria-label={`Togli lo stato ${state.word}`}>Togli</button>
+            </div>)}
+            <div className="actions">
+              {suggestions.map(state => <button key={state.word} type="button" className="secondary small" onClick={() => setStates(current => [...current, state])}>+ {state.abbreviation} ({state.word})</button>)}
+              <button type="button" className="secondary small" onClick={() => setStates(current => [...current, { abbreviation: '', word: '' }])}>+ Altro stato</button>
+            </div>
+            <p className="hint">Uno stato, come «ritirato», si scrive nella cella al posto del voto, con l'abbreviazione o la parola; la griglia mostra l'abbreviazione. Nei calcoli vale come una cella vuota.</p>
           </fieldset>
           </>}
         </>}

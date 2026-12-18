@@ -805,6 +805,11 @@ type GradeScale {
   allowNegative: Boolean!
   passThreshold: String
   modifiers: [String!]!
+
+  """
+  Stati che sostituiscono il voto, come «ritirato»: la cella ne contiene la parola nel testo e nei calcoli vale come vuota.
+  """
+  states: [GradeState!]!
 }
 
 input GradeScaleInput {
@@ -813,6 +818,22 @@ input GradeScaleInput {
   allowNegative: Boolean! = false
   passThreshold: String = null
   modifiers: [String!]! = []
+
+  """Stati ammessi; quelli usati nelle celle non si tolgono."""
+  states: [GradeStateInput!]! = []
+}
+
+"""
+Stato di una colonna voto: parola memorizzata nella cella e abbreviazione mostrata nella griglia.
+"""
+type GradeState {
+  word: String!
+  abbreviation: String!
+}
+
+input GradeStateInput {
+  word: String!
+  abbreviation: String!
 }
 
 input ImportCsvInput {
