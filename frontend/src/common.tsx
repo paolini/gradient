@@ -91,3 +91,33 @@ export async function openPdf(path: string) {
 
 /** Nome del corso nelle breadcrumbs: nome e anno accademico, perché lo stesso insegnamento ha più edizioni. */
 export const courseLabel = (course: Course) => `${course.name} · ${course.academicYear}`;
+
+export function saveBlob(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url; link.download = name;
+  document.body.append(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+/** Scarica un file generato dal backend con il nome indicato nella risposta; con post, invia i dati in
+ *  JSON e usa sempre il nome indicato qui. */
+export async function downloadFile(path: string, name: string, post?: unknown) {
+  let response: Response;
+  try {
+    response = await fetch(path, post === undefined ? { headers: { 'X-Gradient-Request': '1' } }
+      : { method: 'POST', headers: { 'X-Gradient-Request': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(post) });
+  } catch {
+    throw new Error('Backend non raggiungibile. Verifica che sia avviato.');
+  }
+  if (response.status === 401) {
+    window.dispatchEvent(new Event('gradient-session-expired'));
+    throw new Error('Sessione scaduta. Accedi nuovamente.');
+  }
+  if (!response.ok) {
+    const body = await response.json().catch(() => null) as { detail?: unknown } | null;
+    throw new Error(typeof body?.detail === 'string' ? body.detail : `Il backend ha risposto con errore HTTP ${response.status}.`);
+  }
+  const disposition = response.headers.get('Content-Disposition') ?? '';
+  saveBlob(await response.blob(), post === undefined ? /filename="([^"]+)"/.exec(disposition)?.[1] ?? name : name);
+}

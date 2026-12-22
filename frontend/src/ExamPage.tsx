@@ -6,7 +6,7 @@ import type { Course, CourseTable, Exam, ExamExercise, ExamVariant, ExamScan, Ex
 import Dialog from './Dialog';
 import { KIND_NAMES, KindSelect, OpenVariantEditor, Preview, RevisionList, VariantEditor, emptyVariant, exerciseHref, exercisesHref, withoutErrors } from './Exercises';
 import { LOADING, useBreadcrumbs } from './breadcrumbs';
-import { LoadError, NotFound, courseHref, courseLabel, formatDate, formatDateTime, message, scanHref, useList, Required, RequiredLegend } from './common';
+import { LoadError, NotFound, courseHref, courseLabel, downloadFile, formatDate, formatDateTime, message, scanHref, useList, Required, RequiredLegend } from './common';
 import SubmissionList from './SubmissionList';
 import { stableRead, useLiveUpdates } from './live';
 
@@ -399,31 +399,6 @@ function Waiting({ text }: { text: string }) {
     return () => window.clearInterval(timer);
   }, []);
   return <p role="status" className="waiting"><Spinner />{text}{seconds > 0 && <span className="waiting-time"> {seconds} s</span>}</p>;
-}
-
-/** Scarica un file generato dal backend con il nome indicato nella risposta. */
-async function downloadFile(path: string, fallbackName: string) {
-  let response: Response;
-  try {
-    response = await fetch(path, { headers: { 'X-Gradient-Request': '1' } });
-  } catch {
-    throw new Error('Backend non raggiungibile. Verifica che sia avviato.');
-  }
-  if (response.status === 401) {
-    window.dispatchEvent(new Event('gradient-session-expired'));
-    throw new Error('Sessione scaduta. Accedi nuovamente.');
-  }
-  if (!response.ok) {
-    const body = await response.json().catch(() => null) as { detail?: string } | null;
-    throw new Error(body?.detail ?? `Il backend ha risposto con errore HTTP ${response.status}.`);
-  }
-  const disposition = response.headers.get('Content-Disposition') ?? '';
-  const name = /filename="([^"]+)"/.exec(disposition)?.[1] ?? fallbackName;
-  const url = URL.createObjectURL(await response.blob());
-  const link = document.createElement('a');
-  link.href = url; link.download = name;
-  document.body.append(link); link.click(); link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
 /** Composizione di una variante: numero dell'esercizio nell'ordine di riferimento e, se ne ha più d'una, la variante. */

@@ -19,6 +19,7 @@ Sono implementati:
 - importazione iniziale CSV con anteprima, associazione delle colonne e salvataggio atomico, con email e flag DSA/DIS;
 - caricamento di un CSV in una tabella esistente, con aggiunta delle matricole nuove e aggiornamento dell'anagrafica di quelle presenti;
 - esportazione in CSV di una vista della tabella (righe del filtro nell'ordine della vista, colonne visibili);
+- esportazione in PDF di una vista della tabella e copia negli appunti, da incollare in email, documenti e chat;
 - grafico della distribuzione di una colonna voto o numero sulle righe mostrate dalla vista;
 - colonne personalizzate di tipo flag, voto e testo, con modifica delle celle nella griglia da tastiera, comprese le colonne anagrafiche;
 - viste personali con nome: ordine e visibilità delle colonne, ordinamento e filtro delle righe;
@@ -70,7 +71,7 @@ Deciso e implementato il 15 dicembre 2026 (migrazione `0028`). Una tabella si pu
 - Gli inviti sono **monouso** e validi 7 giorni, come per i docenti, con la sola impronta conservata. L'accesso non scade: i docenti rimuovono gli utenti da una condivisione, e ogni utente può abbandonarla.
 - I docenti creano, modificano ed eliminano le condivisioni e ne gestiscono utenti e inviti, soltanto dall'interfaccia web con la sessione del browser.
 - Chi riceve una condivisione vede il nome e l'anno del corso e il nome della tabella, e nient'altro del corso: niente compiti, scansioni, note, docenti, esercizi o altre tabelle.
-- Ha **viste personali** come i docenti, limitate alle colonne che può leggere; se i permessi si restringono, le viste ignorano le colonne non più visibili. Può **esportare in CSV** le colonne che legge.
+- Ha **viste personali** come i docenti, limitate alle colonne che può leggere; se i permessi si restringono, le viste ignorano le colonne non più visibili. Può **esportare in CSV e PDF** e copiare negli appunti le colonne che legge.
 - I suoi **token API** danno lo stesso accesso della sessione del browser (in sola lettura se il token lo è).
 - Lo storico registra l'utente che ha modificato le celle.
 
@@ -115,7 +116,7 @@ Decisa e implementata il 18 dicembre 2026. La barra in alto contiene le breadcru
 
 - il primo segmento è il marchio «∇ gradient» con la versione e porta alla dashboard: elenco dei corsi, tabelle condivise con l'utente ed esercizi personali; in futuro anche gli esercizi pubblici;
 - l'ultimo segmento è il titolo della pagina, che non ha più un `<h1>`, per lasciare spazio soprattutto alle tabelle; è anche il titolo della scheda del browser («Prova parziale n. 1 · gradient»). I dettagli della pagina (data, luogo e numero di studenti di una tabella, modello e conteggi di un compito, stato di una scansione, tipo di un esercizio) lo seguono nella barra, più piccoli; titolo e dettagli interi si leggono al passaggio del mouse. Sotto la barra resta soltanto la riga dei pulsanti;
-- nella pagina della tabella i pulsanti stanno in una sola riga con quelli della vista: Distribuzione…, il menu «Tabella ▾» (Carica CSV…, Esporta CSV…, Condivisioni…, Elimina tabella… o Esci dalla tabella…), «+ Studente», che mostra la riga di inserimento in fondo alla griglia, altrimenti nascosta, e «+ Colonna»;
+- nella pagina della tabella i pulsanti stanno in una sola riga con quelli della vista: Distribuzione…, il menu «Tabella ▾» (Carica CSV…, Esporta CSV…, Esporta PDF…, Copia…, Condivisioni…, Elimina tabella… o Esci dalla tabella…), «+ Studente», che mostra la riga di inserimento in fondo alla griglia, altrimenti nascosta, e «+ Colonna»;
 - i segmenti intermedi sono cliccabili e si accorciano con «…» sugli schermi stretti, con il nome completo al passaggio del mouse. Il corso compare con nome e anno accademico. Tabelle e compiti non hanno un segmento proprio, anche se sono nell'indirizzo, perché la pagina del corso li elenca: per esempio Gradient › Analisi Matematica · 2026/27 › Prova parziale n. 1, oppure Gradient › Corso › Compito › scansione.pdf. Gli esercizi del corso sono Gradient › Corso › Esercizi del corso › Esercizio, quelli personali Gradient › Esercizi personali › Esercizio;
 - in una tabella condivisa il corso non è cliccabile, perché chi riceve la condivisione non vede la pagina del corso;
 - gli esercizi personali sono raggiungibili anche dal menu utente, insieme ai token API;
@@ -556,6 +557,13 @@ Come primo passo il flusso si appoggia alle tabelle, non agli elaborati:
 - caricamento di un CSV in una tabella esistente anche su colonne personalizzate, esistenti o nuove. Ogni valore viene letto secondo il tipo e la configurazione della colonna di destinazione: per i voti i modificatori che la colonna ammette.
 
 I dettagli sono da concordare. Il 15 dicembre 2026 è stata decisa e implementata la condivisione di una tabella, limitata alle colonne scelte dai docenti («Condivisione delle tabelle»), che rende superfluo il passaggio del CSV per la correzione.
+
+### Esportazione in PDF e copia della vista
+
+Richieste e implementate il 22 dicembre 2026, nel menu «Tabella ▾», anche per chi riceve una condivisione. Come per il CSV riguardano le colonne visibili nell'ordine della vista e le righe mostrate, oppure soltanto le selezionate. I valori sono quelli del CSV, con i voti come nella griglia (`27+`) e gli stati con la parola intera; il separatore decimale è il punto o la virgola. L'allineamento delle colonne è quello della griglia. Le opzioni si ricordano nel browser. I dettagli che seguono sono scelte proposte.
+
+- **Esporta PDF…**: fogli A4 con corso, titolo (il nome della tabella, modificabile), data, luogo e numero di studenti, poi la griglia con l'intestazione a più livelli ripetuta su ogni pagina. L'orientamento è automatico, verticale o orizzontale; il testo si rimpicciolisce da 10 fino a 6 punti perché la tabella stia nella larghezza, poi le celle vanno a capo. I colori dei voti sono quelli della vista e si possono togliere. Il file ha lo stesso nome del CSV.
+- **Copia…**: negli appunti, in uno di tre formati. «Tabella» è una tabella formattata, con i colori facoltativi, per email, Word e fogli di calcolo; i programmi che accettano soltanto testo ricevono le colonne separate da tabulazioni. «Testo allineato» usa colonne allineate da spazi fra tre apici inversi, che WhatsApp, Telegram e Slack mostrano a spaziatura fissa. «Markdown» è una tabella Markdown. Nel testo allineato e in Markdown l'intestazione è su una riga sola (`Esercizi|1` diventa «Esercizi 1»).
 
 ### Altre proposte sulle colonne
 
