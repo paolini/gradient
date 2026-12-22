@@ -175,3 +175,25 @@ def test_union_of_shares_leave_and_browser_only_management(users):
     deleted = gql(client, "mutation($id: ID!) { deleteTableShare(id: $id) { id errors { code } } }", id=reader["id"])["deleteTableShare"]
     assert deleted == {"id": reader["id"], "errors": []}
     assert [share["id"] for share in gql(client, "query($t: ID!) { tableShares(tableId: $t) { id } }", t=table_id)["tableShares"]] == [writer["id"]]
+
+
+def test_view_pdf_access(users):
+    client, owner, other = users
+    client.cookies.set(COOKIE, owner)
+    table_id = create_table(client, create_course(client), [("001", "Rossi")])
+    content = {"title": "Primo scritto", "columns": [{}], "header": [[{"text": "Cognome"}]], "rows": [[{"text": "Rossi"}]]}
+    headers = {"X-Gradient-Request": "1"}
+    url = f"/tables/{table_id}/pdf"
+    response = client.post(url, json=content, headers=headers)
+    assert response.status_code == 200 and response.content.startswith(b"%PDF") and response.headers["cache-control"] == "no-store"
+    assert client.post(url, json=content, headers={"X-Gradient-Request": "0"}).status_code == 403
+    assert client.post(url, json={**content, "rows": [[]]}, headers=headers).status_code == 422
+    last_name = next(column["id"] for column in gql(client, COLUMNS, t=table_id)["tableColumns"] if column["kind"] == "LAST_NAME")
+    share = gql(client, CREATE_SHARE, t=table_id, input={"readColumns": [last_name]})["createTableShare"]["share"]
+    token = invite(client, share["id"])
+    client.cookies.set(COOKIE, other)
+    assert client.post(url, json=content, headers=headers).status_code == 404
+    assert gql(client, ACCEPT, t=token)["acceptShareInvitation"]["errors"] == []
+    assert client.post(url, json=content, headers=headers).status_code == 200
+    client.cookies.clear()
+    assert client.post(url, json=content, headers=headers).status_code == 401

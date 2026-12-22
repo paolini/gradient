@@ -5,9 +5,8 @@ import type { Course, CourseTable, Formula, MutationResult, RowSort, SharedTable
 import ColumnDialog from './ColumnDialog';
 import FormulaEditor, { formulaInput, formulaText, isComplete, treeFromFormula, useFormulaFunctions } from './FormulaEditor';
 import type { FormulaTree } from './FormulaEditor';
-import type { CsvOptions } from './columns';
 import CsvImport from './CsvImport';
-import { DEFAULT_CSV_OPTIONS, KIND_LABELS, csvContent, isBuiltin, isNumberKind, isTextKind, sortRows, studentName } from './columns';
+import { KIND_LABELS, isBuiltin, isNumberKind, isTextKind, sortRows, studentName } from './columns';
 import { LoadError, NotFound, courseDetails, courseHref, courseLabel, message, tableDetails, Required, RequiredLegend } from './common';
 import { LOADING, useBreadcrumbs } from './breadcrumbs';
 import Dialog from './Dialog';
@@ -16,6 +15,7 @@ import { hasDistribution } from './distribution';
 import Grid from './Grid';
 import { stableRead, useLiveUpdates } from './live';
 import SharesDialog from './Shares';
+import { CopyDialog, CsvDialog, PdfDialog } from './ViewExport';
 
 type TableData = { tableColumns: TableColumn[]; studentRows: StudentRow[]; tableViews: TableView[] };
 
@@ -66,74 +66,6 @@ function FilterDialog({ tableId, columns, rows, filter, onApply, onClose }: {
 }
 
 /** Testo del filtro per la barra sopra la griglia. */
-function downloadCsv(name: string, content: string) {
-  const url = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8' }));
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `${name.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'tabella'}.csv`;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-const CSV_OPTIONS_KEY = 'gradient-csv-export';
-
-function savedCsvOptions(): CsvOptions {
-  try {
-    const saved = JSON.parse(localStorage.getItem(CSV_OPTIONS_KEY) ?? '{}') as Partial<CsvOptions>;
-    return {
-      delimiter: saved.delimiter === ';' || saved.delimiter === '\t' ? saved.delimiter : DEFAULT_CSV_OPTIONS.delimiter,
-      decimal: saved.decimal === ',' ? ',' : DEFAULT_CSV_OPTIONS.decimal,
-      grades: saved.grades === 'number' || saved.grades === 'split' ? saved.grades : DEFAULT_CSV_OPTIONS.grades,
-    };
-  } catch { return DEFAULT_CSV_OPTIONS; }
-}
-
-/* Opzioni dell'esportazione CSV della vista; le scelte si ricordano nel browser. */
-function ExportDialog({ fileName, columns, rows, selected, onClose }: {
-  fileName: string; columns: TableColumn[]; rows: StudentRow[]; selected: Set<string>; onClose: () => void;
-}) {
-  const [options, setOptions] = useState(savedCsvOptions);
-  const chosen = rows.filter(row => selected.has(row.id));
-  const [onlySelected, setOnlySelected] = useState(chosen.length > 0);
-  const modifiers = columns.some(column => column.kind === 'GRADE' && !column.computed && (column.grade?.modifiers.length ?? 0) > 0);
-  const set = (change: Partial<CsvOptions>) => setOptions(current => ({ ...current, ...change }));
-  function submit(event: FormEvent) {
-    event.preventDefault();
-    localStorage.setItem(CSV_OPTIONS_KEY, JSON.stringify(options));
-    downloadCsv(fileName, csvContent(columns, onlySelected ? chosen : rows, options));
-    onClose();
-  }
-  const count = (n: number) => n === 1 ? '1 studente' : `${n} studenti`;
-  return <Dialog title="Esporta CSV" onClose={onClose}>
-    <form onSubmit={submit}>
-      <p className="hint">Si esportano le colonne visibili della vista, nell'ordine mostrato, con i valori come nella griglia.</p>
-      {chosen.length > 0 && <label>Righe
-        <select value={onlySelected ? 'selected' : 'all'} onChange={event => setOnlySelected(event.target.value === 'selected')}>
-          <option value="selected">Soltanto le selezionate ({count(chosen.length)})</option>
-          <option value="all">Tutte quelle mostrate ({count(rows.length)})</option>
-        </select></label>}
-      <div className="field-row">
-        <label>Separatore di colonna
-          <select value={options.delimiter} onChange={event => set({ delimiter: event.target.value as CsvOptions['delimiter'] })}>
-            <option value=",">Virgola ( , )</option><option value=";">Punto e virgola ( ; )</option><option value={'\t'}>Tabulazione</option>
-          </select></label>
-        <label>Separatore decimale
-          <select value={options.decimal} onChange={event => set({ decimal: event.target.value as CsvOptions['decimal'] })}>
-            <option value=".">Punto (7.5)</option><option value=",">Virgola (7,5)</option>
-          </select></label>
-      </div>
-      {modifiers && <label>Voti con modificatore
-        <select value={options.grades} onChange={event => set({ grades: event.target.value as CsvOptions['grades'] })}>
-          <option value="text">Come nella griglia (27+, 30L)</option>
-          <option value="number">Numero: + e − valgono 1/3, la lode 0 (27+ → {options.decimal === '.' ? '27.33' : '27,33'})</option>
-          <option value="split">Voto e modificatore in due colonne (27 | +)</option>
-        </select></label>}
-      {options.delimiter === options.decimal && <p className="hint">I valori con la virgola decimale saranno racchiusi tra virgolette.</p>}
-      <div className="dialog-actions"><button type="button" className="secondary" onClick={onClose}>Annulla</button><button>Scarica</button></div>
-    </form>
-  </Dialog>;
-}
-
 function FilterText({ filter, columns }: { filter: Formula; columns: TableColumn[] }) {
   const { functions } = useFormulaFunctions();
   return <span className="filter-text">{functions.length ? formulaText(treeFromFormula(filter), functions, columns) : '…'}</span>;
@@ -312,7 +244,7 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
   const [loadError, setLoadError] = useState('');
   const [rowOrder, setRowOrder] = useState<string[]>([]);
   const [error, setError] = useState('');
-  const [dialog, setDialog] = useState<null | { type: 'add-column' } | { type: 'edit-column'; column: TableColumn } | { type: 'columns' } | { type: 'new-view' } | { type: 'rename-view' } | { type: 'csv' } | { type: 'fill' } | { type: 'filter' } | { type: 'export' } | { type: 'distribution' } | { type: 'shares' }>(null);
+  const [dialog, setDialog] = useState<null | { type: 'add-column' } | { type: 'edit-column'; column: TableColumn } | { type: 'columns' } | { type: 'new-view' } | { type: 'rename-view' } | { type: 'csv' } | { type: 'fill' } | { type: 'filter' } | { type: 'export-csv' } | { type: 'export-pdf' } | { type: 'copy' } | { type: 'distribution' } | { type: 'shares' }>(null);
   const [importing, setImporting] = useState(false);
   const [notice, setNotice] = useState('');
   const saveQueue = useRef<Promise<unknown>>(Promise.resolve());
@@ -578,6 +510,8 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
   if (!meta.meta) return <NotFound text="Tabella non trovata." />;
   const { course, table, shared } = meta.meta;
   const sort = view?.rowSort[0];
+  const exported = { fileName: `${table.date ? `${table.date}-` : ''}${table.name} - ${view?.name ?? ''}`,
+    columns: visibleColumns, rows: shownRows, selected, uncolored: view?.uncoloredColumns ?? [] };
   const writable = data?.tableColumns.some(column => column.access === 'WRITE' && column.kind !== 'MATRICOLA') ?? false;
 
   return <>
@@ -608,7 +542,11 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
         <Menu label="Tabella ▾" title="Comandi della tabella">{close => <>
           {!shared && <button type="button" role="menuitem" onClick={() => { close(); setNotice(''); setDialog({ type: 'csv' }); }}>Carica CSV…</button>}
           <button type="button" role="menuitem" disabled={!visibleColumns.length} title="Scarica le righe e le colonne visibili della vista, nell'ordine mostrato"
-            onClick={() => { close(); setDialog({ type: 'export' }); }}>Esporta CSV…</button>
+            onClick={() => { close(); setDialog({ type: 'export-csv' }); }}>Esporta CSV…</button>
+          <button type="button" role="menuitem" disabled={!visibleColumns.length} title="Scarica in PDF, da stampare, le righe e le colonne visibili della vista"
+            onClick={() => { close(); setDialog({ type: 'export-pdf' }); }}>Esporta PDF…</button>
+          <button type="button" role="menuitem" disabled={!visibleColumns.length} title="Copia le righe e le colonne visibili della vista, da incollare in email, documenti e chat"
+            onClick={() => { close(); setNotice(''); setDialog({ type: 'copy' }); }}>Copia…</button>
           {!shared && <button type="button" role="menuitem" title="Condividi la tabella, o alcune colonne, con chi non è docente del corso"
             onClick={() => { close(); setDialog({ type: 'shares' }); }}>Condivisioni…</button>}
           {shared
@@ -664,7 +602,10 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
     </>}
     {dialog?.type === 'distribution' && data && view && <DistributionDialog columns={orderedColumns} hidden={view.hiddenColumns}
       sortColumnId={view.rowSort[0]?.columnId ?? null} rows={shownRows} selected={selected} onClose={() => setDialog(null)} />}
-    {dialog?.type === 'export' && view && <ExportDialog fileName={`${table.date ? `${table.date}-` : ''}${table.name} - ${view.name}`} columns={visibleColumns} rows={shownRows} selected={selected} onClose={() => setDialog(null)} />}
+    {dialog?.type === 'export-csv' && view && <CsvDialog {...exported} onClose={() => setDialog(null)} />}
+    {dialog?.type === 'export-pdf' && view && <PdfDialog {...exported} tableId={tableId} title={table.name}
+      heading={`${course.name} · ${course.academicYear}`} details={tableDetails(table)} onClose={() => setDialog(null)} />}
+    {dialog?.type === 'copy' && view && <CopyDialog {...exported} onCopied={setNotice} onClose={() => setDialog(null)} />}
     {dialog?.type === 'add-column' && <ColumnDialog tableId={tableId} columns={data?.tableColumns ?? []} rows={orderedRows} onSaved={columnSaved} onClose={() => setDialog(null)} />}
     {dialog?.type === 'edit-column' && <ColumnDialog tableId={tableId} column={dialog.column} columns={data?.tableColumns ?? []} rows={orderedRows} onSaved={columnSaved} onClose={() => setDialog(null)} />}
     {dialog?.type === 'columns' && data && view && <ColumnsDialog columns={data.tableColumns} view={view} onChange={updateView} onClose={() => setDialog(null)} />}

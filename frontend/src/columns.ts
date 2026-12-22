@@ -60,7 +60,7 @@ const MODIFIER_VALUE: Record<string, number> = { '+': 1 / 3, '-': -1 / 3, L: 0 }
 const hasModifiers = (column: TableColumn) => column.kind === 'GRADE' && !column.computed && (column.grade?.modifiers.length ?? 0) > 0;
 
 /** Valori di una cella per l'esportazione: due per i voti con modificatore separato. */
-function exportValues(row: StudentRow, column: TableColumn, options: CsvOptions): string[] {
+export function exportValues(row: StudentRow, column: TableColumn, options: CsvOptions): string[] {
   switch (column.kind) {
     case 'DSA': return [row.dsa ? 'sì' : ''];
     case 'DIS': return [row.dis ? 'sì' : ''];

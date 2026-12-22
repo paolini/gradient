@@ -24,6 +24,7 @@ EXAM_TEMPLATE = Path(__file__).parent / "exam_template.typ"
 OPEN_TEMPLATE = Path(__file__).parent / "exam_open_a3.typ"
 ANSWERS_QR_TEMPLATE = Path(__file__).parent / "answers_qr.typ"
 SOLUTIONS_TEMPLATE = Path(__file__).parent / "exam_solutions.typ"
+TABLE_TEMPLATE = Path(__file__).parent / "table_view.typ"
 FILE_PATTERN = re.compile(r"(\w+)\.typ:(\d+):(\d+)")
 # Il processo occupa 50-90 MB: si chiude dopo un periodo di inattività e si ricrea quando serve.
 IDLE_SECONDS = 300
@@ -274,9 +275,9 @@ def _compile_document(data: str, template: str) -> tuple[str, object]:
     return "ok", pdf
 
 
-def render_document_pdf(data: str, template: Path) -> bytes:
+def render_document_pdf(data: str, template: Path, timeout: float | None = None) -> bytes:
     """PDF di un modello di Gradient che non include testi del docente (per esempio il QR delle risposte)."""
-    status, result = worker.run(_compile_document, data, str(template))
+    status, result = worker.run(_compile_document, data, str(template), timeout=timeout)
     if status == "error":
         raise TypstRenderError([TypstIssue(**issue) for issue in result])
     return result
