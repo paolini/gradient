@@ -2,8 +2,8 @@ import { useState } from 'react';
 import type { StudentRow, TableColumn } from './api';
 import { scaleColor, studentName } from './columns';
 import Dialog from './Dialog';
-import { distribution, hasDistribution, ranking, sumParts } from './distribution';
-import type { Bin, Part, Ranked } from './distribution';
+import { categories, distribution, isFlagLike, isNumeric, proposedColumn, ranking, sumParts } from './distribution';
+import type { Bin, Category, CategoryOrder, Part, Ranked } from './distribution';
 
 const WIDTH = 720;
 const HEIGHT = 300;
@@ -135,38 +135,15 @@ export function Histogram({ bins, column }: { bins: Bin[]; column: TableColumn }
   </svg>;
 }
 
-/**
- * Distribuzione di una colonna voto o numero sulle righe mostrate dalla vista, o soltanto sulle
- * selezionate. Proposta la colonna del primo criterio di ordinamento, se è un voto o un numero.
- */
-export default function DistributionDialog({ columns, hidden, sortColumnId, rows, selected, onClose }: {
-  columns: TableColumn[]; hidden: string[]; sortColumnId: string | null; rows: StudentRow[]; selected: Set<string>; onClose: () => void;
-}) {
-  const choices = columns.filter(hasDistribution);
-  const [columnId, setColumnId] = useState(() => choices.find(column => column.id === sortColumnId)?.id
-    ?? choices.find(column => !hidden.includes(column.id))?.id ?? choices[0]?.id ?? '');
-  const chosen = rows.filter(row => selected.has(row.id));
-  const [onlySelected, setOnlySelected] = useState(chosen.length > 0);
-  const column = choices.find(item => item.id === columnId);
-  const used = onlySelected ? chosen : rows;
-  const result = column ? distribution(column, used) : null;
-  const blank = result ? result.missing - result.states.reduce((sum, state) => sum + state.count, 0) : 0;
+/** Colonna voto o numero: istogramma o classifica, con il riepilogo. */
+function NumericDistribution({ column, columns, used }: { column: TableColumn; columns: TableColumn[]; used: StudentRow[] }) {
+  const result = distribution(column, used);
+  const blank = result.missing - result.states.reduce((sum, state) => sum + state.count, 0);
   const [view, setView] = useState<'histogram' | 'ranking'>('histogram');
-  const parts = column ? sumParts(column, columns) : null;
+  const parts = sumParts(column, columns);
   const stacked = parts && parts.filter(part => part.column).length <= MAX_PARTS ? parts : null;
-  return <Dialog title="Distribuzione" wide onClose={onClose} closeOnBackdrop>
-    <div className="field-row">
-      <label>Colonna
-        <select value={columnId} onChange={event => setColumnId(event.target.value)}>
-          {choices.map(item => <option key={item.id} value={item.id}>{item.name}{hidden.includes(item.id) ? ' (nascosta)' : ''}</option>)}
-        </select></label>
-      {chosen.length > 0 ? <label>Righe
-        <select value={onlySelected ? 'selected' : 'all'} onChange={event => setOnlySelected(event.target.value === 'selected')}>
-          <option value="selected">Soltanto le selezionate ({students(chosen.length)})</option>
-          <option value="all">Tutte quelle mostrate ({students(rows.length)})</option>
-        </select></label> : <span />}
-    </div>
-    {result && column && (result.count
+  return <>
+    {(result.count
       ? <>
         <div className="segmented" role="group" aria-label="Tipo di grafico">
           <button type="button" className={view === 'histogram' ? 'small' : 'secondary small'} aria-pressed={view === 'histogram'} onClick={() => setView('histogram')}>Istogramma</button>
@@ -194,6 +171,85 @@ export default function DistributionDialog({ columns, hidden, sortColumnId, rows
           ? ': 18− e 18+ stanno nel 18, le lodi hanno barre a parte; in media e mediana + e − valgono 1/3, la lode 0' : ''}.
           Le righe senza valore non sono contate come zero.</p>}
       </>
-      : <p className="hint">Nessun valore nella colonna «{column.name}» per {used.length === 1 ? 'la riga mostrata' : 'le righe mostrate'}.</p>)}
+      : <NoValues column={column} used={used} />)}
+  </>;
+}
+
+const CATEGORY = { row: 26, bar: 18, label: 210, right: 90, characters: 30 };
+
+/** Barre orizzontali, una per valore, con numero di studenti e percentuale sui valori presenti. */
+export function CategoryChart({ items, total, column }: { items: Category[]; total: number; column: TableColumn }) {
+  const height = items.length * CATEGORY.row + 8;
+  const top = Math.max(1, ...items.map(item => item.count));
+  const plotWidth = WIDTH - CATEGORY.label - CATEGORY.right;
+  return <svg className="histogram" viewBox={`0 0 ${WIDTH} ${height}`} role="img" aria-label={`Distribuzione di ${column.name}`}>
+    <line x1={CATEGORY.label} x2={CATEGORY.label} y1={0} y2={height} className="axis-line" />
+    {items.map((item, index) => {
+      const middle = 4 + (index + 0.5) * CATEGORY.row;
+      const width = plotWidth * item.count / top;
+      const short = item.label.length > CATEGORY.characters ? `${item.label.slice(0, CATEGORY.characters - 1)}…` : item.label;
+      const percent = total ? formatNumber(Math.round(1000 * item.count / total) / 10) : '0';
+      return <g key={item.label}>
+        <title>{`${item.label}: ${students(item.count)} (${percent}%)`}</title>
+        <text x={CATEGORY.label - 8} y={middle} dy="0.32em" textAnchor="end">{short}</text>
+        {item.count > 0 && <rect x={CATEGORY.label} y={middle - CATEGORY.bar / 2} width={width} height={CATEGORY.bar} fill={NEUTRAL} className="bar" />}
+        <text x={CATEGORY.label + width + 6} y={middle} dy="0.32em"><tspan className="bar-count">{item.count}</tspan> ({percent}%)</text>
+      </g>;
+    })}
+  </svg>;
+}
+
+/** Colonna non numerica: quante righe hanno ciascun valore. */
+function CategoryDistribution({ column, used }: { column: TableColumn; used: StudentRow[] }) {
+  const [order, setOrder] = useState<CategoryOrder>('count');
+  const flag = isFlagLike(column);
+  const result = categories(column, used, order);
+  if (!result.count) return <NoValues column={column} used={used} />;
+  return <>
+    {!flag && <div className="segmented" role="group" aria-label="Ordine dei valori">
+      <button type="button" className={order === 'count' ? 'small' : 'secondary small'} aria-pressed={order === 'count'} onClick={() => setOrder('count')}>Per frequenza</button>
+      <button type="button" className={order === 'label' ? 'small' : 'secondary small'} aria-pressed={order === 'label'} onClick={() => setOrder('label')}>In ordine alfabetico</button>
+    </div>}
+    <CategoryChart items={result.shown} total={result.count} column={column} />
+    <p className="distribution-summary">
+      <span><strong>{students(result.count)}</strong>{result.missing ? `, ${result.missing} senza valore` : ''}</span>
+      {!flag && <span>Valori distinti <strong>{result.distinct}</strong></span>}
+      {result.others.values > 0 && <span>Non mostrati <strong>{result.others.values}</strong> valori meno frequenti ({students(result.others.rows)})</span>}
+    </p>
+    <p className="hint">{flag ? '' : 'Maiuscole e minuscole non si distinguono. '}Le percentuali sono sulle righe con un valore{['DSA', 'DIS'].includes(column.kind) ? '; la cella vuota vale no' : ''}.</p>
+  </>;
+}
+
+function NoValues({ column, used }: { column: TableColumn; used: StudentRow[] }) {
+  return <p className="hint">Nessun valore nella colonna «{column.name}» per {used.length === 1 ? 'la riga mostrata' : 'le righe mostrate'}.</p>;
+}
+
+/**
+ * Distribuzione di una colonna, di qualsiasi tipo, sulle righe mostrate dalla vista o soltanto sulle
+ * selezionate.
+ */
+export default function DistributionDialog({ columns, hidden, sortColumnId, rows, selected, onClose }: {
+  columns: TableColumn[]; hidden: string[]; sortColumnId: string | null; rows: StudentRow[]; selected: Set<string>; onClose: () => void;
+}) {
+  const [columnId, setColumnId] = useState(() => proposedColumn(columns, hidden, sortColumnId)?.id ?? '');
+  const chosen = rows.filter(row => selected.has(row.id));
+  const [onlySelected, setOnlySelected] = useState(chosen.length > 0);
+  const column = columns.find(item => item.id === columnId);
+  const used = onlySelected ? chosen : rows;
+  return <Dialog title="Distribuzione" wide onClose={onClose} closeOnBackdrop>
+    <div className="field-row">
+      <label>Colonna
+        <select value={columnId} onChange={event => setColumnId(event.target.value)}>
+          {columns.map(item => <option key={item.id} value={item.id}>{item.name}{hidden.includes(item.id) ? ' (nascosta)' : ''}</option>)}
+        </select></label>
+      {chosen.length > 0 ? <label>Righe
+        <select value={onlySelected ? 'selected' : 'all'} onChange={event => setOnlySelected(event.target.value === 'selected')}>
+          <option value="selected">Soltanto le selezionate ({students(chosen.length)})</option>
+          <option value="all">Tutte quelle mostrate ({students(rows.length)})</option>
+        </select></label> : <span />}
+    </div>
+    {column && (isNumeric(column)
+      ? <NumericDistribution column={column} columns={columns} used={used} />
+      : <CategoryDistribution column={column} used={used} />)}
   </Dialog>;
 }

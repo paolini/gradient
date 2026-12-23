@@ -1,5 +1,5 @@
 import type { StudentRow, TableColumn } from './api';
-import { findCell, gradeState, isNumberKind } from './columns';
+import { findCell, gradeState, isBuiltin, isNumberKind } from './columns';
 
 /** Classe dell'istogramma: valori interi da low a high compresi, oppure lode di un voto base. */
 export type Bin = { label: string; low: number; high: number; lode: boolean; count: number };
@@ -31,8 +31,77 @@ const parse = (text: string | null | undefined) => text === null || text === und
 /** Arrotondamento all'intero, a metà per eccesso: 18- (17,67) e 18+ (18,33) vanno nel 18. */
 export const roundHalfUp = (value: number) => Math.floor(value + 0.5 + 1e-9);
 
-/** Colonne di cui si mostra la distribuzione. */
-export const hasDistribution = (column: TableColumn) => isNumberKind(column.kind);
+/** Colonne con valori numerici: istogramma per interi e classifica; le altre si contano per valore. */
+export const isNumeric = (column: TableColumn) => isNumberKind(column.kind);
+
+/** Colonna proposta: quella dell'ordinamento, se non è anagrafica, poi la prima visibile numerica, poi le altre. */
+export function proposedColumn(columns: TableColumn[], hidden: string[], sortColumnId: string | null): TableColumn | undefined {
+  const own = columns.filter(column => !isBuiltin(column));
+  const visible = own.filter(column => !hidden.includes(column.id));
+  return own.find(column => column.id === sortColumnId) ?? visible.find(isNumeric) ?? visible[0] ?? own.find(isNumeric) ?? own[0] ?? columns[0];
+}
+
+export type Category = { label: string; count: number };
+export type Categories = {
+  /** Valori mostrati, al massimo MAX_CATEGORIES, i più frequenti. */
+  shown: Category[];
+  /** Valori distinti e righe che non entrano nel grafico. */
+  others: { values: number; rows: number };
+  distinct: number;
+  count: number;
+  missing: number;
+};
+export type CategoryOrder = 'count' | 'label';
+const MAX_CATEGORIES = 40;
+
+const yesNo = (value: boolean | null | undefined) => value === null || value === undefined ? '' : value ? 'sì' : 'no';
+
+/** Valore di una colonna non numerica; vuoto se manca. In DSA e DIS la cella vuota significa no. */
+function categoryValue(row: StudentRow, column: TableColumn): string {
+  switch (column.kind) {
+    case 'MATRICOLA': return row.matricola ?? '';
+    case 'LAST_NAME': return row.lastName ?? '';
+    case 'FIRST_NAME': return row.firstName ?? '';
+    case 'EMAIL': return row.email ?? '';
+    case 'DSA': return yesNo(row.dsa ?? false);
+    case 'DIS': return yesNo(row.dis ?? false);
+    case 'FLAG': return yesNo(findCell(row, column)?.flag);
+    default: return findCell(row, column)?.text ?? '';
+  }
+}
+
+/**
+ * Righe per valore di una colonna non numerica. I testi si confrontano come in «Testo uguale», senza
+ * distinguere maiuscole e minuscole né spazi ai bordi; l'etichetta è la grafia più frequente. Sì e no
+ * restano sempre in quest'ordine, anche se uno dei due manca.
+ */
+export function categories(column: TableColumn, rows: StudentRow[], order: CategoryOrder): Categories {
+  const flag = isFlagLike(column);
+  const groups = new Map<string, Map<string, number>>(flag ? [['sì', new Map()], ['no', new Map()]] : []);
+  let missing = 0;
+  for (const row of rows) {
+    const text = categoryValue(row, column).trim();
+    if (!text) { missing += 1; continue; }
+    const key = text.toLowerCase();
+    const spellings = groups.get(key) ?? new Map<string, number>();
+    spellings.set(text, (spellings.get(text) ?? 0) + 1);
+    groups.set(key, spellings);
+  }
+  const all = [...groups].map(([key, spellings]) => ({
+    label: [...spellings].sort((a, b) => b[1] - a[1])[0]?.[0] ?? key,
+    count: [...spellings.values()].reduce((sum, value) => sum + value, 0),
+  }));
+  const byLabel = (a: Category, b: Category) => a.label.localeCompare(b.label, 'it', { numeric: true });
+  if (!flag) all.sort((a, b) => b.count - a.count || byLabel(a, b));
+  const shown = all.slice(0, MAX_CATEGORIES);
+  const rest = all.slice(MAX_CATEGORIES);
+  if (!flag && order === 'label') shown.sort(byLabel);
+  return { shown, others: { values: rest.length, rows: rest.reduce((sum, item) => sum + item.count, 0) },
+    distinct: all.filter(item => item.count).length, count: rows.length - missing, missing };
+}
+
+/** Colonne sì/no, con le barre in ordine fisso. */
+export const isFlagLike = (column: TableColumn) => ['FLAG', 'DSA', 'DIS'].includes(column.kind);
 
 /**
  * Distribuzione dei valori di una colonna voto o numero: una barra per ogni intero, con i valori
@@ -120,7 +189,7 @@ export function sumParts(column: TableColumn, columns: TableColumn[]): Part[] | 
     const node = formula.nodes[index];
     if (node?.column) {
       const part = byId.get(node.column);
-      if (!part || !hasDistribution(part)) return null;
+      if (!part || !isNumeric(part)) return null;
       parts.push({ column: part });
     } else if (node?.number !== null && node?.number !== undefined) {
       parts.push({ constant: Number(node.number.replace(',', '.')) });
