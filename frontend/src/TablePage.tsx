@@ -15,7 +15,7 @@ import { hasDistribution } from './distribution';
 import Grid from './Grid';
 import { stableRead, useLiveUpdates } from './live';
 import SharesDialog from './Shares';
-import SortBar, { SortMark } from './SortBar';
+import SortCriteria, { SortMark, sortText } from './SortCriteria';
 import { CopyDialog, CsvDialog, PdfDialog } from './ViewExport';
 
 type TableData = { tableColumns: TableColumn[]; studentRows: StudentRow[]; tableViews: TableView[] };
@@ -67,13 +67,7 @@ function FilterDialog({ tableId, columns, rows, filter, onApply, onClose }: {
   </Dialog>;
 }
 
-/** Testo del filtro per la barra sopra la griglia. */
-function FilterText({ filter, columns }: { filter: Formula; columns: TableColumn[] }) {
-  const { functions } = useFormulaFunctions();
-  return <span className="filter-text">{functions.length ? formulaText(treeFromFormula(filter), functions, columns) : '…'}</span>;
-}
-
-function Menu({ label, title, children }: { label: ReactNode; title: string; children: (close: () => void) => ReactNode }) {
+function Menu({ label, title, className = '', role = 'menu', children }: { label: ReactNode; title: string; className?: string; role?: 'menu' | 'dialog'; children: (close: () => void) => ReactNode }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -84,10 +78,26 @@ function Menu({ label, title, children }: { label: ReactNode; title: string; chi
     document.addEventListener('keydown', onKey);
     return () => { document.removeEventListener('pointerdown', onPointer); document.removeEventListener('keydown', onKey); };
   }, [open]);
-  return <div className="menu" ref={ref}>
-    <button type="button" className="menu-button" aria-haspopup="menu" aria-expanded={open} aria-label={title} title={title} onClick={() => setOpen(value => !value)}>{label}</button>
-    {open && <div className="menu-list" role="menu">{children(() => setOpen(false))}</div>}
+  return <div className={`menu ${className}`.trim()} ref={ref}>
+    <button type="button" className="menu-button" aria-haspopup={role} aria-expanded={open} aria-label={title} title={title} onClick={() => setOpen(value => !value)}>{label}</button>
+    {open && <div className="menu-list" role={role} aria-label={role === 'dialog' ? title : undefined}>{children(() => setOpen(false))}</div>}
   </div>;
+}
+
+/** Pulsante della vista con un filtro attivo: conteggio delle righe, formula e comandi del filtro nel menu. */
+function FilterMenu({ filter, columns, shown, total, canReapply, onEdit, onReapply, onRemove }: {
+  filter: Formula; columns: TableColumn[]; shown: number; total: number; canReapply: boolean; onEdit: () => void; onReapply: () => void; onRemove: () => void;
+}) {
+  const { functions } = useFormulaFunctions();
+  const formula = functions.length ? formulaText(treeFromFormula(filter), functions, columns) : '…';
+  return <Menu className="filter-menu" label={`Filtro: ${shown} di ${total} ▾`} title={`Filtro: ${formula} (${shown} di ${total} studenti)`}>{close => <>
+    <p className="filter-text">{formula}</p>
+    <hr className="menu-separator" />
+    <button type="button" role="menuitem" onClick={() => { close(); onEdit(); }}>Modifica filtro…</button>
+    <button type="button" role="menuitem" disabled={!canReapply} title="Ricalcola le righe che soddisfano il filtro dopo le modifiche"
+      onClick={() => { close(); onReapply(); }}>Riapplica</button>
+    <button type="button" role="menuitem" onClick={() => { close(); onRemove(); }}>Togli il filtro</button>
+  </>}</Menu>;
 }
 
 function NameDialog({ title, initial, action, onSubmit, onClose }: {
@@ -524,7 +534,7 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
     {error && <div role="alert" className="error">{error} <button type="button" onClick={() => setError('')}>Chiudi</button></div>}
     {!data || !view ? <p role="status">Caricamento…</p> : <>
       <div className="toolbar">
-        {/* Vista, colonne e filtro in un gruppo: colonne e filtro appartengono alla vista. */}
+        {/* Vista, colonne, filtro e ordinamento in un gruppo: appartengono tutti alla vista. */}
         <div className="button-group" role="group" aria-label="Vista">
         {/* Un solo menu per la vista: le viste da scegliere, poi i comandi per gestirle. */}
         <Menu label={<>Vista: <strong>{view.name}</strong> ▾</>} title="Scegli o gestisci le viste">{close => <>
@@ -537,9 +547,15 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
           <button type="button" role="menuitem" disabled={!view.id} onClick={() => { close(); void deleteView(); }}>Elimina vista</button>
         </>}</Menu>
         <button type="button" className="secondary" onClick={() => setDialog({ type: 'columns' })}>Colonne{view.hiddenColumns.length ? ` (${view.hiddenColumns.length} nascoste)` : ''}</button>
-        <button type="button" className="secondary" onClick={() => setDialog({ type: 'filter' })}>{view.filter ? 'Modifica filtro' : 'Filtro'}</button>
+        {view.filter
+          ? <FilterMenu filter={view.filter} columns={data.tableColumns} shown={shownRows.length} total={data.studentRows.length} canReapply={view.id !== null}
+              onEdit={() => setDialog({ type: 'filter' })} onReapply={() => { if (view.id) void selectView(view.id); }}
+              onRemove={() => updateView({ filter: null, matchingRows: null })} />
+          : <button type="button" className="secondary" onClick={() => setDialog({ type: 'filter' })}>Filtro</button>}
+        <Menu className="sort-menu" role="dialog" title={view.rowSort.length ? `Ordina per: ${sortText(view.rowSort, orderedColumns, true)}` : 'Ordina le righe'}
+          label={view.rowSort.length ? <><span className="sort-names">Ordina: {sortText(view.rowSort, orderedColumns)}</span> ▾</> : 'Ordina ▾'}>
+          {() => <SortCriteria sort={view.rowSort} columns={orderedColumns} onChange={rowSort => updateView({ rowSort })} />}</Menu>
         </div>
-        <SortBar sort={view.rowSort} columns={orderedColumns} onChange={rowSort => updateView({ rowSort })} />
         <span className="spacer" />
         <button type="button" className="secondary" disabled={!data.tableColumns.some(hasDistribution)} title="Grafico della distribuzione di una colonna voto o numero sulle righe mostrate"
           onClick={() => setDialog({ type: 'distribution' })}>Distribuzione…</button>
@@ -563,14 +579,6 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
           onClick={() => { setAdding(value => !value); if (!adding) setTimeout(() => document.querySelector<HTMLInputElement>('[data-new-student]')?.focus()); }}>+ Studente</button>}
         {!shared && <button type="button" onClick={() => setDialog({ type: 'add-column' })}>+ Colonna</button>}
       </div>
-      {view.filter && <div className="filter-bar" role="region" aria-label="Filtro delle righe">
-        <span><span className="muted">Filtro:</span> <FilterText filter={view.filter} columns={data.tableColumns} /></span>
-        <strong>{shownRows.length} di {data.studentRows.length} studenti</strong>
-        <span className="spacer" />
-        <button type="button" className="secondary small" disabled={!view.id} title="Ricalcola le righe che soddisfano il filtro dopo le modifiche"
-          onClick={() => { if (view.id) void selectView(view.id); }}>Riapplica</button>
-        <button type="button" className="icon-button" aria-label="Togli il filtro" title="Togli il filtro" onClick={() => updateView({ filter: null, matchingRows: null })}>✕</button>
-      </div>}
       {selected.size > 0 && <div className="selection-bar" role="region" aria-label="Righe selezionate">
         <strong>{selected.size === 1 ? '1 studente selezionato' : `${selected.size} studenti selezionati`}</strong>
         <button type="button" className="secondary small" onClick={() => setSelected(new Set())}>Deseleziona</button>
