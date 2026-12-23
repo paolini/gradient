@@ -15,6 +15,7 @@ import { hasDistribution } from './distribution';
 import Grid from './Grid';
 import { stableRead, useLiveUpdates } from './live';
 import SharesDialog from './Shares';
+import SortBar, { SortMark } from './SortBar';
 import { CopyDialog, CsvDialog, PdfDialog } from './ViewExport';
 
 type TableData = { tableColumns: TableColumn[]; studentRows: StudentRow[]; tableViews: TableView[] };
@@ -30,7 +31,8 @@ function mergeLive(current: TableData, fresh: Pick<TableData, 'tableColumns' | '
     tableViews: current.tableViews.map(view => {
       const order = view.columnOrder.filter(id => known.has(id));
       const present = new Set(order);
-      return { ...view, columnOrder: [...order, ...ids.filter(id => !present.has(id))], hiddenColumns: view.hiddenColumns.filter(id => known.has(id)) };
+      return { ...view, columnOrder: [...order, ...ids.filter(id => !present.has(id))], hiddenColumns: view.hiddenColumns.filter(id => known.has(id)),
+        uncoloredColumns: view.uncoloredColumns.filter(id => known.has(id)), rowSort: view.rowSort.filter(item => known.has(item.columnId)) };
     }),
   };
 }
@@ -386,10 +388,12 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
     } catch (failure) { setError(message(failure, 'Impossibile eliminare la vista.')); }
   }
 
+  /** Clic sull'intestazione: inverte il primo criterio, conservando gli altri, oppure ordina soltanto per la colonna. */
   function sortBy(column: TableColumn) {
-    const first = view?.rowSort[0];
-    const descending = first?.columnId === column.id && !first.descending;
-    const sort: RowSort[] = [{ columnId: column.id, descending }];
+    if (!view) return;
+    const [first, ...rest] = view.rowSort;
+    const sort: RowSort[] = first?.columnId === column.id
+      ? [{ ...first, descending: !first.descending }, ...rest] : [{ columnId: column.id, descending: false }];
     updateView({ rowSort: sort });
   }
 
@@ -509,7 +513,6 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
   if (meta.loading) return <p role="status">Caricamento…</p>;
   if (!meta.meta) return <NotFound text="Tabella non trovata." />;
   const { course, table, shared } = meta.meta;
-  const sort = view?.rowSort[0];
   const exported = { fileName: `${table.date ? `${table.date}-` : ''}${table.name} - ${view?.name ?? ''}`,
     columns: visibleColumns, rows: shownRows, selected, uncolored: view?.uncoloredColumns ?? [] };
   const writable = data?.tableColumns.some(column => column.access === 'WRITE' && column.kind !== 'MATRICOLA') ?? false;
@@ -536,6 +539,7 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
         <button type="button" className="secondary" onClick={() => setDialog({ type: 'columns' })}>Colonne{view.hiddenColumns.length ? ` (${view.hiddenColumns.length} nascoste)` : ''}</button>
         <button type="button" className="secondary" onClick={() => setDialog({ type: 'filter' })}>{view.filter ? 'Modifica filtro' : 'Filtro'}</button>
         </div>
+        <SortBar sort={view.rowSort} columns={orderedColumns} onChange={rowSort => updateView({ rowSort })} />
         <span className="spacer" />
         <button type="button" className="secondary" disabled={!data.tableColumns.some(hasDistribution)} title="Grafico della distribuzione di una colonna voto o numero sulle righe mostrate"
           onClick={() => setDialog({ type: 'distribution' })}>Distribuzione…</button>
@@ -576,9 +580,11 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
       </div>}
       {visibleColumns.length
         ? <Grid columns={visibleColumns} rows={shownRows} onCommit={commitCell} selected={selected} onSelect={setSelected} uncolored={view.uncoloredColumns}
-            header={(column, label) => <div className="column-header">
+            header={(column, label) => {
+              const position = view.rowSort.findIndex(item => item.columnId === column.id);
+              return <div className="column-header">
               <button type="button" className="sort-button" onClick={() => sortBy(column)} title={`Ordina per «${column.name}»`}>
-                {label}{sort?.columnId === column.id ? (sort.descending ? ' ▼' : ' ▲') : ''}
+                {label}{position >= 0 && <SortMark descending={view.rowSort[position].descending} position={view.rowSort.length > 1 ? position + 1 : undefined} />}
               </button>
               <Menu label="⋮" title={`Opzioni della colonna ${column.name}`}>{close => <>
                 {!shared && <button type="button" role="menuitem" onClick={() => { close(); setDialog({ type: 'edit-column', column }); }}>{isNumberKind(column.kind) || isTextKind(column.kind) || column.formula ? 'Rinomina e configura…' : 'Rinomina…'}</button>}
@@ -590,7 +596,8 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
                   {view.uncoloredColumns.includes(column.id) ? 'Mostra i colori' : 'Nascondi i colori'}</button>}
                 {!shared && !isBuiltin(column) && <button type="button" role="menuitem" className="danger" onClick={() => { close(); void deleteColumn(column); }}>Elimina colonna…</button>}
               </>}</Menu>
-            </div>}
+            </div>;
+            }}
             footer={shared || !adding ? undefined : column => <NewStudentField column={column} draft={draft} onChange={setDraft} />} />
         : <div className="empty-state"><p>Tutte le colonne sono nascoste in questa vista.</p><button type="button" onClick={() => setDialog({ type: 'columns' })}>Mostra colonne</button></div>}
       {!shared && adding && <NewStudent tableId={tableId} draft={draft} onDraft={setDraft} onClose={() => { setAdding(false); setDraft(EMPTY_DRAFT); }} onAdded={row => {

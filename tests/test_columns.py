@@ -496,6 +496,11 @@ def test_personal_views(users):
     assert all(view["columnOrder"][-1] == note for view in gql(client, VIEWS, id=table_id)["tableViews"])
     assert [column["id"] for column in columns(client, table_id)] == ids + [note]
 
+    # Più criteri di ordinamento, conservati in ordine e senza colonne ripetute.
+    criteria = [{"columnId": note, "descending": True}, {"columnId": ids[1], "descending": False}]
+    assert save_view(client, table_id, "Solo nomi", ids, view_id=second["id"], hidden=ids[3:], sort=criteria)["view"]["rowSort"] == criteria
+    assert save_view(client, table_id, "Errata", ids, sort=[criteria[0], criteria[0]])["errors"][0]["field"] == "rowSort"
+
     unknown = save_view(client, table_id, "Errata", [str(uuid4())])
     assert unknown["errors"][0]["code"] == "NOT_FOUND"
 
