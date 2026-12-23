@@ -102,9 +102,7 @@ div.notice[role="status"] button { margin-left: 12px; padding: 5px 10px; }
 
 /* Pagina della tabella */
 .toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
-.toolbar .spacer, .selection-bar .spacer, .filter-bar .spacer, .dialog-actions .spacer { flex: 1; }
-.filter-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; padding: 8px 12px; background: #f6f1e4; border: 1px solid #d8c89c; border-radius: 10px; font-size: 14px; }
-.filter-text { font-family: inherit; }
+.toolbar .spacer, .selection-bar .spacer, .dialog-actions .spacer { flex: 1; }
 .selection-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; padding: 8px 12px; background: #eef4f2; border: 1px solid #b8c8c2; border-radius: 10px; font-size: 14px; }
 label.inline { flex-direction: row; align-items: center; gap: 8px; margin: 0; }
 label.inline select { width: auto; padding: 8px 10px; }
@@ -154,7 +152,7 @@ body.wide .app > .grid-scroll { flex: 0 1 auto; min-height: 120px; max-height: n
 .column-header:hover .sort-button { background: #e9efed; }
 .column-header .menu { position: absolute; top: 50%; right: 2px; transform: translateY(-50%); }
 .column-header .menu-button { opacity: 0; background: #e9efed; border: 0; padding: 6px 8px; color: #536770; font-size: 16px; font-weight: 700; line-height: 1; }
-.column-header:hover .menu-button, .column-header:focus-within .menu-button, .column-header .menu-button[aria-expanded="true"] { opacity: 1; }
+.column-header:hover .menu-button, .column-header:has(:focus-visible) .menu-button, .column-header .menu-button[aria-expanded="true"] { opacity: 1; }
 .column-header .menu-button:hover, .column-header .menu-button[aria-expanded="true"] { background: #dae4e0; }
 @media (hover: none) { .column-header .menu { position: static; transform: none; } .column-header .menu-button { opacity: 1; background: transparent; } }
 .column-header .menu-list { left: auto; right: 0; }
@@ -479,7 +477,7 @@ td.token-actions { text-align: right; }
 .column-list li.drop-before { box-shadow: inset 0 3px 0 #21634f; }
 .column-list li.drop-after { box-shadow: inset 0 -3px 0 #21634f; }
 /* Pulsanti attaccati in un gruppo (vista, colonne e filtro della vista) */
-.button-group { display: inline-flex; align-items: stretch; }
+.button-group { display: inline-flex; align-items: stretch; flex-wrap: wrap; }
 .button-group > .menu > .menu-button, .button-group > button { border-radius: 0; margin-left: -1px; }
 .button-group > :first-child > .menu-button, .button-group > button:first-child { border-radius: 6px 0 0 6px; margin-left: 0; }
 .button-group > button:last-child { border-radius: 0 6px 6px 0; }
@@ -490,12 +488,21 @@ td.token-actions { text-align: right; }
 /* La barra degli strumenti sta sopra l'intestazione fissa della griglia (z-index 2): i suoi menu non ci passano sotto. */
 .toolbar { position: relative; z-index: 3; }
 
-/* Ordinamento delle righe: criteri della vista nella barra e triangoli nelle intestazioni. */
-.sort-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 14px; }
-.sort-segment { display: inline-flex; align-items: center; gap: 4px; }
-.sort-bar select { width: auto; max-width: 180px; padding: 8px; field-sizing: content; text-overflow: ellipsis; }
+/* Ordinamento delle righe: criteri nel menu «Ordina» e trapezi nelle intestazioni. */
+.sort-names { display: inline-block; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.sort-criteria { display: grid; gap: 6px; width: 290px; max-width: 80vw; padding: 6px; font-size: 14px; }
+.sort-segment { display: grid; grid-template-columns: 76px 1fr 28px; align-items: center; gap: 6px; }
+.sort-criteria select { padding: 8px; text-overflow: ellipsis; }
 .toolbar .sort-direction { padding: 10px 6px; background: transparent; color: #21634f; line-height: 1; }
 .toolbar .sort-direction:hover { background: #e9efed; }
 .sort-mark { fill: currentColor; vertical-align: middle; }
-.sort-mark text { fill: white; font-size: 10px; font-weight: 700; }
+.sort-mark text { fill: white; font-size: 11px; font-weight: 700; }
 .sort-button .sort-mark { margin-left: 5px; color: #21634f; }
+/* Nelle colonne ordinate si riserva lo spazio dei tre puntini, che altrimenti al passaggio del mouse coprono il segno. */
+@media (hover: hover) { .sort-button:has(.sort-mark) { padding-right: 30px; } }
+
+/* Con un filtro attivo il pulsante è giallo: alcune righe sono nascoste. */
+.button-group > .menu:last-child > .menu-button { border-radius: 0 6px 6px 0; }
+.button-group > .filter-menu > .menu-button { background: #f6f1e4; border-color: #d8c89c; }
+.button-group > .filter-menu > .menu-button:hover { background: #efe6cf; }
+.filter-text { margin: 0; padding: 8px 10px; width: max-content; min-width: 100%; max-width: min(420px, 70vw); font-size: 14px; overflow-wrap: anywhere; }
