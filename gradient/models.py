@@ -162,13 +162,12 @@ class Cell(Base):
 
 
 class TableView(Base):
-    """Vista personale con nome: ordine e visibilità delle colonne, ordinamento e filtro delle righe,
-    colonne voto senza colori."""
+    """Vista con nome della tabella, comune a tutti i docenti del corso: ordine e visibilità delle colonne,
+    ordinamento e filtro delle righe, colonne voto senza colori."""
     __tablename__ = "table_views"
-    __table_args__ = (UniqueConstraint("user_id", "table_id", "name"),)
+    __table_args__ = (UniqueConstraint("table_id", "name"),)
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
-    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     table_id: Mapped[str] = mapped_column(ForeignKey("course_tables.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(100))
     column_order: Mapped[list] = mapped_column(JSON)
@@ -178,8 +177,6 @@ class TableView(Base):
     uncolored_columns: Mapped[list | None] = mapped_column(JSON, nullable=True)
     # Filtro delle righe: formula sì/no (vedi gradient/formulas.py); None senza filtro.
     row_filter: Mapped[dict | None] = mapped_column(JSON, nullable=True)
-    # Si riapre la vista usata più di recente.
-    last_used: Mapped[datetime] = mapped_column(DateTime().with_variant(DATETIME(fsp=6), "mysql", "mariadb"))
 
 
 class TableShare(Base):

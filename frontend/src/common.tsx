@@ -6,6 +6,8 @@ import type { Course, CourseTable } from './api';
 export const courseHref = (courseId: string) => `#/corsi/${encodeURIComponent(courseId)}`;
 export const examHref = (courseId: string, examId: string) => `${courseHref(courseId)}/compiti/${encodeURIComponent(examId)}`;
 export const scanHref = (courseId: string, examId: string, scanId: string) => `${examHref(courseId, examId)}/scansioni/${encodeURIComponent(scanId)}`;
+/** Vista con nome aperta, in fondo all'indirizzo della tabella. */
+export const viewSegment = (viewId: string) => `/vista/${encodeURIComponent(viewId)}`;
 export const tableHref = (courseId: string, tableId: string) => `${courseHref(courseId)}/tabelle/${encodeURIComponent(tableId)}`;
 /** Tabella condivisa con l'utente, che non è docente del corso. */
 export const sharedTableHref = (tableId: string) => `#/condivise/${encodeURIComponent(tableId)}`;

@@ -40,7 +40,6 @@ from gradient.exams import CHOICE, FIRST_CODE, LETTERS, MAX_CODES_PER_EXAM, OPEN
 DEFAULT_SORT = [{"column": "last_name", "descending": False}, {"column": "first_name", "descending": False}]
 
 
-DEFAULT_VIEW_NAME = "Predefinita"
 MAX_VARIANTS = 20
 MIN_OPTIONS, MAX_OPTIONS = 2, 10
 MAX_TYPST_TEXT = 20000
@@ -204,12 +203,11 @@ class ScanJob:
 
 @dataclass
 class View:
-    id: str | None  # None per la vista predefinita non ancora salvata
+    id: str | None  # None per la vista predefinita, mai memorizzata e senza nome
     name: str
     column_order: list[str]
     hidden_columns: list[str]
     row_sort: list[dict]
-    active: bool
     uncolored_columns: list[str] = field(default_factory=list)
     row_filter: dict | None = None  # formula sì/no: si mostrano le righe in cui dà sì
     matching_rows: list[str] | None = None  # righe che soddisfano il filtro, calcolate alla lettura
@@ -450,8 +448,8 @@ class Store:
             await self.require_exam(session, exam_id)
 
     async def table_access(self, session, table_id: str, field: str) -> TableAccess:
-        """Accesso alla tabella per le sole operazioni aperte alle condivisioni (lettura, viste
-        personali, scrittura delle celle). Tutte le altre restano riservate ai docenti tramite require."""
+        """Accesso alla tabella per le sole operazioni aperte alle condivisioni (lettura,
+        filtro delle righe, scrittura delle celle). Tutte le altre restano riservate ai docenti tramite require."""
         table = await session.get(CourseTable, table_id)
         if table is None or not self.user_id:
             raise InputError(field, "Elemento non trovato.", "NOT_FOUND")
@@ -1028,7 +1026,7 @@ class Store:
         await self.delete_all(session, await session.scalars(select(Cell).join(StudentRow, Cell.row_id == StudentRow.id).where(StudentRow.table_id == table_id)))
         await self.delete_all(session, rows)
         await self.delete_all(session, await session.scalars(select(TableColumn).where(TableColumn.table_id == table_id)))
-        # Le viste sono preferenze personali e non entrano nello storico.
+        # Le viste non contengono dati e non entrano nello storico.
         await session.execute(delete(TableView).where(TableView.table_id == table_id))
         await session.delete(table)
 
@@ -1167,15 +1165,29 @@ class Store:
             for key, item in values.items():
                 setattr(cell, key, item)
 
-    # Viste personali
+    # Viste
 
     async def views(self, table_id: str) -> list[View]:
-        """Viste dell'utente; senza viste salvate ne restituisce una predefinita non memorizzata."""
+        """La vista predefinita, non memorizzata, seguita per i docenti dalle viste salvate della tabella.
+        Chi riceve una condivisione usa soltanto la predefinita."""
         table_id = identifier(table_id, "tableId")
         async with self.sessions() as session:
             access = await self.table_access(session, table_id, "tableId")
-            saved = await self.saved_views(session, table_id)
-            return await self.with_matches(session, table_id, access.columns, self.effective_views(access.visible(), saved))
+            saved = await self.saved_views(session, table_id) if access.teacher else []
+            return await self.all_views(session, table_id, access, saved)
+
+    async def all_views(self, session, table_id: str, access: TableAccess, saved: list[TableView]) -> list[View]:
+        columns = access.visible()
+        return await self.with_matches(session, table_id, access.columns, [self.effective_view(columns, view) for view in (None, *saved)])
+
+    async def filter_rows(self, table_id: str, row_filter: dict) -> list[str]:
+        """Righe che soddisfano un filtro non salvato; il filtro usa soltanto le colonne che l'utente vede."""
+        table_id = identifier(table_id, "tableId")
+        async with self.sessions() as session:
+            access = await self.table_access(session, table_id, "tableId")
+            tree = self.checked_formula(row_filter, None, access.visible(), formulas.BOOLEAN)
+            rows, cells = await self.table_rows(session, table_id)
+            return [row.id for row in rows if formulas.matches(tree, access.columns, cells.get(row.id, []), row)]
 
     async def with_matches(self, session, table_id: str, columns: list[TableColumn], views: list[View]) -> list[View]:
         """Calcola sul server le righe che soddisfano il filtro di ogni vista. columns sono tutte le
@@ -1187,19 +1199,12 @@ class Store:
                     view.matching_rows = [row.id for row in rows if formulas.matches(view.row_filter, columns, cells.get(row.id, []), row)]
         return views
 
-    async def saved_views(self, session, table_id: str) -> list[TableView]:
-        if not self.user_id:
-            return []
-        return list(await session.scalars(select(TableView).where(TableView.user_id == self.user_id, TableView.table_id == table_id).order_by(TableView.name, TableView.id)))
-
-    def effective_views(self, columns: list[TableColumn], saved: list[TableView]) -> list[View]:
-        if not saved:
-            return [self.effective_view(columns, None, True)]
-        latest = max(saved, key=lambda view: (view.last_used, view.id))
-        return [self.effective_view(columns, view, view is latest) for view in saved]
+    @staticmethod
+    async def saved_views(session, table_id: str) -> list[TableView]:
+        return list(await session.scalars(select(TableView).where(TableView.table_id == table_id).order_by(TableView.name, TableView.id)))
 
     @staticmethod
-    def effective_view(columns: list[TableColumn], saved: TableView | None, active: bool) -> View:
+    def effective_view(columns: list[TableColumn], saved: TableView | None) -> View:
         """Unisce la vista salvata con le colonne attuali: le nuove colonne vanno in fondo."""
         ids = [column.id for column in columns]
         known = set(ids)
@@ -1219,14 +1224,12 @@ class Store:
                 row_filter = formulas.validate(saved.row_filter, None, columns, formulas.BOOLEAN)
             except FormulaError:
                 row_filter = None
-        return View(saved.id if saved else None, saved.name if saved else DEFAULT_VIEW_NAME, order, hidden, sort, active, uncolored, row_filter)
+        return View(saved.id if saved else None, saved.name if saved else "", order, hidden, sort, uncolored, row_filter)
 
     async def save_view(self, table_id: str, view_id: str | None, name: str, column_order: list[str], hidden_columns: list[str], row_sort: list[dict],
                         uncolored_columns: list[str] | None = None, row_filter: dict | None = None) -> View:
-        """Crea (view_id assente) o aggiorna una vista e la rende quella in uso."""
+        """Crea (view_id assente) o sostituisce una vista della tabella; soltanto per i docenti."""
         table_id = identifier(table_id, "tableId")
-        if not self.user_id:
-            raise InputError("tableId", "Le viste personali richiedono un utente autenticato.")
         name = text(name, "name", 100)
         column_order = [identifier(item, "columnOrder") for item in column_order]
         hidden_columns = [identifier(item, "hiddenColumns") for item in hidden_columns]
@@ -1234,8 +1237,8 @@ class Store:
         row_sort = [{"column": identifier(item["column"], "rowSort"), "descending": bool(item["descending"])} for item in row_sort]
         try:
             async with self.sessions.begin() as session:
-                access = await self.table_access(session, table_id, "tableId")
-                columns = access.visible()
+                await self.require(session, CourseTable, table_id, "tableId")
+                columns = await self.load_columns(session, table_id)
                 known = {column.id for column in columns}
                 if set(column_order) - known or set(hidden_columns) - known or set(uncolored_columns) - known or {item["column"] for item in row_sort} - known:
                     raise InputError("columnOrder", "La vista contiene colonne che non appartengono alla tabella.", "NOT_FOUND")
@@ -1244,42 +1247,39 @@ class Store:
                 if len({item["column"] for item in row_sort}) != len(row_sort):
                     raise InputError("rowSort", "Colonne ripetute nei criteri di ordinamento.")
                 if view_id is None:
-                    view = TableView(id=new_id(), user_id=self.user_id, table_id=table_id)
+                    view = TableView(id=new_id(), table_id=table_id)
                     session.add(view)
                 else:
-                    view, _ = await self.require_view(session, view_id, table_id)
+                    view = await self.require_view(session, view_id)
+                    if view.table_id != table_id:
+                        raise InputError("viewId", "Vista non trovata.", "NOT_FOUND")
                 view.name, view.column_order, view.hidden_columns, view.row_sort = name, column_order, sorted(set(hidden_columns)), row_sort
                 view.uncolored_columns = sorted(set(uncolored_columns))
                 view.row_filter = None if row_filter is None else self.checked_formula(row_filter, None, columns, formulas.BOOLEAN)
-                view.last_used = now()
                 await session.flush()
-                [result] = await self.with_matches(session, table_id, access.columns, [self.effective_view(columns, view, True)])
+                [result] = await self.with_matches(session, table_id, columns, [self.effective_view(columns, view)])
                 return result
         except IntegrityError as error:
             if duplicate_key(error):
                 raise InputError("name", "Esiste già una vista con questo nome.", "DUPLICATE_NAME") from None
             raise
 
-    async def require_view(self, session, view_id: str, table_id: str | None = None) -> tuple[TableView, TableAccess]:
+    async def require_view(self, session, view_id: str) -> TableView:
         view = await session.get(TableView, identifier(view_id, "viewId"))
-        if view is None or view.user_id != self.user_id or (table_id and view.table_id != table_id):
+        if view is None:
             raise InputError("viewId", "Vista non trovata.", "NOT_FOUND")
-        return view, await self.table_access(session, view.table_id, "viewId")
-
-    async def select_view(self, view_id: str) -> View:
-        async with self.sessions.begin() as session:
-            view, access = await self.require_view(session, view_id)
-            view.last_used = now()
-            [result] = await self.with_matches(session, view.table_id, access.columns, [self.effective_view(access.visible(), view, True)])
-            return result
+        await self.require(session, CourseTable, view.table_id, "viewId")
+        return view
 
     async def delete_view(self, view_id: str) -> list[View]:
+        """Elimina la vista per tutti i docenti e restituisce quelle rimaste."""
         async with self.sessions.begin() as session:
-            view, access = await self.require_view(session, view_id)
+            view = await self.require_view(session, view_id)
             table_id = view.table_id
             await session.delete(view)
             await session.flush()
-            return await self.with_matches(session, table_id, access.columns, self.effective_views(access.visible(), await self.saved_views(session, table_id)))
+            access = await self.table_access(session, table_id, "viewId")
+            return await self.all_views(session, table_id, access, await self.saved_views(session, table_id))
 
     # Condivisione delle tabelle
 
@@ -1356,23 +1356,11 @@ class Store:
             return await self.share_data(session, share)
 
     async def delete_table_share(self, share_id: str) -> TableShare:
-        """Elimina la condivisione con utenti e inviti; chi non ha più accesso alla tabella perde le sue viste."""
+        """Elimina la condivisione con utenti e inviti."""
         async with self.sessions.begin() as session:
             share = await self.require_share(session, share_id)
-            users = list(await session.scalars(select(TableShareMember.user_id).where(TableShareMember.share_id == share.id)))
             await session.delete(share)
-            await self.drop_orphan_views(session, share.table_id, users)
         return share
-
-    async def drop_orphan_views(self, session, table_id: str, user_ids: list[str]):
-        """Elimina le viste della tabella degli utenti che non vi accedono più."""
-        await session.flush()
-        table = await session.get(CourseTable, table_id)
-        for user_id in user_ids:
-            shared = await session.scalar(select(func.count()).select_from(TableShareMember).join(TableShare, TableShare.id == TableShareMember.share_id)
-                                          .where(TableShare.table_id == table_id, TableShareMember.user_id == user_id))
-            if not shared and await session.get(CourseTeacher, (table.course_id, user_id)) is None:
-                await session.execute(delete(TableView).where(TableView.table_id == table_id, TableView.user_id == user_id))
 
     async def create_share_invitation(self, share_id: str) -> tuple[TableShareInvitation, str]:
         async with self.sessions.begin() as session:
@@ -1395,7 +1383,7 @@ class Store:
             if member is None:
                 raise InputError("userId", "L'utente non fa parte della condivisione.", "NOT_FOUND")
             await session.delete(member)
-            await self.drop_orphan_views(session, share.table_id, [member.user_id])
+            await session.flush()
             return await self.share_data(session, share)
 
     async def shared_tables(self) -> list[tuple[CourseTable, Course]]:
@@ -1435,7 +1423,7 @@ class Store:
         return table, course
 
     async def leave_shared_table(self, table_id: str) -> tuple[CourseTable, Course]:
-        """L'utente esce da tutte le condivisioni della tabella e ne perde le viste."""
+        """L'utente esce da tutte le condivisioni della tabella."""
         table_id = identifier(table_id, "tableId")
         self.require_user()
         async with self.sessions.begin() as session:
@@ -1445,7 +1433,6 @@ class Store:
                 raise InputError("tableId", "Elemento non trovato.", "NOT_FOUND")
             for member in members:
                 await session.delete(member)
-            await self.drop_orphan_views(session, table_id, [self.user_id])
             table = await session.get(CourseTable, table_id)
             return table, await session.get(Course, table.course_id)
 

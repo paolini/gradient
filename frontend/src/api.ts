@@ -32,7 +32,7 @@ export type ExerciseSummary = { id: string; title: string; kind: ExerciseKind; p
 export type TypstIssue = { field: string; message: string; line: number | null; column: number | null };
 export type TypstPreview = { pages: string[]; errors: TypstIssue[] };
 export type TableView = {
-  id: string | null; name: string; active: boolean; columnOrder: string[]; hiddenColumns: string[]; uncoloredColumns: string[]; rowSort: RowSort[];
+  id: string | null; name: string; columnOrder: string[]; hiddenColumns: string[]; uncoloredColumns: string[]; rowSort: RowSort[];
   filter: Formula | null; matchingRows: string[] | null;
 };
 export type CsvMapping = { matricola: number | null; lastName: number | null; firstName: number | null; email: number | null; dsa: number | null; dis: number | null };
@@ -109,7 +109,7 @@ const ROW = 'id tableId matricola firstName lastName email dsa dis cells { colum
 const COLUMN = 'id tableId kind name grade { maximum allowAboveMaximum allowNegative passThreshold modifiers states { word abbreviation } } formula { root nodes { column number boolean text function args } } computed access';
 const SHARE = 'id tableId name readColumns writeColumns members { userId name email since } invitations { id createdAt expiresAt createdBy }';
 const SHARED_TABLE = 'table { id courseId name date location } course { id name academicYear degreeProgram }';
-const VIEW = 'id name active columnOrder hiddenColumns uncoloredColumns rowSort { columnId descending } filter { root nodes { column number boolean text function args } } matchingRows';
+const VIEW = 'id name columnOrder hiddenColumns uncoloredColumns rowSort { columnId descending } filter { root nodes { column number boolean text function args } } matchingRows';
 const API_TOKEN = 'id name readOnly createdAt expiresAt lastUsedAt';
 const SCAN = 'id examId filename status tableId pagesTotal pagesDone error createdAt sheetCount reviewCount errorCount';
 const SCAN_SHEET = 'id scanId page code status answersToReview studentToConfirm readAnswers reviewedAnswers answers key score lastName firstName matricola personal warnings error questions { status levels suggestion } student { rowId matricola lastName firstName } studentMatch matchMargin handwriting { lastName firstName matricola } newStudent { matricola lastName firstName } studentUpdate { matricola lastName firstName } submissionId linkIssue linkChoices { submissionId student hasData page }';
@@ -120,7 +120,7 @@ const EXAM = 'id courseId title pointsCorrect pointsWrong pointsBlank header dat
 export const operations = {
   courses: 'query Courses { courses { id name academicYear degreeProgram } }',
   tables: 'query Tables($courseId: ID!) { courseTables(courseId: $courseId) { id courseId name date location } }',
-  tableLive: `query TableLive($tableId: ID!) { tableColumns(tableId: $tableId) { ${COLUMN} } studentRows(tableId: $tableId) { ${ROW} } }`,
+  tableLive: `query TableLive($tableId: ID!) { tableColumns(tableId: $tableId) { ${COLUMN} } studentRows(tableId: $tableId) { ${ROW} } tableViews(tableId: $tableId) { ${VIEW} } }`,
   tableRows: `query TableRows($tableId: ID!) { studentRows(tableId: $tableId) { ${ROW} } }`,
   tableData: `query TableData($tableId: ID!) { tableColumns(tableId: $tableId) { ${COLUMN} } studentRows(tableId: $tableId) { ${ROW} } tableViews(tableId: $tableId) { ${VIEW} } }`,
   createCourse: 'mutation CreateCourse($input: CreateCourseInput!) { createCourse(input: $input) { course { id name academicYear degreeProgram } errors { field code message } } }',
@@ -154,7 +154,8 @@ export const operations = {
   updateColumn: `mutation UpdateColumn($input: UpdateColumnInput!) { updateColumn(input: $input) { column { ${COLUMN} } errors { field code message } } }`,
   deleteColumn: `mutation DeleteColumn($columnId: ID!) { deleteColumn(columnId: $columnId) { column { id } errors { field code message } } }`,
   saveTableView: `mutation SaveTableView($input: SaveViewInput!) { saveTableView(input: $input) { view { ${VIEW} } errors { field code message } } }`,
-  selectTableView: `mutation SelectTableView($viewId: ID!) { selectTableView(viewId: $viewId) { view { ${VIEW} } errors { field code message } } }`,
+  tableViews: `query TableViews($tableId: ID!) { tableViews(tableId: $tableId) { ${VIEW} } }`,
+  tableFilterRows: 'query TableFilterRows($tableId: ID!, $filter: FormulaInput!) { tableFilterRows(tableId: $tableId, filter: $filter) }',
   deleteTableView: `mutation DeleteTableView($viewId: ID!) { deleteTableView(viewId: $viewId) { views { ${VIEW} } errors { field code message } } }`,
   exercises: 'query Exercises($search: String, $kind: ExerciseKind, $courseId: ID) { exercises(search: $search, kind: $kind, courseId: $courseId) { id title kind points updatedAt variantCount } }',
   exercise: `query Exercise($id: ID!) { exercise(id: $id) { ${EXERCISE} } }`,

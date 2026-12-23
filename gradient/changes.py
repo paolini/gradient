@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from gradient.history import HistorySession
 from gradient.models import (Cell, CourseTable, Exam, ExamExercise, ExamScan, ExamScanSheet, ExamSubmission, ExamVariant, StudentRow,
-                             TableColumn, TableShare, TableShareColumn, TableShareMember)
+                             TableColumn, TableShare, TableShareColumn, TableShareMember, TableView)
 
 # Identificativo della scheda del browser, inviato con le richieste GraphQL e con la connessione
 # degli avvisi: una scheda non riceve gli avvisi delle proprie modifiche, già applicate dalla risposta.
@@ -73,7 +73,7 @@ def topic_of(session: Session, record, rows: dict[str, str | None]) -> str | Non
     """rows: argomento già trovato per riga, perché le celle di un flush sono spesso molte."""
     if isinstance(record, CourseTable):
         return f"table:{record.id}"
-    if isinstance(record, (StudentRow, TableColumn, TableShare)):
+    if isinstance(record, (StudentRow, TableColumn, TableShare, TableView)):
         return f"table:{record.table_id}"
     if isinstance(record, Cell):
         if record.row_id not in rows:
