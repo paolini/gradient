@@ -116,7 +116,7 @@ Decisa e implementata il 18 dicembre 2026. La barra in alto contiene le breadcru
 
 - il primo segmento è il marchio «∇ gradient» con la versione e porta alla dashboard: elenco dei corsi, tabelle condivise con l'utente ed esercizi personali; in futuro anche gli esercizi pubblici;
 - l'ultimo segmento è il titolo della pagina, che non ha più un `<h1>`, per lasciare spazio soprattutto alle tabelle; è anche il titolo della scheda del browser («Prova parziale n. 1 · gradient»). I dettagli della pagina (data, luogo e numero di studenti di una tabella, modello e conteggi di un compito, stato di una scansione, tipo di un esercizio) lo seguono nella barra, più piccoli; titolo e dettagli interi si leggono al passaggio del mouse. Sotto la barra resta soltanto la riga dei pulsanti;
-- nella pagina della tabella i pulsanti stanno in una sola riga con quelli della vista: Distribuzione…, il menu «Tabella ▾» (Carica CSV…, Esporta CSV…, Esporta PDF…, Copia…, Condivisioni…, Elimina tabella… o Esci dalla tabella…), «+ Studente», che mostra la riga di inserimento in fondo alla griglia, altrimenti nascosta, e «+ Colonna»;
+- nella pagina della tabella i pulsanti stanno in una sola riga con quelli della vista: Grafici…, il menu «Tabella ▾» (Carica CSV…, Esporta CSV…, Esporta PDF…, Copia…, Condivisioni…, Elimina tabella… o Esci dalla tabella…), «+ Studente», che mostra la riga di inserimento in fondo alla griglia, altrimenti nascosta, e «+ Colonna»;
 - i segmenti intermedi sono cliccabili e si accorciano con «…» sugli schermi stretti, con il nome completo al passaggio del mouse. Il corso compare con nome e anno accademico. Tabelle e compiti non hanno un segmento proprio, anche se sono nell'indirizzo, perché la pagina del corso li elenca: per esempio Gradient › Analisi Matematica · 2026/27 › Prova parziale n. 1, oppure Gradient › Corso › Compito › scansione.pdf. Gli esercizi del corso sono Gradient › Corso › Esercizi del corso › Esercizio, quelli personali Gradient › Esercizi personali › Esercizio;
 - in una tabella condivisa il corso non è cliccabile, perché chi riceve la condivisione non vede la pagina del corso;
 - gli esercizi personali sono raggiungibili anche dal menu utente, insieme ai token API;
@@ -194,9 +194,9 @@ Per le prove a risposta multipla, un codice compito identifica la variante e per
 
 L'interfaccia deve favorire l'inserimento rapido da tastiera e il lavoro su una griglia simile a un foglio di calcolo. Le interazioni precise saranno definite durante la progettazione.
 
-### Distribuzione dei valori
+### Grafici dei valori
 
-Implementata il 18 dicembre 2026 con il pulsante **Distribuzione…** della pagina della tabella, che apre il grafico di una sola colonna, comprese le calcolate: inizialmente soltanto voto o numero, dal 23 dicembre 2026 di qualsiasi tipo (vedi «Altri tipi»). Il grafico si calcola nel browser dai dati mostrati, senza API e senza librerie di grafici (SVG disegnato dal frontend), quindi funziona anche nelle tabelle condivise, con le sole colonne leggibili.
+Implementata il 18 dicembre 2026 con il pulsante **Grafici…** (chiamato «Distribuzione…» fino al 23 dicembre 2026) della pagina della tabella, che apre il grafico di una sola colonna, comprese le calcolate: inizialmente soltanto voto o numero, dal 23 dicembre 2026 di qualsiasi tipo (vedi «Altri tipi»). Il grafico si calcola nel browser dai dati mostrati, senza API e senza librerie di grafici (SVG disegnato dal frontend), quindi funziona anche nelle tabelle condivise, con le sole colonne leggibili.
 
 - Righe: quelle mostrate dalla vista (filtro compreso, come nell'esportazione CSV); se ci sono righe selezionate si può scegliere di usare soltanto quelle (scelta proposta).
 - Colonna proposta: quella del primo criterio di ordinamento della vista, se non è anagrafica; altrimenti la prima colonna voto o numero visibile, o in mancanza la prima visibile non anagrafica. Si può scegliere ogni colonna, anche nascosta. La scelta non si salva.
