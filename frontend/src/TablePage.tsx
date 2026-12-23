@@ -11,7 +11,6 @@ import { LoadError, NotFound, courseDetails, courseHref, courseLabel, message, t
 import { LOADING, useBreadcrumbs } from './breadcrumbs';
 import Dialog from './Dialog';
 import DistributionDialog from './Distribution';
-import { hasDistribution } from './distribution';
 import Grid from './Grid';
 import { stableRead, useLiveUpdates } from './live';
 import SharesDialog from './Shares';
@@ -630,7 +629,7 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
           {() => <SortCriteria sort={view.rowSort} columns={orderedColumns} onChange={rowSort => updateView({ rowSort })} />}</Menu>
         </div>
         <span className="spacer" />
-        <button type="button" className="secondary" disabled={!data.tableColumns.some(hasDistribution)} title="Grafico della distribuzione di una colonna voto o numero sulle righe mostrate"
+        <button type="button" className="secondary" disabled={!data.tableColumns.length} title="Grafico della distribuzione di una colonna sulle righe mostrate"
           onClick={() => setDialog({ type: 'distribution' })}>Distribuzione…</button>
         <Menu label="Tabella ▾" title="Comandi della tabella">{close => <>
           {!shared && <button type="button" role="menuitem" onClick={() => { close(); setNotice(''); setDialog({ type: 'csv' }); }}>Carica CSV…</button>}

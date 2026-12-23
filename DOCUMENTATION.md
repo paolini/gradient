@@ -20,7 +20,7 @@ Sono implementati:
 - caricamento di un CSV in una tabella esistente, con aggiunta delle matricole nuove e aggiornamento dell'anagrafica di quelle presenti;
 - esportazione in CSV di una vista della tabella (righe del filtro nell'ordine della vista, colonne visibili);
 - esportazione in PDF di una vista della tabella e copia negli appunti, da incollare in email, documenti e chat;
-- grafico della distribuzione di una colonna voto o numero sulle righe mostrate dalla vista;
+- grafico della distribuzione di una colonna sulle righe mostrate dalla vista;
 - colonne personalizzate di tipo flag, voto e testo, con modifica delle celle nella griglia da tastiera, comprese le colonne anagrafiche;
 - viste con nome della tabella, comuni ai docenti: ordine e visibilità delle colonne, ordinamento e filtro delle righe;
 - archivio personale degli esercizi a risposta multipla e a risposta aperta, con varianti, testi Typst, risposta corretta o soluzione, punteggio degli esercizi aperti, ricerca e anteprima;
@@ -196,16 +196,17 @@ L'interfaccia deve favorire l'inserimento rapido da tastiera e il lavoro su una 
 
 ### Distribuzione dei valori
 
-Implementata il 18 dicembre 2026 con il pulsante **Distribuzione…** della pagina della tabella, che apre un istogramma di una sola colonna voto o numero, comprese le calcolate. Il grafico si calcola nel browser dai dati mostrati, senza API e senza librerie di grafici (SVG disegnato dal frontend), quindi funziona anche nelle tabelle condivise, con le sole colonne leggibili.
+Implementata il 18 dicembre 2026 con il pulsante **Distribuzione…** della pagina della tabella, che apre il grafico di una sola colonna, comprese le calcolate: inizialmente soltanto voto o numero, dal 23 dicembre 2026 di qualsiasi tipo (vedi «Altri tipi»). Il grafico si calcola nel browser dai dati mostrati, senza API e senza librerie di grafici (SVG disegnato dal frontend), quindi funziona anche nelle tabelle condivise, con le sole colonne leggibili.
 
 - Righe: quelle mostrate dalla vista (filtro compreso, come nell'esportazione CSV); se ci sono righe selezionate si può scegliere di usare soltanto quelle (scelta proposta).
-- Colonna proposta: quella del primo criterio di ordinamento della vista, se è un voto o un numero; altrimenti la prima colonna voto o numero visibile. Si può scegliere ogni colonna voto o numero, anche nascosta. La scelta non si salva.
-- Classi: valori arrotondati all'intero, a metà per eccesso, con i modificatori applicati (`+` e `-` valgono 1/3), quindi `18-` e `18+` stanno nel 18; una barra per ogni intero dal valore più basso al più alto, esteso fino al massimo della scala se indicato; se gli interi sarebbero più di 40, classi più ampie (2, 5, 10, …). Le lodi hanno barre a parte (`30L`), dopo le altre.
+- Colonna proposta: quella del primo criterio di ordinamento della vista, se non è anagrafica; altrimenti la prima colonna voto o numero visibile, o in mancanza la prima visibile non anagrafica. Si può scegliere ogni colonna, anche nascosta. La scelta non si salva.
+- Classi (colonne voto e numero): valori arrotondati all'intero, a metà per eccesso, con i modificatori applicati (`+` e `-` valgono 1/3), quindi `18-` e `18+` stanno nel 18; una barra per ogni intero dal valore più basso al più alto, esteso fino al massimo della scala se indicato; se gli interi sarebbero più di 40, classi più ampie (2, 5, 10, …). Le lodi hanno barre a parte (`30L`), dopo le altre.
 - Colori delle barre come nella griglia, secondo sufficienza e massimo della colonna; senza sufficienza un colore neutro.
 - Riepilogo: numero di valori e di righe senza valore (non contate come zero, divise per stato se la colonna voto ne ha), media e mediana (la lode vale 0 in più), minimo, massimo e, se la colonna ha la sufficienza, numero e percentuale dei sufficienti, giudicati sul voto base come i colori della griglia.
 - **Classifica** (decisa e implementata il 18 dicembre 2026, selettore «Istogramma | Classifica»): una barra per studente con il valore della colonna, dal più alto a sinistra al più basso, a parità per cognome e nome; sotto l'asse la posizione in classifica, una linea tratteggiata alla sufficienza, un suggerimento con studente, totale e addendi. Le righe senza valore restano fuori. Se la colonna è calcolata e la formula è una somma di colonne voto o numero e costanti, ogni barra è divisa negli addendi del primo livello (per Voto = Quiz + Aperta, con Aperta = Es. 1 + Es. 2: Quiz e Aperta), con colori in ordine fisso, una legenda, le costanti in grigio e gli addendi negativi sotto lo zero. Con ogni altra formula (per esempio una somma riscalata), con più di otto colonne o se un addendo non è fra le colonne leggibili, la barra ha un solo colore, quello della sufficienza come nell'istogramma.
+- **Altri tipi** (richiesto e implementato il 23 dicembre 2026; i dettagli sono scelte proposte): testo, codice, flag, DSA, DIS e colonne anagrafiche hanno una barra orizzontale per ogni valore distinto, con numero di studenti e percentuale sulle righe con un valore. I testi si confrontano senza distinguere maiuscole e minuscole né spazi ai bordi, come in «Testo uguale», con la grafia più frequente come etichetta. L'ordine è per frequenza o alfabetico; i flag hanno sempre sì e poi no, e in DSA e DIS la cella vuota vale no. Oltre 40 valori distinti si mostrano i più frequenti e si indica quanti restano fuori. Classifica, media e mediana restano soltanto per voti e numeri.
 
-Proposte non ancora decise: scegliere il livello di scomposizione della classifica, più colonne a confronto (un piccolo istogramma per colonna con assi allineati), distribuzione di flag e codici, ampiezza delle classi scelta dall'utente, scaricamento del grafico in SVG o PNG.
+Proposte non ancora decise: scegliere il livello di scomposizione della classifica, più colonne a confronto (un piccolo istogramma per colonna con assi allineati), ampiezza delle classi scelta dall'utente, scaricamento del grafico in SVG o PNG.
 
 ### Storico delle modifiche
 
