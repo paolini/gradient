@@ -155,7 +155,7 @@ body.wide .app > .grid-scroll { flex: 0 1 auto; min-height: 120px; max-height: n
 .column-header:hover .menu-button, .column-header:has(:focus-visible) .menu-button, .column-header .menu-button[aria-expanded="true"] { opacity: 1; }
 .column-header .menu-button:hover, .column-header .menu-button[aria-expanded="true"] { background: #dae4e0; }
 @media (hover: none) { .column-header .menu { position: static; transform: none; } .column-header .menu-button { opacity: 1; background: transparent; } }
-.column-header .menu-list { left: auto; right: 0; }
+.menu-list.floating { position: fixed; inset: auto; margin: 0; max-height: calc(100vh - 16px); overflow-y: auto; color: inherit; text-align: left; }
 .new-student { margin-top: 10px; }
 .new-student .error { margin-top: 10px; }
 

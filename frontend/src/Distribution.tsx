@@ -236,7 +236,7 @@ export default function DistributionDialog({ columns, hidden, sortColumnId, rows
   const [onlySelected, setOnlySelected] = useState(chosen.length > 0);
   const column = columns.find(item => item.id === columnId);
   const used = onlySelected ? chosen : rows;
-  return <Dialog title="Distribuzione" wide onClose={onClose} closeOnBackdrop>
+  return <Dialog title="Grafici" wide onClose={onClose} closeOnBackdrop>
     <div className="field-row">
       <label>Colonna
         <select value={columnId} onChange={event => setColumnId(event.target.value)}>

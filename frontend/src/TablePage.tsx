@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react';
 import { graphql, operations, requireSuccess } from './api';
 import type { Course, CourseTable, Formula, MutationResult, RowSort, SharedTable, StudentRow, TableColumn, TableView } from './api';
@@ -98,9 +98,28 @@ function FilterDialog({ tableId, columns, rows, filter, onApply, onClose }: {
   </Dialog>;
 }
 
-function Menu({ label, title, className = '', role = 'menu', children }: { label: ReactNode; title: string; className?: string; role?: 'menu' | 'dialog'; children: (close: () => void) => ReactNode }) {
+/** Menu a discesa. Con floating l'elenco sta sopra tutta la pagina (popover), per i menu dentro contenitori
+ *  con scorrimento che lo ritaglierebbero: si apre sotto il pulsante, o sopra se sotto non c'è posto, e si
+ *  chiude quando la pagina o il contenitore scorrono. */
+function Menu({ label, title, className = '', role = 'menu', floating = false, children }: { label: ReactNode; title: string; className?: string; role?: 'menu' | 'dialog'; floating?: boolean; children: (close: () => void) => ReactNode }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    if (!open || !floating || !list || !ref.current) return;
+    list.showPopover();
+    const button = ref.current.getBoundingClientRect();
+    const { width, height } = list.getBoundingClientRect();
+    const below = button.bottom + 4;
+    const top = below + height <= window.innerHeight - 8 ? below : Math.max(8, button.top - 4 - height);
+    list.style.top = `${top}px`;
+    list.style.left = `${Math.max(8, Math.min(button.right, window.innerWidth - 8) - width)}px`;
+    const onMove = (event: Event) => { if (!list.contains(event.target as Node)) setOpen(false); };
+    document.addEventListener('scroll', onMove, true);
+    window.addEventListener('resize', onMove);
+    return () => { document.removeEventListener('scroll', onMove, true); window.removeEventListener('resize', onMove); };
+  }, [open, floating]);
   useEffect(() => {
     if (!open) return;
     const onPointer = (event: PointerEvent) => { if (!ref.current?.contains(event.target as Node)) setOpen(false); };
@@ -111,7 +130,7 @@ function Menu({ label, title, className = '', role = 'menu', children }: { label
   }, [open]);
   return <div className={`menu ${className}`.trim()} ref={ref}>
     <button type="button" className="menu-button" aria-haspopup={role} aria-expanded={open} aria-label={title} title={title} onClick={() => setOpen(value => !value)}>{label}</button>
-    {open && <div className="menu-list" role={role} aria-label={role === 'dialog' ? title : undefined}>{children(() => setOpen(false))}</div>}
+    {open && <div ref={listRef} popover={floating ? 'manual' : undefined} className={floating ? 'menu-list floating' : 'menu-list'} role={role} aria-label={role === 'dialog' ? title : undefined}>{children(() => setOpen(false))}</div>}
   </div>;
 }
 
@@ -629,8 +648,8 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
           {() => <SortCriteria sort={view.rowSort} columns={orderedColumns} onChange={rowSort => updateView({ rowSort })} />}</Menu>
         </div>
         <span className="spacer" />
-        <button type="button" className="secondary" disabled={!data.tableColumns.length} title="Grafico della distribuzione di una colonna sulle righe mostrate"
-          onClick={() => setDialog({ type: 'distribution' })}>Distribuzione…</button>
+        <button type="button" className="secondary" disabled={!data.tableColumns.length} title="Grafici e statistiche di una colonna sulle righe mostrate"
+          onClick={() => setDialog({ type: 'distribution' })}>Grafici…</button>
         <Menu label="Tabella ▾" title="Comandi della tabella">{close => <>
           {!shared && <button type="button" role="menuitem" onClick={() => { close(); setNotice(''); setDialog({ type: 'csv' }); }}>Carica CSV…</button>}
           <button type="button" role="menuitem" disabled={!visibleColumns.length} title="Scarica le righe e le colonne visibili della vista, nell'ordine mostrato"
@@ -666,7 +685,7 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
               <button type="button" className="sort-button" onClick={() => sortBy(column)} title={`Ordina per «${column.name}»`}>
                 {label}{position >= 0 && <SortMark descending={view.rowSort[position].descending} position={view.rowSort.length > 1 ? position + 1 : undefined} />}
               </button>
-              <Menu label="⋮" title={`Opzioni della colonna ${column.name}`}>{close => <>
+              <Menu floating label="⋮" title={`Opzioni della colonna ${column.name}`}>{close => <>
                 {!shared && <button type="button" role="menuitem" onClick={() => { close(); setDialog({ type: 'edit-column', column }); }}>{isNumberKind(column.kind) || isTextKind(column.kind) || column.formula ? 'Rinomina e configura…' : 'Rinomina…'}</button>}
                 <button type="button" role="menuitem" onClick={() => { close(); moveColumn(column, -1); }}>Sposta a sinistra</button>
                 <button type="button" role="menuitem" onClick={() => { close(); moveColumn(column, 1); }}>Sposta a destra</button>
