@@ -489,3 +489,13 @@ td.token-actions { text-align: right; }
 .button-group > .menu:first-child > .menu-button:hover { background: #164b3c; }
 /* La barra degli strumenti sta sopra l'intestazione fissa della griglia (z-index 2): i suoi menu non ci passano sotto. */
 .toolbar { position: relative; z-index: 3; }
+
+/* Ordinamento delle righe: criteri della vista nella barra e triangoli nelle intestazioni. */
+.sort-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 14px; }
+.sort-segment { display: inline-flex; align-items: center; gap: 4px; }
+.sort-bar select { width: auto; max-width: 180px; padding: 8px; field-sizing: content; text-overflow: ellipsis; }
+.toolbar .sort-direction { padding: 10px 6px; background: transparent; color: #21634f; line-height: 1; }
+.toolbar .sort-direction:hover { background: #e9efed; }
+.sort-mark { fill: currentColor; vertical-align: middle; }
+.sort-mark text { fill: white; font-size: 10px; font-weight: 700; }
+.sort-button .sort-mark { margin-left: 5px; color: #21634f; }

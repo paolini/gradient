@@ -130,10 +130,15 @@ function compareKeys(a: SortKey, b: SortKey): number {
   return (a.number ?? 0) - (b.number ?? 0) || (a.rank ?? 0) - (b.rank ?? 0);
 }
 
-/** Ordina le righe secondo la vista; i valori mancanti restano sempre in fondo, e gli stati delle colonne voto subito prima. */
+/** Ordina le righe secondo i criteri della vista, dal più importante; a parità decidono cognome e nome.
+ *  I valori mancanti restano sempre in fondo, e gli stati delle colonne voto subito prima. */
 export function sortRows(rows: StudentRow[], sort: RowSort[], columns: TableColumn[]): string[] {
   const byId = new Map(columns.map(column => [column.id, column]));
   const criteria = sort.map(item => ({ column: byId.get(item.columnId), descending: item.descending })).filter(item => item.column) as { column: TableColumn; descending: boolean }[];
+  for (const kind of ['LAST_NAME', 'FIRST_NAME']) {
+    const column = columns.find(item => item.kind === kind);
+    if (column && !criteria.some(item => item.column === column)) criteria.push({ column, descending: false });
+  }
   return [...rows].sort((a, b) => {
     for (const { column, descending } of criteria) {
       const left = sortKey(a, column);

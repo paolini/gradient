@@ -1241,6 +1241,8 @@ class Store:
                     raise InputError("columnOrder", "La vista contiene colonne che non appartengono alla tabella.", "NOT_FOUND")
                 if len(set(column_order)) != len(column_order):
                     raise InputError("columnOrder", "Colonne ripetute nell'ordine.")
+                if len({item["column"] for item in row_sort}) != len(row_sort):
+                    raise InputError("rowSort", "Colonne ripetute nei criteri di ordinamento.")
                 if view_id is None:
                     view = TableView(id=new_id(), user_id=self.user_id, table_id=table_id)
                     session.add(view)
