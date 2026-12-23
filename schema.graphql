@@ -921,6 +921,10 @@ type Mutation {
   Imposta lo stesso valore in una colonna su più righe; il testo vuoto svuota le celle. Esclusa la matricola. Tutto o niente.
   """
   setCells(input: SetCellsInput!): StudentsResult!
+
+  """
+  Crea o sostituisce una vista della tabella, comune a tutti i docenti del corso.
+  """
   saveTableView(input: SaveViewInput!): ViewResult!
   saveExercise(input: SaveExerciseInput!): ExerciseResult!
 
@@ -939,8 +943,7 @@ type Mutation {
   """
   deleteExercise(id: ID!): ExerciseResult!
 
-  """Rende la vista quella in uso per la sua tabella."""
-  selectTableView(viewId: ID!): ViewResult!
+  """Elimina una vista della tabella, per tutti i docenti del corso."""
   deleteTableView(viewId: ID!): ViewsResult!
 
   """
@@ -1136,9 +1139,14 @@ type Query {
   exercisePreview(variant: ExerciseVariantInput!): TypstPreview!
 
   """
-  Viste personali dell'utente: ordine e visibilità delle colonne, ordinamento delle righe.
+  Vista predefinita, con tutte le colonne, seguita dalle viste salvate della tabella, comuni ai docenti; chi riceve una condivisione ha soltanto la predefinita.
   """
   tableViews(tableId: ID!): [TableView!]!
+
+  """
+  Righe della tabella che soddisfano un filtro (formula sì/no), anche non salvato in una vista.
+  """
+  tableFilterRows(tableId: ID!, filter: FormulaInput!): [ID!]!
 
   """Compiti a risposta multipla del corso, dal più recente."""
   exams(courseId: ID!): [ExamSummary!]!
@@ -1701,12 +1709,11 @@ type TableShareResult {
 }
 
 type TableView {
-  """Assente per la vista predefinita non ancora salvata."""
+  """Assente per la vista predefinita, che non si salva."""
   id: ID
-  name: String!
 
-  """Vista in uso: l'ultima usata."""
-  active: Boolean!
+  """Vuoto per la vista predefinita."""
+  name: String!
   columnOrder: [ID!]!
   hiddenColumns: [ID!]!
   rowSort: [RowSort!]!

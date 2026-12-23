@@ -44,6 +44,11 @@ def test_changes_published_on_commit(users):
         gql(client, "mutation($r: ID!, $c: ID!) { setCell(input: {rowId: $r, columnId: $c, value: \"ok\"}) { errors { code } } }",
             r=row_id, c=column_id)
         assert other.changed.is_set() and own.changed.is_set()
+        other.changed.clear()
+        # Le viste sono comuni ai docenti.
+        gql(client, "mutation($t: ID!) { saveTableView(input: {tableId: $t, name: \"Voti\", columnOrder: [], hiddenColumns: [], rowSort: []}) { errors { code } } }",
+            t=table_id)
+        assert other.changed.is_set()
 
     exam_id = create_exam(client, course_id)["exam"]["id"]
     with broker.subscribe(f"exam:{exam_id}", OTHER) as other:

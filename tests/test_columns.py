@@ -1,5 +1,6 @@
 import base64
 import os
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
@@ -389,15 +390,23 @@ def test_computed_flags_and_view_filters(users):
     assert len(dsa["matchingRows"]) == 3
     assert "serve un sì/no" in save_filter(("sum", f"id:{grade['id']}", "1"), view_id)["errors"][0]["message"]
     views = gql(client, f"query($id: ID!) {{ tableViews(tableId: $id) {{ {view_fields} }} }}", id=table_id)["tableViews"]
-    assert len(views[0]["matchingRows"]) == 3 and views[0]["filter"]["nodes"][0]["function"] == "not"
+    assert views[0]["filter"] is None
+    assert len(views[1]["matchingRows"]) == 3 and views[1]["filter"]["nodes"][0]["function"] == "not"
     cleared = save_filter(None, view_id)["view"]
     assert cleared["filter"] is None and cleared["matchingRows"] is None
+
+    # Filtro non salvato in una vista.
+    matches = "query($t: ID!, $f: FormulaInput!) { tableFilterRows(tableId: $t, filter: $f) }"
+    unsaved = gql(client, matches, t=table_id, f=flat(("text_eq", f"id:{group['id']}", "text:B")))["tableFilterRows"]
+    assert set(unsaved) == {rows["002"]["id"], rows["003"]["id"]}
+    wrong = client.post("/graphql", json={"query": matches, "variables": {"t": table_id, "f": flat(("sum", f"id:{grade['id']}", "1"))}}).json()
+    assert wrong["errors"][0]["extensions"]["field"] == "formula"
 
     # Un filtro che usa una colonna eliminata si ignora.
     save_filter(("text_eq", f"id:{group['id']}", "text:B"), view_id)
     gql(client, "mutation($id: ID!) { deleteColumn(columnId: $id) { errors { code } } }", id=group["id"])
     views = gql(client, f"query($id: ID!) {{ tableViews(tableId: $id) {{ {view_fields} }} }}", id=table_id)["tableViews"]
-    assert views[0]["filter"] is None and views[0]["matchingRows"] is None
+    assert views[1]["filter"] is None and views[1]["matchingRows"] is None
 
     preview = "query($t: ID!, $f: FormulaInput!, $r: [ID!]!) { formulaPreview(tableId: $t, formula: $f, rowIds: $r, type: BOOLEAN) { values { rowId display } error matchCount } }"
     result = gql(client, preview, t=table_id, f=flat(("ge", f"id:{grade['id']}", "18")), r=[rows["002"]["id"]])["formulaPreview"]
@@ -437,7 +446,7 @@ def test_delete_column_removes_cells_but_not_builtins(users):
     assert len(columns(client, table_id)) == 6
 
 
-VIEW = "id name active columnOrder hiddenColumns uncoloredColumns rowSort { columnId descending }"
+VIEW = "id name columnOrder hiddenColumns uncoloredColumns rowSort { columnId descending }"
 VIEWS = f"query($id: ID!) {{ tableViews(tableId: $id) {{ {VIEW} }} }}"
 SAVE = f"mutation($input: SaveViewInput!) {{ saveTableView(input: $input) {{ view {{ {VIEW} }} errors {{ field code }} }} }}"
 
@@ -457,39 +466,35 @@ def test_view_uncolored_columns(users):
     # Colori dei voti disattivati per colonna nella vista; senza il campo la vista li riattiva tutti.
     plain = save_view(client, table_id, "Senza colori", order, uncolored=[grade])["view"]
     assert plain["uncoloredColumns"] == [grade]
-    assert gql(client, VIEWS, id=table_id)["tableViews"][0]["uncoloredColumns"] == [grade]
+    assert gql(client, VIEWS, id=table_id)["tableViews"][1]["uncoloredColumns"] == [grade]
     assert save_view(client, table_id, "Senza colori", order, view_id=plain["id"])["view"]["uncoloredColumns"] == []
     assert save_view(client, table_id, "Errata", order, uncolored=[str(uuid4())])["errors"][0]["code"] == "NOT_FOUND"
 
 
-def test_personal_views(users):
+def test_table_views(users):
     client, owner, other = users
     client.cookies.set(COOKIE, owner)
-    _, table_id = setup_table(client)
+    course_id, table_id = setup_table(client)
     ids = [column["id"] for column in columns(client, table_id)]
+    names = lambda views: [view["name"] for view in views]
 
-    # Senza viste salvate si usa una predefinita non memorizzata.
+    # La vista predefinita, senza nome e non memorizzata, ha tutte le colonne.
     [default] = gql(client, VIEWS, id=table_id)["tableViews"]
-    assert default["id"] is None and default["active"] and default["name"] == "Predefinita"
+    assert default["id"] is None and default["name"] == ""
     assert default["columnOrder"] == ids and default["hiddenColumns"] == [] and default["uncoloredColumns"] == []
     assert [item["columnId"] for item in default["rowSort"]] == [ids[1], ids[2]]
 
-    first = save_view(client, table_id, "Predefinita", [ids[2], ids[1], ids[0]], hidden=[ids[3]], sort=[{"columnId": ids[0], "descending": True}])
+    first = save_view(client, table_id, "Anagrafica", [ids[2], ids[1], ids[0]], hidden=[ids[3]], sort=[{"columnId": ids[0], "descending": True}])
     assert first["errors"] == []
     first = first["view"]
     assert first["columnOrder"] == [ids[2], ids[1], ids[0]] + ids[3:]
     second = save_view(client, table_id, "Solo nomi", ids, hidden=ids[3:])["view"]
     assert save_view(client, table_id, "solo nomi", ids)["errors"][0]["code"] == "DUPLICATE_NAME"
+    assert save_view(client, table_id, " ", ids)["errors"][0]["field"] == "name"
 
-    views = {view["name"]: view for view in gql(client, VIEWS, id=table_id)["tableViews"]}
-    assert set(views) == {"Predefinita", "Solo nomi"}
-    assert views["Solo nomi"]["active"] and not views["Predefinita"]["active"]
-
-    # Si riapre l'ultima vista usata.
-    selected = gql(client, f"mutation($id: ID!) {{ selectTableView(viewId: $id) {{ view {{ {VIEW} }} errors {{ code }} }} }}", id=first["id"])["selectTableView"]
-    assert selected["view"]["active"]
-    active = [view["name"] for view in gql(client, VIEWS, id=table_id)["tableViews"] if view["active"]]
-    assert active == ["Predefinita"]
+    # Salvare viste non cambia la predefinita, sempre la prima.
+    views = gql(client, VIEWS, id=table_id)["tableViews"]
+    assert views[0] == default and names(views) == ["", "Anagrafica", "Solo nomi"]
 
     # Le colonne aggiunte dopo compaiono in fondo a ogni vista; la tabella non cambia.
     note = add_column(client, table_id, "TEXT", "Note")["column"]["id"]
@@ -500,23 +505,32 @@ def test_personal_views(users):
     criteria = [{"columnId": note, "descending": True}, {"columnId": ids[1], "descending": False}]
     assert save_view(client, table_id, "Solo nomi", ids, view_id=second["id"], hidden=ids[3:], sort=criteria)["view"]["rowSort"] == criteria
     assert save_view(client, table_id, "Errata", ids, sort=[criteria[0], criteria[0]])["errors"][0]["field"] == "rowSort"
-
-    unknown = save_view(client, table_id, "Errata", [str(uuid4())])
-    assert unknown["errors"][0]["code"] == "NOT_FOUND"
+    assert save_view(client, table_id, "Errata", [str(uuid4())])["errors"][0]["code"] == "NOT_FOUND"
+    # Una vista si salva soltanto nella propria tabella.
+    _, elsewhere = setup_table(client)
+    assert save_view(client, elsewhere, "Solo nomi", [], view_id=second["id"])["errors"][0]["code"] == "NOT_FOUND"
 
     remove = f"mutation($id: ID!) {{ deleteTableView(viewId: $id) {{ views {{ {VIEW} }} errors {{ code }} }} }}"
-    remaining = gql(client, remove, id=first["id"])["deleteTableView"]["views"]
-    assert [view["name"] for view in remaining] == ["Solo nomi"] and remaining[0]["active"]
-    remaining = gql(client, remove, id=second["id"])["deleteTableView"]["views"]
-    assert remaining[0]["id"] is None
-
-    # Le viste sono private: un altro utente non vede né modifica.
-    kept = save_view(client, table_id, "Mia", ids)["view"]
+    # Chi non è docente del corso non vede né modifica le viste.
     client.cookies.set(COOKIE, other)
     response = client.post("/graphql", json={"query": VIEWS, "variables": {"id": table_id}}).json()
     assert response["errors"][0]["extensions"]["code"] == "NOT_FOUND"
     assert save_view(client, table_id, "Intrusa", [])["errors"][0]["code"] == "NOT_FOUND"
-    assert gql(client, remove, id=kept["id"])["deleteTableView"]["errors"][0]["code"] == "NOT_FOUND"
+    assert save_view(client, table_id, "Intrusa", [], view_id=first["id"])["errors"][0]["code"] == "NOT_FOUND"
+    assert gql(client, remove, id=first["id"])["deleteTableView"]["errors"][0]["code"] == "NOT_FOUND"
+
+    # Le viste sono comuni a tutti i docenti: un collega le vede, le sostituisce e le elimina.
+    async def add_teacher():
+        async with client.app.state.store.database.sessions.begin() as session:
+            login = await session.scalar(select(LoginSession).where(LoginSession.token_hash == digest(other)))
+            session.add(CourseTeacher(course_id=course_id, user_id=login.user_id, created_at=datetime.now(UTC).replace(tzinfo=None)))
+    client.portal.call(add_teacher)
+    assert names(gql(client, VIEWS, id=table_id)["tableViews"]) == ["", "Anagrafica", "Solo nomi"]
+    assert save_view(client, table_id, "Nomi", ids, view_id=second["id"])["errors"] == []
+    assert names(gql(client, remove, id=first["id"])["deleteTableView"]["views"]) == ["", "Nomi"]
+    client.cookies.set(COOKIE, owner)
+    assert names(gql(client, VIEWS, id=table_id)["tableViews"]) == ["", "Nomi"]
+    assert names(gql(client, remove, id=second["id"])["deleteTableView"]["views"]) == [""]
 
 
 def test_other_users_cannot_touch_columns_or_cells(users):

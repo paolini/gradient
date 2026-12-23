@@ -225,9 +225,8 @@ class RowSort:
 
 @strawberry.type
 class TableView:
-    id: strawberry.ID | None = strawberry.field(description="Assente per la vista predefinita non ancora salvata.")
-    name: str
-    active: bool = strawberry.field(description="Vista in uso: l'ultima usata.")
+    id: strawberry.ID | None = strawberry.field(description="Assente per la vista predefinita, che non si salva.")
+    name: str = strawberry.field(description="Vuoto per la vista predefinita.")
     column_order: list[strawberry.ID]
     hidden_columns: list[strawberry.ID]
     row_sort: list[RowSort]
@@ -303,6 +302,10 @@ async def update_column(store, input: "UpdateColumnInput"):
                                      formula_data(input.formula), input.confirm)
 
 
+async def filter_rows(store, table_id: str, row_filter: "FormulaInput"):
+    return await store.filter_rows(table_id, formula_data(row_filter))
+
+
 async def save_view(store, input: "SaveViewInput"):
     sort = [{"column": str(item.column_id), "descending": item.descending} for item in input.row_sort]
     return await store.save_view(str(input.table_id), str(input.view_id) if input.view_id else None, input.name, [str(item) for item in input.column_order],
@@ -329,7 +332,7 @@ def formula_data(formula: "FormulaInput | None") -> dict | None:
 
 def view_type(view):
     return TableView(
-        id=strawberry.ID(view.id) if view.id else None, name=view.name, active=view.active,
+        id=strawberry.ID(view.id) if view.id else None, name=view.name,
         column_order=[strawberry.ID(item) for item in view.column_order],
         hidden_columns=[strawberry.ID(item) for item in view.hidden_columns],
         row_sort=[RowSort(column_id=strawberry.ID(item["column"]), descending=item["descending"]) for item in view.row_sort],
@@ -1732,10 +1735,14 @@ class Query:
     async def exercise_preview(self, variant: ExerciseVariantInput) -> TypstPreview:
         return await preview_variant(variant)
 
-    @strawberry.field(description="Viste personali dell'utente: ordine e visibilità delle colonne, ordinamento delle righe.")
+    @strawberry.field(description="Vista predefinita, con tutte le colonne, seguita dalle viste salvate della tabella, comuni ai docenti; "
+                                  "chi riceve una condivisione ha soltanto la predefinita.")
     async def table_views(self, info: Info, table_id: strawberry.ID) -> list[TableView]:
         return [view_type(view) for view in await execute(info.context["store"].views(str(table_id)))]
 
+    @strawberry.field(description="Righe della tabella che soddisfano un filtro (formula sì/no), anche non salvato in una vista.")
+    async def table_filter_rows(self, info: Info, table_id: strawberry.ID, filter: FormulaInput) -> list[strawberry.ID]:
+        return [strawberry.ID(row_id) for row_id in await execute(filter_rows(info.context["store"], str(table_id), filter))]
 
     @strawberry.field(description="Compiti a risposta multipla del corso, dal più recente.")
     async def exams(self, info: Info, course_id: strawberry.ID) -> list[ExamSummary]:
@@ -1895,7 +1902,7 @@ class Mutation:
         operation = info.context["store"].set_cells(str(input.table_id), str(input.column_id), [str(item) for item in input.row_ids], input.value)
         return await mutate(operation, StudentsResult, "rows", lambda pairs: [student_type(pair) for pair in pairs])
 
-    @strawberry.mutation
+    @strawberry.mutation(description="Crea o sostituisce una vista della tabella, comune a tutti i docenti del corso.")
     async def save_table_view(self, info: Info, input: SaveViewInput) -> ViewResult:
         return await mutate(save_view(info.context["store"], input), ViewResult, "view", view_type)
 
@@ -1921,11 +1928,7 @@ class Mutation:
     async def delete_exercise(self, info: Info, id: strawberry.ID) -> ExerciseResult:
         return await mutate(info.context["store"].delete_exercise(str(id)), ExerciseResult, "exercise", exercise_type)
 
-    @strawberry.mutation(description="Rende la vista quella in uso per la sua tabella.")
-    async def select_table_view(self, info: Info, view_id: strawberry.ID) -> ViewResult:
-        return await mutate(info.context["store"].select_view(str(view_id)), ViewResult, "view", view_type)
-
-    @strawberry.mutation
+    @strawberry.mutation(description="Elimina una vista della tabella, per tutti i docenti del corso.")
     async def delete_table_view(self, info: Info, view_id: strawberry.ID) -> ViewsResult:
         return await mutate(info.context["store"].delete_view(str(view_id)), ViewsResult, "views", lambda views: [view_type(view) for view in views])
 

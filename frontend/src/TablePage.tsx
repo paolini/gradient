@@ -7,7 +7,7 @@ import FormulaEditor, { formulaInput, formulaText, isComplete, treeFromFormula, 
 import type { FormulaTree } from './FormulaEditor';
 import CsvImport from './CsvImport';
 import { KIND_LABELS, isBuiltin, isNumberKind, isTextKind, sortRows, studentName } from './columns';
-import { LoadError, NotFound, courseDetails, courseHref, courseLabel, message, tableDetails, Required, RequiredLegend } from './common';
+import { LoadError, NotFound, courseDetails, courseHref, courseLabel, message, tableDetails, viewSegment, Required, RequiredLegend } from './common';
 import { LOADING, useBreadcrumbs } from './breadcrumbs';
 import Dialog from './Dialog';
 import DistributionDialog from './Distribution';
@@ -18,29 +18,61 @@ import SharesDialog from './Shares';
 import SortCriteria, { SortMark, sortText } from './SortCriteria';
 import { CopyDialog, CsvDialog, PdfDialog } from './ViewExport';
 
-type TableData = { tableColumns: TableColumn[]; studentRows: StudentRow[]; tableViews: TableView[] };
-
-/** Colonne e righe rilette dopo un avviso in tempo reale. Le viste restano quelle della pagina (ordine
- *  delle righe e filtro non cambiano finché non si riapplicano), con le colonne nuove in fondo, come sul
- *  server, e senza quelle eliminate o non più visibili. */
-function mergeLive(current: TableData, fresh: Pick<TableData, 'tableColumns' | 'studentRows'>): TableData {
-  const ids = fresh.tableColumns.map(column => column.id);
-  const known = new Set(ids);
-  return {
-    ...fresh,
-    tableViews: current.tableViews.map(view => {
-      const order = view.columnOrder.filter(id => known.has(id));
-      const present = new Set(order);
-      return { ...view, columnOrder: [...order, ...ids.filter(id => !present.has(id))], hiddenColumns: view.hiddenColumns.filter(id => known.has(id)),
-        uncoloredColumns: view.uncoloredColumns.filter(id => known.has(id)), rowSort: view.rowSort.filter(item => known.has(item.columnId)) };
-    }),
-  };
-}
+/** tableViews: la vista predefinita e quelle salvate, come sul server; view: la vista mostrata, che ha
+ *  l'identificativo di una vista salvata soltanto finché è uguale a essa. */
+type TableData = { tableColumns: TableColumn[]; studentRows: StudentRow[]; tableViews: TableView[]; view: TableView };
+type FreshData = Omit<TableData, 'view'>;
 type ViewSettings = Pick<TableView, 'columnOrder' | 'hiddenColumns' | 'uncoloredColumns' | 'rowSort' | 'filter' | 'matchingRows'>;
+
+/** Vista con le sole colonne esistenti: le nuove in fondo, come sul server; un filtro su una colonna che non c'è più si toglie. */
+function fitView(view: TableView, columns: TableColumn[]): TableView {
+  const ids = columns.map(column => column.id);
+  const known = new Set(ids);
+  const order = view.columnOrder.filter(id => known.has(id));
+  const present = new Set(order);
+  const broken = view.filter?.nodes.some(node => node.column && !known.has(node.column));
+  return { ...view, columnOrder: [...order, ...ids.filter(id => !present.has(id))], hiddenColumns: view.hiddenColumns.filter(id => known.has(id)),
+    uncoloredColumns: view.uncoloredColumns.filter(id => known.has(id)), rowSort: view.rowSort.filter(item => known.has(item.columnId)),
+    ...(broken ? { filter: null, matchingRows: null } : {}) };
+}
 
 /** Campi della vista per saveTableView. */
 function viewInput(view: TableView) {
   return { columnOrder: view.columnOrder, hiddenColumns: view.hiddenColumns, uncoloredColumns: view.uncoloredColumns, rowSort: view.rowSort, filter: view.filter };
+}
+
+/** Le due viste mostrano le stesse cose, a parte il nome e le righe calcolate per il filtro. */
+function sameSettings(a: TableView, b: TableView): boolean {
+  const key = (view: TableView) => JSON.stringify([view.columnOrder, [...view.hiddenColumns].sort(), [...view.uncoloredColumns].sort(),
+    view.rowSort.map(item => [item.columnId, item.descending]),
+    view.filter && [view.filter.root, view.filter.nodes.map(node => [node.column ?? null, node.number ?? null, node.boolean ?? null, node.text ?? null, node.function ?? null, node.args])]]);
+  return key(a) === key(b);
+}
+
+/** Le viste salvate e quella mostrata adattate alle nuove colonne della tabella. */
+const fitViews = (data: TableData, columns: TableColumn[]) => ({ tableViews: data.tableViews.map(item => fitView(item, columns)), view: fitView(data.view, columns) });
+const unnamed = (view: TableView): TableView => ({ ...view, id: null, name: '' });
+const sameName = (a: string, b: string) => a.trim().localeCompare(b.trim(), 'it', { sensitivity: 'base' }) === 0;
+
+/** Colonne, righe e viste rilette. La vista mostrata resta quella della pagina (ordine delle righe e filtro
+ *  non cambiano finché non si riapplicano); se quella salvata è cambiata o non c'è più, diventa la predefinita. */
+function mergeFresh(shown: TableView, fresh: FreshData): TableData {
+  const view = fitView(shown, fresh.tableColumns);
+  const saved = view.id === null ? undefined : fresh.tableViews.find(item => item.id === view.id);
+  return { ...fresh, view: saved && sameSettings(saved, view) ? { ...view, name: saved.name } : unnamed(view) };
+}
+
+/** Identificativo della vista nell'indirizzo della pagina. */
+function viewInHash(): string | null {
+  const match = /\/vista\/([^/]+)$/.exec(window.location.hash);
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
+/** Vista nell'indirizzo, senza aggiungere voci alla cronologia: ricaricando la pagina si ritrova. */
+function showInHash(viewId: string | null) {
+  if (viewInHash() === viewId) return;
+  const base = window.location.hash.replace(/\/vista\/[^/]*$/, '');
+  window.history.replaceState(window.history.state, '', `${base}${viewId ? viewSegment(viewId) : ''}`);
 }
 
 /** Filtro delle righe della vista: una formula sì/no, scelta con lo stesso editor delle colonne calcolate. */
@@ -56,7 +88,7 @@ function FilterDialog({ tableId, columns, rows, filter, onApply, onClose }: {
   }
   return <Dialog title="Filtro delle righe" wide onClose={onClose}>
     <form onSubmit={submit}>{error && <p role="alert" className="error">{error}</p>}
-      <p className="hint">La vista mostra soltanto le righe in cui la condizione è sì; il filtro si salva nella vista e i dati non cambiano.</p>
+      <p className="hint">La vista mostra soltanto le righe in cui la condizione è sì; i dati non cambiano.</p>
       <FormulaEditor tableId={tableId} columns={columns} rows={rows} tree={tree} type="BOOLEAN" onChange={setTree} />
       <div className="dialog-actions">
         {filter && <button type="button" className="secondary danger" onClick={() => onApply(null)}>Togli il filtro</button>}
@@ -85,8 +117,8 @@ function Menu({ label, title, className = '', role = 'menu', children }: { label
 }
 
 /** Pulsante della vista con un filtro attivo: conteggio delle righe, formula e comandi del filtro nel menu. */
-function FilterMenu({ filter, columns, shown, total, canReapply, onEdit, onReapply, onRemove }: {
-  filter: Formula; columns: TableColumn[]; shown: number; total: number; canReapply: boolean; onEdit: () => void; onReapply: () => void; onRemove: () => void;
+function FilterMenu({ filter, columns, shown, total, onEdit, onReapply, onRemove }: {
+  filter: Formula; columns: TableColumn[]; shown: number; total: number; onEdit: () => void; onReapply: () => void; onRemove: () => void;
 }) {
   const { functions } = useFormulaFunctions();
   const formula = functions.length ? formulaText(treeFromFormula(filter), functions, columns) : '…';
@@ -94,14 +126,15 @@ function FilterMenu({ filter, columns, shown, total, canReapply, onEdit, onReapp
     <p className="filter-text">{formula}</p>
     <hr className="menu-separator" />
     <button type="button" role="menuitem" onClick={() => { close(); onEdit(); }}>Modifica filtro…</button>
-    <button type="button" role="menuitem" disabled={!canReapply} title="Ricalcola le righe che soddisfano il filtro dopo le modifiche"
+    <button type="button" role="menuitem" title="Ricalcola le righe che soddisfano il filtro dopo le modifiche"
       onClick={() => { close(); onReapply(); }}>Riapplica</button>
     <button type="button" role="menuitem" onClick={() => { close(); onRemove(); }}>Togli il filtro</button>
   </>}</Menu>;
 }
 
-function NameDialog({ title, initial, action, onSubmit, onClose }: {
-  title: string; initial: string; action: string; onSubmit: (name: string) => Promise<void>; onClose: () => void;
+/** onSubmit restituisce false se l'utente ha rinunciato: la finestra resta aperta. */
+function NameDialog({ title, hint, initial, suggestions = [], action, onSubmit, onClose }: {
+  title: string; hint?: string; initial: string; suggestions?: string[]; action: string; onSubmit: (name: string) => Promise<boolean>; onClose: () => void;
 }) {
   const [name, setName] = useState(initial);
   const [pending, setPending] = useState(false);
@@ -109,15 +142,18 @@ function NameDialog({ title, initial, action, onSubmit, onClose }: {
   async function submit(event: FormEvent) {
     event.preventDefault();
     setPending(true); setError('');
-    try { await onSubmit(name); onClose(); }
+    try { if (await onSubmit(name)) onClose(); }
     catch (failure) { setError(message(failure, 'Salvataggio non riuscito.')); }
     finally { setPending(false); }
   }
   return <Dialog title={title} onClose={onClose}>
     <form onSubmit={submit}>{error && <p role="alert" className="error">{error}</p>}
       <fieldset disabled={pending}>
+        {hint && <p className="hint">{hint}</p>}
         <RequiredLegend />
-        <label><span>Nome<Required /></span><input value={name} onChange={event => setName(event.target.value)} required maxLength={100} autoFocus /></label>
+        <label><span>Nome<Required /></span><input value={name} onChange={event => setName(event.target.value)} required maxLength={100} autoFocus
+          list={suggestions.length ? 'name-suggestions' : undefined} /></label>
+        {suggestions.length > 0 && <datalist id="name-suggestions">{suggestions.map(item => <option key={item} value={item} />)}</datalist>}
         <div className="dialog-actions"><button type="button" className="secondary" onClick={onClose}>Annulla</button><button>{action}</button></div>
       </fieldset>
     </form>
@@ -157,7 +193,7 @@ function ColumnsDialog({ columns, view, onChange, onClose }: {
     if (target >= 0 && target <= order.length) move(id, target);
   };
   return <Dialog title="Colonne della vista" onClose={onClose}>
-    <p>Visibilità e ordine valgono solo per la vista «{view.name}». Trascina ⋮⋮ per spostare una colonna.</p>
+    <p>Visibilità e ordine cambiano soltanto ciò che vedi, non le viste salvate. Trascina ⋮⋮ per spostare una colonna.</p>
     <ul ref={listRef} className={`column-list sortable${drag ? ' dragging' : ''}`}>{order.map((id, index) => {
       const column = byId.get(id)!;
       const classes = [drag?.id === id && 'picked', drag && drag.target === index && 'drop-before', drag && index === order.length - 1 && drag.target === order.length && 'drop-after'].filter(Boolean).join(' ');
@@ -256,11 +292,17 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
   const [loadError, setLoadError] = useState('');
   const [rowOrder, setRowOrder] = useState<string[]>([]);
   const [error, setError] = useState('');
-  const [dialog, setDialog] = useState<null | { type: 'add-column' } | { type: 'edit-column'; column: TableColumn } | { type: 'columns' } | { type: 'new-view' } | { type: 'rename-view' } | { type: 'csv' } | { type: 'fill' } | { type: 'filter' } | { type: 'export-csv' } | { type: 'export-pdf' } | { type: 'copy' } | { type: 'distribution' } | { type: 'shares' }>(null);
+  const [dialog, setDialog] = useState<null | { type: 'add-column' } | { type: 'edit-column'; column: TableColumn } | { type: 'columns' } | { type: 'save-view' } | { type: 'rename-view' } | { type: 'csv' } | { type: 'fill' } | { type: 'filter' } | { type: 'export-csv' } | { type: 'export-pdf' } | { type: 'copy' } | { type: 'distribution' } | { type: 'shares' }>(null);
   const [importing, setImporting] = useState(false);
   const [notice, setNotice] = useState('');
-  const saveQueue = useRef<Promise<unknown>>(Promise.resolve());
-  const viewIdRef = useRef<string | null>(null);
+  // Vista salvata da cui si è partiti prima delle modifiche: è il nome proposto per salvare.
+  const [origin, setOrigin] = useState('');
+  // Conta le viste aperte, per riordinare le righe anche se l'ordinamento è lo stesso.
+  const [opened, setOpened] = useState(0);
+  // Una risposta superata da una richiesta successiva sulla vista si ignora.
+  const viewRequest = useRef(0);
+  // Vista mostrata, da conservare quando la tabella si ricarica (per esempio dopo un CSV).
+  const shownView = useRef<TableView | null>(null);
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
   // La riga di inserimento di uno studente compare soltanto con «+ Studente».
   const [adding, setAdding] = useState(false);
@@ -271,8 +313,23 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
   useEffect(() => {
     let active = true;
     setData(null); setLoadError(''); setSelected(new Set());
-    graphql<TableData>(operations.tableData, { tableId }).then(
-      result => { if (!active) return; setData(result); },
+    const load = async () => {
+      const fresh = await graphql<FreshData>(operations.tableData, { tableId });
+      const shown = shownView.current;
+      if (shown) {
+        const merged = mergeFresh(shown, fresh);
+        if (!merged.view.filter) return merged;
+        // Un filtro che non vale più, per esempio perché una colonna ha cambiato tipo, si toglie.
+        const matching = await graphql<{ tableFilterRows: string[] }>(operations.tableFilterRows, { tableId, filter: merged.view.filter }).catch(() => null);
+        return { ...merged, view: matching ? { ...merged.view, matchingRows: matching.tableFilterRows } : { ...unnamed(merged.view), filter: null, matchingRows: null } };
+      }
+      const wanted = viewInHash();
+      const found = fresh.tableViews.find(item => item.id === wanted);
+      if (!found && active) setError('La vista indicata nel collegamento non esiste più o non è accessibile.');
+      return { ...fresh, view: found ?? fresh.tableViews[0] };
+    };
+    load().then(
+      result => { if (active) setData(result); },
       failure => { if (active) setLoadError(message(failure, 'Caricamento non riuscito.')); },
     );
     return () => { active = false; };
@@ -280,14 +337,16 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
 
   // Modifiche di altri utenti (colleghi, condivisioni): si rileggono colonne e righe.
   const refreshLive = useCallback(() => {
-    stableRead(() => graphql<Pick<TableData, 'tableColumns' | 'studentRows'>>(operations.tableLive, { tableId })).then(
-      fresh => { if (fresh) setData(current => current && current.studentRows.every(row => row.tableId === tableId) ? mergeLive(current, fresh) : current); },
+    stableRead(() => graphql<FreshData>(operations.tableLive, { tableId })).then(
+      fresh => { if (fresh) setData(current => current && current.studentRows.every(row => row.tableId === tableId) ? mergeFresh(current.view, fresh) : current); },
       failure => setError(message(failure, 'Aggiornamento della tabella non riuscito: ricaricare la pagina.')));
   }, [tableId]);
   useLiveUpdates(data ? `/events/tables/${tableId}` : null, refreshLive);
 
-  const view = data?.tableViews.find(item => item.active) ?? data?.tableViews[0];
-  viewIdRef.current = view?.id ?? null;
+  const view = data?.view;
+  const shownId = view?.id;
+  useEffect(() => { if (view) shownView.current = view; }, [view]);
+  useEffect(() => { if (shownId !== undefined) showInHash(shownId); }, [shownId]);
   const sortKey = JSON.stringify(view?.rowSort ?? []);
 
   // L'ordine delle righe si ricalcola al caricamento e quando cambia l'ordinamento,
@@ -295,7 +354,7 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
   useEffect(() => {
     if (data && view) setRowOrder(sortRows(data.studentRows, view.rowSort, data.tableColumns));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data === null, tableId, sortKey, view?.id]);
+  }, [data === null, tableId, sortKey, opened]);
 
   const visibleColumns = useMemo(() => {
     if (!data || !view) return [];
@@ -331,70 +390,83 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
     });
   }, [shownRows, matching]);
 
-  function replaceViews(views: TableView[]) {
-    setData(current => current && { ...current, tableViews: views });
-  }
-
-  function setActiveView(saved: TableView) {
-    setData(current => {
-      if (!current) return current;
-      const others = current.tableViews.filter(item => item.id !== saved.id && item.id !== null).map(item => ({ ...item, active: false }));
-      return { ...current, tableViews: [...others, saved].sort((a, b) => a.name.localeCompare(b.name, 'it')) };
-    });
-  }
-
-  /** Le modifiche alla vista si salvano subito, una richiesta alla volta. */
+  /** Una modifica passa alla vista predefinita: quella salvata non cambia finché non si salva di nuovo. */
   function updateView(settings: Partial<ViewSettings>) {
-    if (!view) return;
-    const next = { ...view, ...settings };
-    setData(current => current && { ...current, tableViews: current.tableViews.map(item => item === view ? next : item) });
-    saveQueue.current = saveQueue.current.then(async () => {
-      try {
-        const result = await graphql<{ saveTableView: MutationResult<{ view: TableView | null }> }>(operations.saveTableView, { input: {
-          tableId, viewId: viewIdRef.current, name: next.name, ...viewInput(next),
-        } });
-        const saved = requireSuccess(result.saveTableView).view;
-        if (saved) { viewIdRef.current = saved.id; setActiveView(saved); }
-      } catch (failure) { setError(message(failure, 'Impossibile salvare la vista.')); }
-    });
+    if (view?.id) setOrigin(view.name);
+    setData(current => current && { ...current, view: unnamed({ ...current.view, ...settings }) });
   }
 
-  async function createView(name: string) {
-    if (!view) return;
-    const result = await graphql<{ saveTableView: MutationResult<{ view: TableView | null }> }>(operations.saveTableView, { input: {
-      tableId, viewId: null, name, ...viewInput(view),
-    } });
-    const saved = requireSuccess(result.saveTableView).view;
-    if (saved) setActiveView(saved);
-  }
-
-  async function renameView(name: string) {
-    if (!view) return;
-    const result = await graphql<{ saveTableView: MutationResult<{ view: TableView | null }> }>(operations.saveTableView, { input: {
-      tableId, viewId: view.id, name, ...viewInput(view),
-    } });
-    const saved = requireSuccess(result.saveTableView).view;
-    if (saved) {
-      setData(current => current && { ...current, tableViews: [...current.tableViews.filter(item => item !== view && item.id !== saved.id).map(item => ({ ...item, active: false })), saved].sort((a, b) => a.name.localeCompare(b.name, 'it')) });
-    }
-  }
-
-  async function selectView(id: string) {
+  /** Apre una vista salvata, o la predefinita con tutte le colonne (id null), com'è adesso sul server. */
+  const openView = useCallback(async (id: string | null) => {
+    const request = ++viewRequest.current;
     setError('');
     try {
-      const result = await graphql<{ selectTableView: MutationResult<{ view: TableView | null }> }>(operations.selectTableView, { viewId: id });
-      const saved = requireSuccess(result.selectTableView).view;
-      if (saved) setActiveView(saved);
-    } catch (failure) { setError(message(failure, 'Impossibile aprire la vista.')); }
+      const { tableViews } = await graphql<{ tableViews: TableView[] }>(operations.tableViews, { tableId });
+      if (request !== viewRequest.current) return;
+      const found = tableViews.find(item => item.id === id);
+      setData(current => current && { ...current, tableViews, view: fitView(found ?? unnamed(current.view), current.tableColumns) });
+      setOrigin('');
+      setOpened(value => value + 1);
+      if (!found) { showInHash(null); setError('La vista non esiste più.'); }
+    } catch (failure) { if (request === viewRequest.current) setError(message(failure, 'Impossibile aprire la vista.')); }
+  }, [tableId]);
+
+  // Un collegamento a un'altra vista della stessa tabella cambia soltanto l'indirizzo.
+  useEffect(() => {
+    const onHash = () => { if (window.location.hash.includes(encodeURIComponent(tableId))) void openView(viewInHash()); };
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, [openView, tableId]);
+
+  /** Righe che soddisfano il filtro, calcolate dal server; con change il filtro è nuovo e la vista cambia. */
+  async function applyFilter(filter: Formula, change: boolean) {
+    const request = ++viewRequest.current;
+    setError('');
+    try {
+      const { tableFilterRows } = await graphql<{ tableFilterRows: string[] }>(operations.tableFilterRows, { tableId, filter });
+      if (request !== viewRequest.current) return;
+      if (change) updateView({ filter, matchingRows: tableFilterRows });
+      else setData(current => current && { ...current, view: { ...current.view, matchingRows: tableFilterRows } });
+    } catch (failure) { if (request === viewRequest.current) setError(message(failure, 'Impossibile applicare il filtro.')); }
+  }
+
+  async function storeView(id: string | null, name: string) {
+    if (!view) return;
+    const result = await graphql<{ saveTableView: MutationResult<{ view: TableView | null }> }>(operations.saveTableView, { input: {
+      tableId, viewId: id, name, ...viewInput(view),
+    } });
+    const saved = requireSuccess(result.saveTableView).view;
+    if (!saved) return;
+    viewRequest.current++;
+    setOrigin('');
+    setData(current => {
+      if (!current) return current;
+      const [standard, ...others] = current.tableViews.filter(item => item.id !== saved.id);
+      return { ...current, view: saved, tableViews: [standard, ...[...others, saved].sort((a, b) => a.name.localeCompare(b.name, 'it'))] };
+    });
+  }
+
+  /** Salva la vista mostrata con un nome nuovo o, dopo conferma, al posto di quella con lo stesso nome. */
+  async function saveView(name: string): Promise<boolean> {
+    const existing = data?.tableViews.find(item => item.id !== null && sameName(item.name, name));
+    if (existing && !window.confirm(`La vista «${existing.name}» esiste già. Sostituirla per tutti i docenti del corso?`)) return false;
+    await storeView(existing?.id ?? null, name);
+    return true;
+  }
+
+  async function renameView(name: string): Promise<boolean> {
+    if (view?.id) await storeView(view.id, name);
+    return true;
   }
 
   async function deleteView() {
-    if (!view?.id || !window.confirm(`Eliminare la vista «${view.name}»? I dati della tabella non vengono modificati.`)) return;
+    if (!view?.id || !window.confirm(`Eliminare la vista «${view.name}» per tutti i docenti del corso? I dati della tabella non vengono modificati.`)) return;
     setError('');
     try {
       const result = await graphql<{ deleteTableView: MutationResult<{ views: TableView[] | null }> }>(operations.deleteTableView, { viewId: view.id });
       const views = requireSuccess(result.deleteTableView).views;
-      if (views) replaceViews(views);
+      // Quello che si vede non cambia: resta come vista predefinita.
+      if (views) setData(current => current && { ...current, tableViews: views, view: unnamed(current.view) });
     } catch (failure) { setError(message(failure, 'Impossibile eliminare la vista.')); }
   }
 
@@ -431,7 +503,7 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
         ...current,
         tableColumns: current.tableColumns.filter(item => item.id !== column.id),
         studentRows: current.studentRows.map(row => ({ ...row, cells: row.cells.filter(cell => cell.columnId !== column.id) })),
-        tableViews: current.tableViews.map(item => ({ ...item, columnOrder: item.columnOrder.filter(id => id !== column.id), hiddenColumns: item.hiddenColumns.filter(id => id !== column.id), uncoloredColumns: item.uncoloredColumns.filter(id => id !== column.id), rowSort: item.rowSort.filter(sort => sort.columnId !== column.id) })),
+        ...fitViews(current, current.tableColumns.filter(item => item.id !== column.id)),
       });
     } catch (failure) { setError(message(failure, 'Impossibile eliminare la colonna.')); }
   }
@@ -475,7 +547,7 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
   }
 
   async function leaveTable(table: CourseTable) {
-    if (!window.confirm(`Uscire dalla tabella «${table.name}»? Non potrai più vederla né modificarla, a meno di un nuovo invito da un docente del corso. Le tue viste di questa tabella vengono eliminate.`)) return;
+    if (!window.confirm(`Uscire dalla tabella «${table.name}»? Non potrai più vederla né modificarla, a meno di un nuovo invito da un docente del corso.`)) return;
     setError(''); setDeleting(true);
     try {
       requireSuccess((await graphql<{ leaveSharedTable: MutationResult<object> }>(operations.leaveSharedTable, { tableId: table.id })).leaveSharedTable);
@@ -487,12 +559,8 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
     setData(current => {
       if (!current) return current;
       const exists = current.tableColumns.some(item => item.id === column.id);
-      return {
-        ...current,
-        tableColumns: exists ? current.tableColumns.map(item => item.id === column.id ? column : item) : [...current.tableColumns, column],
-        // Le nuove colonne compaiono in fondo a tutte le viste, come sul server.
-        tableViews: exists ? current.tableViews : current.tableViews.map(item => ({ ...item, columnOrder: [...item.columnOrder, column.id] })),
-      };
+      const tableColumns = exists ? current.tableColumns.map(item => item.id === column.id ? column : item) : [...current.tableColumns, column];
+      return { ...current, tableColumns, ...fitViews(current, tableColumns) };
     });
     setDialog(null);
     // I valori calcolati arrivano con le righe: si ricaricano quando la formula è nuova o cambiata.
@@ -523,7 +591,7 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
   if (meta.loading) return <p role="status">Caricamento…</p>;
   if (!meta.meta) return <NotFound text="Tabella non trovata." />;
   const { course, table, shared } = meta.meta;
-  const exported = { fileName: `${table.date ? `${table.date}-` : ''}${table.name} - ${view?.name ?? ''}`,
+  const exported = { fileName: `${table.date ? `${table.date}-` : ''}${table.name}${view?.name ? ` - ${view.name}` : ''}`,
     columns: visibleColumns, rows: shownRows, selected, uncolored: view?.uncoloredColumns ?? [] };
   const writable = data?.tableColumns.some(column => column.access === 'WRITE' && column.kind !== 'MATRICOLA') ?? false;
 
@@ -536,20 +604,25 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
       <div className="toolbar">
         {/* Vista, colonne, filtro e ordinamento in un gruppo: appartengono tutti alla vista. */}
         <div className="button-group" role="group" aria-label="Vista">
-        {/* Un solo menu per la vista: le viste da scegliere, poi i comandi per gestirle. */}
-        <Menu label={<>Vista: <strong>{view.name}</strong> ▾</>} title="Scegli o gestisci le viste">{close => <>
-          {data.tableViews.map(item => <button key={item.id ?? 'default'} type="button" role="menuitemradio" aria-checked={item.id === view.id}
-            onClick={() => { close(); if (item.id && item.id !== view.id) void selectView(item.id); }}>
-            <span className="menu-check" aria-hidden="true">{item.id === view.id ? '✓' : ''}</span>{item.name}</button>)}
-          <hr className="menu-separator" />
-          <button type="button" role="menuitem" onClick={() => { close(); setDialog({ type: 'new-view' }); }}>Clona vista</button>
-          <button type="button" role="menuitem" onClick={() => { close(); setDialog({ type: 'rename-view' }); }}>Rinomina vista</button>
-          <button type="button" role="menuitem" disabled={!view.id} onClick={() => { close(); void deleteView(); }}>Elimina vista</button>
+        {/* Un solo menu per la vista: la predefinita e quelle salvate, poi i comandi per gestirle. Chi riceve una condivisione ha soltanto la predefinita. */}
+        <Menu label={<>Vista{view.name && <>: <strong>{view.name}</strong></>} ▾</>} title="Scegli o gestisci le viste">{close => <>
+          {data.tableViews.map(item => {
+            const checked = item.id === view.id && (item.id !== null || sameSettings(item, view));
+            return <button key={item.id ?? 'default'} type="button" role="menuitemradio" aria-checked={checked} onClick={() => { close(); void openView(item.id); }}>
+              <span className="menu-check" aria-hidden="true">{checked ? '✓' : ''}</span>{item.id === null ? 'Tutte le colonne' : item.name}</button>;
+          })}
+          {!shared && <>
+            <hr className="menu-separator" />
+            <button type="button" role="menuitem" title="Salva colonne, ordinamento, filtro e colori mostrati, per tutti i docenti del corso"
+              onClick={() => { close(); setDialog({ type: 'save-view' }); }}>Salva vista…</button>
+            <button type="button" role="menuitem" disabled={!view.id} onClick={() => { close(); setDialog({ type: 'rename-view' }); }}>Rinomina vista…</button>
+            <button type="button" role="menuitem" className="danger" disabled={!view.id} onClick={() => { close(); void deleteView(); }}>Elimina vista…</button>
+          </>}
         </>}</Menu>
         <button type="button" className="secondary" onClick={() => setDialog({ type: 'columns' })}>Colonne{view.hiddenColumns.length ? ` (${view.hiddenColumns.length} nascoste)` : ''}</button>
         {view.filter
-          ? <FilterMenu filter={view.filter} columns={data.tableColumns} shown={shownRows.length} total={data.studentRows.length} canReapply={view.id !== null}
-              onEdit={() => setDialog({ type: 'filter' })} onReapply={() => { if (view.id) void selectView(view.id); }}
+          ? <FilterMenu filter={view.filter} columns={data.tableColumns} shown={shownRows.length} total={data.studentRows.length}
+              onEdit={() => setDialog({ type: 'filter' })} onReapply={() => { if (view.filter) void applyFilter(view.filter, false); }}
               onRemove={() => updateView({ filter: null, matchingRows: null })} />
           : <button type="button" className="secondary" onClick={() => setDialog({ type: 'filter' })}>Filtro</button>}
         <Menu className="sort-menu" role="dialog" title={view.rowSort.length ? `Ordina per: ${sortText(view.rowSort, orderedColumns, true)}` : 'Ordina le righe'}
@@ -607,7 +680,7 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
             </div>;
             }}
             footer={shared || !adding ? undefined : column => <NewStudentField column={column} draft={draft} onChange={setDraft} />} />
-        : <div className="empty-state"><p>Tutte le colonne sono nascoste in questa vista.</p><button type="button" onClick={() => setDialog({ type: 'columns' })}>Mostra colonne</button></div>}
+        : <div className="empty-state"><p>Tutte le colonne sono nascoste.</p><button type="button" onClick={() => setDialog({ type: 'columns' })}>Mostra colonne</button></div>}
       {!shared && adding && <NewStudent tableId={tableId} draft={draft} onDraft={setDraft} onClose={() => { setAdding(false); setDraft(EMPTY_DRAFT); }} onAdded={row => {
         setData(current => current && { ...current, studentRows: [...current.studentRows, row] });
         setRowOrder(order => [...order, row.id]);
@@ -624,7 +697,9 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
     {dialog?.type === 'add-column' && <ColumnDialog tableId={tableId} columns={data?.tableColumns ?? []} rows={orderedRows} onSaved={columnSaved} onClose={() => setDialog(null)} />}
     {dialog?.type === 'edit-column' && <ColumnDialog tableId={tableId} column={dialog.column} columns={data?.tableColumns ?? []} rows={orderedRows} onSaved={columnSaved} onClose={() => setDialog(null)} />}
     {dialog?.type === 'columns' && data && view && <ColumnsDialog columns={data.tableColumns} view={view} onChange={updateView} onClose={() => setDialog(null)} />}
-    {dialog?.type === 'new-view' && view && <NameDialog title="Clona vista" initial={`${view.name} (copia)`} action="Clona" onSubmit={createView} onClose={() => setDialog(null)} />}
+    {dialog?.type === 'save-view' && data && view && <NameDialog title="Salva vista" initial={view.name || origin} action="Salva"
+      hint="La vista è comune a tutti i docenti del corso. Con il nome di una vista esistente, la sostituisce."
+      suggestions={data.tableViews.filter(item => item.id !== null).map(item => item.name)} onSubmit={saveView} onClose={() => setDialog(null)} />}
     {dialog?.type === 'csv' && <Dialog title={`Carica CSV in «${table.name}»`} wide onClose={() => { if (!importing) setDialog(null); }}>
       <CsvImport courseId={course.id} tableId={tableId} disabled={false} onBusy={setImporting} onImported={merge => {
         setDialog(null);
@@ -633,7 +708,7 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
       }} />
     </Dialog>}
     {dialog?.type === 'filter' && data && view && <FilterDialog tableId={tableId} columns={data.tableColumns} rows={orderedRows} filter={view.filter}
-      onApply={filter => { setDialog(null); updateView({ filter, matchingRows: null }); }} onClose={() => setDialog(null)} />}
+      onApply={filter => { setDialog(null); if (filter) void applyFilter(filter, true); else updateView({ filter: null, matchingRows: null }); }} onClose={() => setDialog(null)} />}
     {dialog?.type === 'fill' && data && view && <FillDialog count={selected.size}
       columns={view.columnOrder.map(id => data.tableColumns.find(column => column.id === id)).filter(Boolean) as TableColumn[]}
       onSubmit={fillSelected} onClose={() => setDialog(null)} />}

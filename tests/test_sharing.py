@@ -2,10 +2,8 @@
 import os
 
 import pytest
-from sqlalchemy import func, select
 
 from gradient.auth import COOKIE
-from gradient.models import TableView
 from test_columns import flat
 from test_exams import call_errors, create_course, create_table, gql, users  # noqa: F401 (fixture)
 
@@ -105,20 +103,25 @@ def test_shared_table_shows_and_writes_only_granted_columns(users):
     assert removed["deleteStudents"]["errors"] == [{"code": "NOT_FOUND"}]
     assert gql(client, INVITE, s=share["id"])["createShareInvitation"]["errors"] == [{"code": "NOT_FOUND"}]
 
-    # Viste personali soltanto con le colonne visibili; il filtro non usa colonne nascoste.
-    view = {"tableId": table_id, "name": "Correzione", "columnOrder": [exercise, columns["LAST_NAME"]], "hiddenColumns": [], "rowSort": []}
-    hidden = gql(client, SAVE_VIEW, input={**view, "columnOrder": [bonus]})["saveTableView"]
-    assert hidden["errors"][0]["code"] == "NOT_FOUND"
-    leaky = gql(client, SAVE_VIEW, input={**view, "filter": flat(("gt", f"id:{bonus}", "1"))})["saveTableView"]
-    assert leaky["errors"][0]["field"] == "formula"
-    saved = gql(client, SAVE_VIEW, input={**view, "filter": flat(("gt", f"id:{total}", "8.5"))})["saveTableView"]
-    assert saved["errors"] == [] and set(saved["view"]["columnOrder"]) == set(read) | {exercise}
-    assert saved["view"]["matchingRows"] == [rows["001"]]
+    # Soltanto la vista predefinita, con le colonne visibili: le viste salvate restano dei docenti.
+    view = {"tableId": table_id, "name": "Correzione", "columnOrder": [exercise], "hiddenColumns": [], "rowSort": []}
+    assert gql(client, SAVE_VIEW, input=view)["saveTableView"]["errors"][0]["code"] == "NOT_FOUND"
+    client.cookies.set(COOKIE, owner)
+    saved = gql(client, SAVE_VIEW, input=view)["saveTableView"]
+    assert saved["errors"] == []
+    client.cookies.set(COOKIE, other)
+    [default] = gql(client, "query($t: ID!) { tableViews(tableId: $t) { id name columnOrder } }", t=table_id)["tableViews"]
+    assert default["id"] is None and default["name"] == "" and set(default["columnOrder"]) == set(read) | {exercise}
+    assert gql(client, "mutation($v: ID!) { deleteTableView(viewId: $v) { errors { code } } }", v=saved["view"]["id"])["deleteTableView"]["errors"] == [{"code": "NOT_FOUND"}]
+    # Il filtro usa soltanto colonne visibili, anche se il totale dipende dal bonus nascosto.
+    matches = "query($t: ID!, $f: FormulaInput!) { tableFilterRows(tableId: $t, filter: $f) }"
+    assert len(call_errors(client, matches, t=table_id, f=flat(("gt", f"id:{bonus}", "1")))) == 1
+    assert gql(client, matches, t=table_id, f=flat(("gt", f"id:{total}", "8.5")))["tableFilterRows"] == [rows["001"]]
     preview = "query($t: ID!, $f: FormulaInput!, $c: ID) { formulaPreview(tableId: $t, formula: $f, rowIds: [], columnId: $c) { error } }"
     assert call_errors(client, preview, t=table_id, f=flat(("sum", f"id:{exercise}", "1")), c=total) == ["NOT_FOUND"]
     assert gql(client, preview, t=table_id, f=flat(("sum", f"id:{exercise}", "1")))["formulaPreview"]["error"] is None
 
-    # Il docente vede le modifiche e, togliendo l'utente, gli toglie anche le viste.
+    # Il docente vede le modifiche e, può togliere l'utente.
     client.cookies.set(COOKIE, owner)
     teacher_rows = {row["matricola"]: row for row in gql(client, ROWS, t=table_id)["studentRows"]}
     assert {cell["columnId"]: cell["display"] for cell in teacher_rows["002"]["cells"]}[exercise] == "7"
@@ -128,10 +131,6 @@ def test_shared_table_shows_and_writes_only_granted_columns(users):
                   s=share["id"], u=member["userId"])["removeShareMember"]
     assert removed["errors"] == [] and removed["share"]["members"] == []
 
-    async def views():
-        async with client.app.state.store.database.sessions() as session:
-            return await session.scalar(select(func.count()).select_from(TableView).where(TableView.table_id == table_id, TableView.user_id == member["userId"]))
-    assert client.portal.call(views) == 0
     client.cookies.set(COOKIE, other)
     assert call_errors(client, ROWS, t=table_id) == ["NOT_FOUND"]
     assert gql(client, "{ sharedTables { table { id } } }")["sharedTables"] == []
