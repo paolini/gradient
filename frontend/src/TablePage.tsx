@@ -87,8 +87,8 @@ function FilterDialog({ tableId, columns, rows, filter, onApply, onClose }: {
   }
   return <Dialog title="Filtro delle righe" wide onClose={onClose}>
     <form onSubmit={submit}>{error && <p role="alert" className="error">{error}</p>}
-      <p className="hint">La vista mostra soltanto le righe in cui la condizione è sì; i dati non cambiano.</p>
-      <FormulaEditor tableId={tableId} columns={columns} rows={rows} tree={tree} type="BOOLEAN" onChange={setTree} />
+      <p className="hint">Mostra soltanto gli studenti che soddisfano la condizione, per esempio «Voto maggiore o uguale a 18» o «Gruppo uguale a B». I dati non cambiano.</p>
+      <FormulaEditor tableId={tableId} columns={columns} rows={rows} tree={tree} type="BOOLEAN" filter onChange={setTree} />
       <div className="dialog-actions">
         {filter && <button type="button" className="secondary danger" onClick={() => onApply(null)}>Togli il filtro</button>}
         <span className="spacer" />

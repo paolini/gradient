@@ -20,7 +20,13 @@ type Wanted = ValueType | 'ANY';
 
 export const EMPTY: FormulaTree = { t: 'empty' };
 const NUMBER = /^-?\d+([.,]\d+)?$/;
-const TYPE_NAMES: Record<ValueType, string> = { NUMBER: 'numero', BOOLEAN: 'sì/no', TEXT: 'testo' };
+/** Che cosa scegliere in una casella vuota, secondo il tipo richiesto. */
+const CHOICES: Record<ValueType, string> = { NUMBER: 'Scegli un numero', BOOLEAN: 'Scegli una condizione', TEXT: 'Scegli un testo' };
+const CHOICE_HINTS: Record<ValueType, string> = {
+  NUMBER: 'Una colonna voto o numero, un numero fisso o una funzione che dà un numero',
+  BOOLEAN: 'Un confronto, una colonna sì/no o una funzione che dà sì o no',
+  TEXT: 'Una colonna di testo, un testo fisso o una funzione che dà un testo',
+};
 
 export const COLUMN_TYPES: Partial<Record<ColumnKind, ValueType>> = {
   GRADE: 'NUMBER', NUMBER: 'NUMBER', FLAG: 'BOOLEAN', DSA: 'BOOLEAN', DIS: 'BOOLEAN',
@@ -161,13 +167,14 @@ function newFunction(fn: FormulaFunction, first?: FormulaTree): FormulaTree {
   return { t: 'fn', key: fn.key, args: fitArgs(first ? [first] : [], fn) };
 }
 
-/** Scelta del contenuto di una casella vuota: colonna, valore o funzione, soltanto del tipo richiesto. */
-function Chooser({ context, wanted, onChange }: { context: Context; wanted: Wanted; onChange: (node: FormulaTree) => void }) {
+/** Scelta del contenuto di una casella vuota: colonna, valore o funzione, soltanto del tipo richiesto. Senza
+ *  constants non propone valori fissi: un filtro sempre sì o sempre no non serve. */
+function Chooser({ context, wanted, constants, onChange }: { context: Context; wanted: Wanted; constants: boolean; onChange: (node: FormulaTree) => void }) {
   const columns = context.columns.filter(column => fits(COLUMN_TYPES[column.kind]!, wanted));
   const functions = context.functions.filter(fn => fits(fn.resultType, wanted));
   const can = (type: ValueType) => wanted === 'ANY' || wanted === type;
-  return <select className="formula-choose" value="" aria-label={wanted === 'ANY' ? 'Scegli colonna, valore o funzione' : `Scegli: serve un ${TYPE_NAMES[wanted]}`}
-    title={wanted === 'ANY' ? undefined : `Serve un ${TYPE_NAMES[wanted]}`} onChange={event => {
+  return <select className="formula-choose" value="" aria-label={wanted === 'ANY' ? 'Scegli colonna, valore o funzione' : CHOICES[wanted]}
+    title={wanted === 'ANY' ? undefined : CHOICE_HINTS[wanted]} onChange={event => {
       const [type, value] = event.target.value.split(':');
       if (type === 'col') onChange({ t: 'col', id: value });
       else if (type === 'num') onChange({ t: 'num', text: '' });
@@ -175,13 +182,13 @@ function Chooser({ context, wanted, onChange }: { context: Context; wanted: Want
       else if (type === 'text') onChange({ t: 'text', text: '' });
       else if (type === 'fn') onChange(newFunction(context.byKey.get(value)!));
     }}>
-    <option value="">{wanted === 'ANY' ? 'Scegli…' : `Scegli (${TYPE_NAMES[wanted]})…`}</option>
+    <option value="">{wanted === 'ANY' ? 'Scegli…' : `${CHOICES[wanted]}…`}</option>
     {columns.length > 0 && <optgroup label="Colonne">{columns.map(column => <option key={column.id} value={`col:${column.id}`}>{column.name}</option>)}</optgroup>}
-    <optgroup label="Valore">
+    {constants && <optgroup label="Valore">
       {can('NUMBER') && <option value="num:">Numero</option>}
       {can('BOOLEAN') && <><option value="bool:yes">Sì</option><option value="bool:no">No</option></>}
       {can('TEXT') && <option value="text:">Testo</option>}
-    </optgroup>
+    </optgroup>}
     {functions.length > 0 && <optgroup label="Funzioni">{functions.map(fn => <option key={fn.key} value={`fn:${fn.key}`} title={fn.description}>{fn.label}</option>)}</optgroup>}
   </select>;
 }
@@ -214,13 +221,13 @@ function Actions({ node, context, wanted, onChange }: { node: FormulaTree; conte
   </select>;
 }
 
-function NodeView({ node, label, context, wanted, onChange, onRemove }: {
-  node: FormulaTree; label?: string; context: Context; wanted: Wanted; onChange: (node: FormulaTree) => void; onRemove?: () => void;
+function NodeView({ node, label, context, wanted, constants = true, onChange, onRemove }: {
+  node: FormulaTree; label?: string; context: Context; wanted: Wanted; constants?: boolean; onChange: (node: FormulaTree) => void; onRemove?: () => void;
 }) {
   const fn = node.t === 'fn' ? context.byKey.get(node.key) : undefined;
   const head = <div className="formula-node">
     {label && <span className="formula-arg-label">{label}:</span>}
-    {node.t === 'empty' && <Chooser context={context} wanted={wanted} onChange={onChange} />}
+    {node.t === 'empty' && <Chooser context={context} wanted={wanted} constants={constants} onChange={onChange} />}
     {node.t === 'col' && <span className="formula-column">{context.names.get(node.id) ?? 'colonna eliminata'}</span>}
     {node.t === 'num' && <input className={`formula-number${NUMBER.test(node.text.trim()) ? '' : ' invalid'}`} value={node.text} inputMode="decimal"
       aria-label="Numero" autoFocus={!node.text} onChange={event => onChange({ t: 'num', text: event.target.value })} />}
@@ -303,8 +310,8 @@ export function useFormulaFunctions(): { functions: FormulaFunction[]; error: st
 
 /** Editor della formula di una colonna calcolata o del filtro di una vista, con testo leggibile e anteprima
  * sulle prime righe; per le formule sì/no anche il numero di righe in cui dà sì. */
-export default function FormulaEditor({ tableId, columnId, columns, rows, tree, type, onChange }: {
-  tableId: string; columnId?: string; columns: TableColumn[]; rows: StudentRow[]; tree: FormulaTree; type: ValueType; onChange: (tree: FormulaTree) => void;
+export default function FormulaEditor({ tableId, columnId, columns, rows, tree, type, filter = false, onChange }: {
+  tableId: string; columnId?: string; columns: TableColumn[]; rows: StudentRow[]; tree: FormulaTree; type: ValueType; filter?: boolean; onChange: (tree: FormulaTree) => void;
 }) {
   const { functions, error } = useFormulaFunctions();
   const [preview, setPreview] = useState<FormulaPreview | null>(null);
@@ -331,12 +338,14 @@ export default function FormulaEditor({ tableId, columnId, columns, rows, tree, 
   };
   const values = new Map(preview?.values.map(item => [item.rowId, item.display]) ?? []);
   return <div className="formula-editor">
-    <NodeView node={tree} context={context} wanted={type} onChange={onChange} />
-    <p className="formula-text"><span className="muted">Formula:</span> {formulaText(tree, functions, columns)}</p>
+    <NodeView node={tree} context={context} wanted={type} constants={!filter} onChange={onChange} />
+    <p className="formula-text"><span className="muted">{filter ? 'Condizione' : 'Formula'}:</span> {formulaText(tree, functions, columns)}</p>
     <p className="hint">Un valore vuoto rende vuoto il risultato, anche nei confronti e in E/O, come la divisione per zero; fanno eccezione «È vuoto» e
-      «Se», che valuta soltanto il ramo scelto.{type === 'BOOLEAN' && ' Un filtro mostra soltanto le righe in cui il risultato è sì.'}</p>
-    {complete && preview?.matchCount != null && <p className="formula-count">Risultato sì in {preview.matchCount} di {rows.length} {rows.length === 1 ? 'riga' : 'righe'}.</p>}
-    {!complete && <p className="hint">Completa le caselle vuote per salvare.</p>}
+      «Se», che valuta soltanto il ramo scelto.{filter && ' Gli studenti con risultato vuoto non si mostrano.'}</p>
+    {complete && preview?.matchCount != null && <p className="formula-count">{filter
+      ? `La condizione vale per ${preview.matchCount} di ${rows.length} ${rows.length === 1 ? 'studente' : 'studenti'}.`
+      : `Risultato sì in ${preview.matchCount} di ${rows.length} ${rows.length === 1 ? 'riga' : 'righe'}.`}</p>}
+    {!complete && <p className="hint">Completa le caselle vuote per {filter ? 'applicare il filtro' : 'salvare'}.</p>}
     {preview?.error && <p role="alert" className="error">{preview.error}</p>}
     {complete && sample.length > 0 && !preview?.error && <table className="formula-preview">
       <thead><tr><th>Studente</th><th>Risultato</th></tr></thead>
