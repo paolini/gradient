@@ -185,7 +185,8 @@ input CreateCourseInput {
 }
 
 input CreateExamInput {
-  courseId: ID!
+  """Prova del compito."""
+  tableId: ID!
   title: String!
 }
 
@@ -362,6 +363,8 @@ type Exam {
 
   """Intestazione in Typst stampata in ogni foglio."""
   header: String!
+
+  """Data della prova: si modifica con updateTable."""
   date: Date
 
   """Tempo a disposizione in minuti."""
@@ -382,9 +385,9 @@ type Exam {
   answersEnabled: Boolean!
 
   """
-  Tabella della prova: i suoi studenti sono i candidati per i fogli dei codici anonimi.
+  Prova del compito: i suoi studenti sono i candidati per i fogli dei codici anonimi.
   """
-  tableId: ID
+  tableId: ID!
   createdAt: DateTime!
   updatedAt: DateTime!
   exercises: [ExamExercise!]!
@@ -532,6 +535,7 @@ input ExamSubmissionPointsInput {
 
 type ExamSummary {
   id: ID!
+  tableId: ID!
   title: String!
   updatedAt: DateTime!
   exerciseCount: Int!
@@ -783,9 +787,7 @@ enum FormulaValueType {
 input GenerateExamVariantsInput {
   examId: ID!
 
-  """
-  Varianti personalizzate per gli studenti della tabella collegata al compito.
-  """
+  """Varianti personalizzate per gli studenti della prova."""
   personal: Boolean! = false
 
   """Numero di varianti anonime."""
@@ -898,8 +900,11 @@ type Mutation {
   updateCourseNotes(courseId: ID!, notes: String!): CourseNotesResult!
   createTable(input: CreateTableInput!): TableResult!
 
+  """Nome, data e luogo della prova."""
+  updateTable(input: UpdateTableInput!): TableResult!
+
   """
-  Elimina la tabella con studenti, colonne, celle e viste; le altre tabelle e i compiti non cambiano.
+  Elimina la prova con studenti, colonne, celle e viste, ma soltanto se non ha compiti (TABLE_HAS_EXAMS); le altre prove non cambiano.
   """
   deleteTable(id: ID!): TableResult!
   addStudent(input: AddStudentInput!): StudentResult!
@@ -1786,9 +1791,6 @@ input UpdateExamInput {
   """Assente per lasciarla invariata."""
   header: String = null
 
-  """Assente per lasciarla invariata, null per toglierla."""
-  date: Date
-
   """Assente per lasciarlo invariato, null per toglierlo."""
   durationMinutes: Int
 
@@ -1799,9 +1801,9 @@ input UpdateExamInput {
   template: ExamTemplate = null
 
   """
-  Tabella della prova; assente per lasciarla invariata, null per toglierla.
+  Prova del compito, nello stesso corso; assente per lasciarla invariata.
   """
-  tableId: ID
+  tableId: ID = null
 }
 
 input UpdateExamSubmissionInput {
@@ -1817,6 +1819,19 @@ input UpdateExamSubmissionInput {
 
   """Punti degli esercizi indicati; gli altri restano."""
   points: [ExamSubmissionPointsInput!] = null
+}
+
+input UpdateTableInput {
+  id: ID!
+  name: String!
+
+  """
+  Data della prova e dei suoi compiti; assente per lasciarla invariata, null per toglierla.
+  """
+  date: Date
+
+  """Assente per lasciarlo invariato, null per toglierlo."""
+  location: String
 }
 
 type User {

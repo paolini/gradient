@@ -52,7 +52,7 @@ export function TeachersSection({ course }: { course: Course }) {
   }, 'Abbandono non riuscito.');
 
   const remove = () => run(async () => {
-    const answer = window.prompt(`Eliminare definitivamente il corso «${course.name}» con tutte le tabelle, i voti, i compiti, le scansioni e gli esercizi del corso? L'operazione non si può annullare.\n\nPer confermare scrivi il nome del corso.`);
+    const answer = window.prompt(`Eliminare definitivamente il corso «${course.name}» con tutte le prove, i voti, i compiti, le scansioni e gli esercizi del corso? L'operazione non si può annullare.\n\nPer confermare scrivi il nome del corso.`);
     if (answer === null) return;
     if (answer.trim() !== course.name) throw new Error('Il nome non corrisponde: il corso non è stato eliminato.');
     requireSuccess((await graphql<{ deleteCourse: MutationResult<object> }>(operations.deleteCourse, { id: course.id })).deleteCourse);

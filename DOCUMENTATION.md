@@ -41,7 +41,7 @@ Non sono ancora implementati collegamento account, pannello amministrativo, impo
 
 ## Accesso
 
-Chiunque completi il login con **Google** o **UniPi (WSO2)** può accedere e creare corsi; ciascun utente può leggere e modificare soltanto i corsi di cui è docente, comprese tabelle e righe studente. I controlli sono applicati dal backend anche quando vengono inviati direttamente gli ID. Un eventuale accesso per gli studenti sarà discusso in seguito.
+Chiunque completi il login con **Google** o **UniPi (WSO2)** può accedere e creare corsi; ciascun utente può leggere e modificare soltanto i corsi di cui è docente, comprese tabelle e righe studente. I controlli sono applicati dal backend anche quando vengono inviati direttamente gli ID. L'accesso degli studenti ai propri risultati è previsto ma non implementato (vedi «Prove e portale pubblico»).
 
 ### Docenti del corso
 
@@ -116,8 +116,8 @@ Decisa e implementata il 18 dicembre 2026. La barra in alto contiene le breadcru
 
 - il primo segmento è il marchio «∇ gradient» con la versione e porta alla dashboard: elenco dei corsi, tabelle condivise con l'utente ed esercizi personali; in futuro anche gli esercizi pubblici;
 - l'ultimo segmento è il titolo della pagina, che non ha più un `<h1>`, per lasciare spazio soprattutto alle tabelle; è anche il titolo della scheda del browser («Prova parziale n. 1 · gradient»). I dettagli della pagina (data, luogo e numero di studenti di una tabella, modello e conteggi di un compito, stato di una scansione, tipo di un esercizio) lo seguono nella barra, più piccoli; titolo e dettagli interi si leggono al passaggio del mouse. Sotto la barra resta soltanto la riga dei pulsanti;
-- nella pagina della tabella i pulsanti stanno in una sola riga con quelli della vista: Grafici…, il menu «Tabella ▾» (Carica CSV…, Esporta CSV…, Esporta PDF…, Copia…, Condivisioni…, Elimina tabella… o Esci dalla tabella…), «+ Studente», che mostra la riga di inserimento in fondo alla griglia, altrimenti nascosta, e «+ Colonna»;
-- i segmenti intermedi sono cliccabili e si accorciano con «…» sugli schermi stretti, con il nome completo al passaggio del mouse. Il corso compare con nome e anno accademico. Tabelle e compiti non hanno un segmento proprio, anche se sono nell'indirizzo, perché la pagina del corso li elenca: per esempio Gradient › Analisi Matematica · 2026/27 › Prova parziale n. 1, oppure Gradient › Corso › Compito › scansione.pdf. Gli esercizi del corso sono Gradient › Corso › Esercizi del corso › Esercizio, quelli personali Gradient › Esercizi personali › Esercizio;
+- nella pagina della tabella i pulsanti stanno in una sola riga con quelli della vista: Grafici…, il menu «Compiti ▾» (compiti della prova e Nuovo compito…), il menu «Prova ▾» (Nome, data e luogo…, Carica CSV…, Esporta CSV…, Esporta PDF…, Copia…, Condivisioni…, Elimina prova… o Esci dalla prova…), «+ Studente», che mostra la riga di inserimento in fondo alla griglia, altrimenti nascosta, e «+ Colonna»;
+- i segmenti intermedi sono cliccabili e si accorciano con «…» sugli schermi stretti, con il nome completo al passaggio del mouse. Il corso compare con nome e anno accademico. Dal 25 dicembre 2026 il compito segue la sua prova: per esempio Gradient › Analisi Matematica · 2026/27 › Prova parziale n. 1 › Compito; nella pagina di una scansione la prova non compare: Gradient › Corso › Compito › scansione.pdf. Gli esercizi del corso sono Gradient › Corso › Esercizi del corso › Esercizio, quelli personali Gradient › Esercizi personali › Esercizio;
 - in una tabella condivisa il corso non è cliccabile, perché chi riceve la condivisione non vede la pagina del corso;
 - gli esercizi personali sono raggiungibili anche dal menu utente, insieme ai token API;
 - con modifiche non salvate (editor degli esercizi) i segmenti chiedono conferma prima di lasciare la pagina.
@@ -127,15 +127,73 @@ Decisa e implementata il 18 dicembre 2026. La barra in alto contiene le breadcru
 - **Utente**: persona che accede all'applicazione.
 - **Corso**: una specifica edizione dell'insegnamento, per esempio Analisi 1 nell'anno accademico 2026/27; raccoglie studenti, tabelle e prove. Comprende il corso di laurea come campo testuale facoltativo e note libere riservate ai docenti.
 - **Docente del corso**: collega un utente a un corso; un solo ruolo, con gli stessi permessi per tutti i docenti (vedi «Docenti del corso»).
-- **Studente**: persona valutata, identificata dalla matricola; non richiede un account utente. Un eventuale collegamento a un account sarà discusso con l'accesso degli studenti.
+- **Studente**: persona valutata, identificata dalla matricola; non richiede un account utente. Il collegamento a un account è discusso in «Prove e portale pubblico».
 - **Tabella**: appartiene a un corso e contiene colonne configurabili; ogni riga rappresenta uno studente del corso. Tabelle diverse possono includere sottoinsiemi diversi di studenti. I collegamenti tra tabelle usano l'identità dello studente, non la posizione della riga.
-- **Prova**: informazioni specifiche di un compitino, scritto o orale, associate a una tabella.
+- **Prova**: un compitino, uno scritto o un orale. Deciso e implementato il 25 dicembre 2026: ogni tabella è una prova (vedi «Prove e portale pubblico»); «tabella» indica la griglia dei suoi studenti.
 
-Si possono creare anche tabelle che non corrispondono a prove d'esame. Nella prima fase non sono previste tabelle con righe arbitrarie: una riga rappresenta sempre uno studente.
+Non sono previste tabelle con righe arbitrarie: una riga rappresenta sempre uno studente. Fino al 25 dicembre 2026 erano ammesse anche tabelle non corrispondenti a prove d'esame.
 
 Ogni tabella può avere una data facoltativa (senza orario) e un luogo facoltativo. I moduli di creazione permettono di inserirli e l'interfaccia li mostra per la tabella selezionata. I campi testuali aggiuntivi ammettono fino a 200 caratteri; vuoti o composti da soli spazi vengono memorizzati come mancanti.
 
 La rappresentazione dei dati descritta in questo file è logica e non impone tipi o strutture specifici del database.
+
+### Prove e portale pubblico
+
+Deciso il 25 dicembre 2026. La struttura è **implementata** (migrazione `0030`); la pubblicazione **non ancora**.
+
+#### Struttura
+
+```
+Corso
+├── Prova «Primo scritto»    data, luogo, studenti e voti (la tabella attuale)
+│   ├── Compito «Parte A»    testo, varianti, stampa, scansioni
+│   │   └── Elaborati        uno per studente
+│   └── Compito «Parte B»
+└── Prova «Orale»            nessun compito
+```
+
+- la **prova** è la tabella attuale, che cambia nome: non è un'entità nuova accanto alla tabella. Identificativi, condivisioni, viste e storico restano validi. Non ci sono tabelle che non sono prove, quindi non serve distinguerne il tipo;
+- ogni **compito** appartiene a una prova, obbligatoriamente; una prova ha zero o più compiti. Un compito nuovo si crea dentro una prova, anche se questa non ha ancora studenti;
+- **compito** ed **elaborato** conservano il significato attuale;
+- una prova ha una sola data, che vale per tutti i suoi compiti: la data propria del compito si elimina e i fogli stampano quella della prova. Anche il luogo resta della prova;
+- la pagina della prova riunisce voti e compiti (menu «Compiti ▾»), in seguito anche la pubblicazione; nome, data e luogo si modificano da «Prova ▾»; la pagina del corso elenca i compiti sotto la loro prova;
+- un compito si può spostare in un'altra prova dello stesso corso dalle sue impostazioni;
+- nome cambiato soltanto nell'interfaccia e nella documentazione: restano `course_tables` nel database, i nomi GraphQL e gli indirizzi delle pagine;
+- la registrazione dei risultati nella tabella resta esplicita;
+- una prova che ha compiti non si elimina: prima vanno eliminati i compiti, per non perdere per sbaglio scansioni ed elaborati;
+- un compito nuovo prende all'inizio il nome della prova, modificabile: è il titolo stampato sui fogli;
+- migrazione: un compito senza tabella riceve una prova nuova con il suo titolo e la sua data; se soltanto il compito ha la data, passa alla prova; se le date di compito e tabella sono diverse, o due compiti della stessa tabella hanno date diverse, la migrazione si interrompe senza modificare nulla ed elenca i casi, che risolve il docente, senza scelte automatiche.
+
+#### Pubblicazione
+
+Il portale elenca senza login i corsi pubblicati. Ogni voce è spenta finché un docente del corso non la attiva:
+
+| Livello | Voci |
+|---|---|
+| Corso | nome e anno accademico; docenti (soltanto i nomi, senza email) |
+| Prova | nome e data; luogo; risultati personali, con login |
+| Compito | testo; soluzioni; risposte giuste per codice |
+
+- se il corso non è pubblicato non si vede nulla di ciò che contiene; toglierlo dal portale nasconde tutto senza perdere le scelte sulle singole voci;
+- i risultati personali appartengono alla prova, quindi possono comprendere colonne scelte della tabella, come il voto finale, e valgono anche per gli orali. Hanno controlli di accesso propri, distinti da «docente del corso» e dalle condivisioni;
+- i link `/r/{codice}` esistenti restano validi come scorciatoia a un compito;
+- per ora ogni docente può pubblicare i propri corsi, senza un elenco di docenti abilitati. Conseguenza accettata: chiunque acceda può creare e pubblicare un corso con nomi qualsiasi.
+
+Proposte non ancora decise:
+
+- attivazione sempre manuale, senza pubblicazione programmata; testo, soluzioni, risposte e risultati attivabili soltanto dal giorno della prova, con conferma se è il giorno stesso, perché la prova non ha un orario;
+- mostrare allo studente risposte date, punteggio e ritagli del foglio già conservati (griglia e intestazione), con le risposte giuste soltanto se pubblicate; escludere e segnalare al docente gli elaborati con abbinamento da confermare, fogli da rivedere o studente duplicato;
+
+Questioni aperte:
+
+- come riconoscere lo studente: con l'email verificata dell'account confrontata con quella della riga, oppure con la matricola, se UniPi la fornisce al login (da verificare con un account studente).
+
+Deciso il 25 dicembre 2026: la pagina intera scansionata non si mostra agli studenti e quindi non si conserva.
+
+Situazioni da tenere presenti per il futuro, che per ora non si considerano nel progetto:
+
+- **prove parziali** (compitini): più prove in date diverse durante l'anno che contano tutte insieme come un'unica prova scritta;
+- **test settimanali**: prove che non contano per il voto, ma che può essere utile vedere nei dati sintetici del corso.
 
 ### Identità degli studenti
 
@@ -182,7 +240,7 @@ Selezione delle righe, impostazione di un valore e rimozione (implementate):
 - la rimozione elimina le righe e tutte le loro celle soltanto dalla tabella corrente: le righe con la stessa matricola nelle altre tabelle del corso non cambiano. È tutto o niente: se una riga non appartiene più alla tabella non si rimuove nulla. Non è prevista una funzione di annullamento;
 - altre azioni sulla selezione (per esempio la copia) e la selezione di intervalli di celle restano proposte da concordare.
 
-Eliminazione di una tabella (implementata): il pulsante «Elimina tabella» nella pagina della tabella, con conferma, elimina la tabella con tutte le righe, le colonne, le celle e le viste, poi torna alla pagina del corso. Le altre tabelle del corso non cambiano. I compiti non cambiano: i codici personali generati dalla tabella perdono il collegamento alla riga ma conservano matricola, cognome e nome copiati alla generazione. Non è prevista una funzione di annullamento.
+Eliminazione di una prova (implementata; dal 25 dicembre 2026 rifiutata se la prova ha compiti): «Elimina prova…» nel menu «Prova ▾», con conferma, elimina la tabella con tutte le righe, le colonne, le celle e le viste, poi torna alla pagina del corso. Le altre prove del corso non cambiano. I compiti si eliminano prima, dalla loro pagina.
 
 ## Tabelle delle prove
 
@@ -269,7 +327,7 @@ Decisioni concordate, non ancora implementate:
 - lo schema di punteggio (risposta giusta, sbagliata, vuota) è unico per tutti gli esercizi del compito;
 - gli esercizi, con le loro varianti, stanno in un archivio riutilizzabile; il compito ne conserva una copia fissa, così le modifiche all'archivio non alterano compiti già generati. È deciso il passaggio a revisioni immutabili, descritto in «Revisioni degli esercizi e contenitori».
 - ogni variante di esercizio ha esattamente una risposta corretta; lo studente ne indica una sola oppure nessuna.
-- il compito appartiene al corso e può essere preparato prima che esista la tabella della prova. Deciso il 12 dicembre 2026: ogni compito va collegato a una tabella della prova, scelta nelle impostazioni del compito; i suoi studenti sono i candidati per i fogli dei codici anonimi nella lettura ottica. Il collegamento è facoltativo per i compiti esistenti e diventa necessario per l'abbinamento; se renderlo obbligatorio già alla creazione del compito è ancora da decidere. Una tabella si collega inoltre a un compito tramite le colonne risposte e codice compito, e può collegarsi a più compiti, per esempio parti corrette separatamente. I compiti personali si generano per gli studenti di una tabella scelta al momento della generazione, legando il codice alla matricola.
+- il compito appartiene al corso e può essere preparato prima che esista la tabella della prova. Deciso il 12 dicembre 2026: ogni compito va collegato a una tabella della prova, scelta nelle impostazioni del compito; i suoi studenti sono i candidati per i fogli dei codici anonimi nella lettura ottica. Il collegamento è facoltativo per i compiti esistenti e diventa necessario per l'abbinamento; dal 25 dicembre 2026 ogni compito appartiene a una prova fin dalla creazione (vedi «Prove e portale pubblico»). Una tabella si collega inoltre a un compito tramite le colonne risposte e codice compito, e può collegarsi a più compiti, per esempio parti corrette separatamente. I compiti personali si generano per gli studenti di una tabella scelta al momento della generazione, legando il codice alla matricola.
 
 Proposta approvata nelle linee generali, con dettagli da definire durante l'implementazione:
 
@@ -360,7 +418,7 @@ Il modello **A3 due esercizi aperti** stampa per ogni codice un A3 fronte-retro 
 
 Restano rinviati un modello A3 più generale (da uno a quattro esercizi, eventualmente misti) e la stampa di compiti misti. Le soluzioni si stampano dalla sezione «Per gli studenti» (vedi sopra, 16 dicembre 2026).
 
-Se si cambia la tabella collegata dopo aver generato varianti personali (deciso il 12 dicembre 2026), le impostazioni lo segnalano ma lo consentono: le varianti già generate restano con i dati copiati e le nuove sono per gli studenti della nuova tabella che non ne hanno una. Il termine «tabella» resta anche per le tabelle collegate ai compiti: «valutazione» sarebbe meno chiaro per tabelle senza voti, come gli iscritti. Resta da definire per i passi successivi l'eventuale posizione fissa di singoli esercizi nel foglio.
+Se si cambia la prova del compito dopo aver generato varianti personali (deciso il 12 dicembre 2026), le impostazioni lo segnalano ma lo consentono: le varianti già generate restano con i dati copiati e le nuove sono per gli studenti della nuova tabella che non ne hanno una. Il termine «tabella» resta anche per le tabelle collegate ai compiti: «valutazione» sarebbe meno chiaro per tabelle senza voti, come gli iscritti. Resta da definire per i passi successivi l'eventuale posizione fissa di singoli esercizi nel foglio.
 
 ### Revisioni degli esercizi e contenitori
 
@@ -596,6 +654,8 @@ Il riepilogo è anche l'elenco degli studenti del corso. Decisioni concordate:
 - nome e cognome nel riepilogo sono presi dalla prova più recente in cui compare la matricola e non si modificano nel riepilogo: si correggono nella prova. Questo non sincronizza i dati tra le tabelle delle prove.
 
 La prova più recente si stabilisce con la data della tabella; per le tabelle senza data si usa la data di creazione. Restano da definire il trattamento dell'email e l'eventuale aggiunta manuale di righe al riepilogo.
+
+Orientamento del 25 dicembre 2026, da confermare: il riepilogo sarà probabilmente prodotto in automatico, sintetizzando tutti i dati del corso. Resta da stabilire quanto sia ancora configurabile dal docente.
 
 ### Flag DSA e DIS
 

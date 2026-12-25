@@ -89,7 +89,7 @@ def sheet_of(variant) -> PrintSheet:
 def prepare(course, data, paper: str, flip_back: bool = False, unprinted: bool = False) -> Prepared | JSONResponse:
     """Dati e frammenti del modello del compito, oppure l'errore da restituire. Con unprinted soltanto
     le varianti mai stampate."""
-    date = format_date(data.exam.date) if data.exam.date else ""
+    date = format_date(data.table.date) if data.table.date else ""
     heading = f"{course.name} · {course.academic_year}"
     titles = {item.id: item.title for item in data.exercises}
     exercises = [copy_of(item) for item in data.exercises]
@@ -170,7 +170,7 @@ async def exam_pdf(exam_id: str, request: Request, paper: str = "a3", flip_back:
                                     single_layout(data.exercises) if prepared.open and not prepared.variants else None)
     except InputError as error:
         return problem(str(error), error.code, 409)
-    return pdf_response(pdf, prepared.title, data.exam.date)
+    return pdf_response(pdf, prepared.title, data.table.date)
 
 
 
@@ -214,7 +214,7 @@ async def submission_pdf(exam_id: str, submission_id: str, request: Request, use
         return problem("Elaborato non trovato.", "NOT_FOUND", 404)
     variant = next(item for item in data.variants if item.id == submission.variant_id)
     last_name, first_name, matricola = review_student(data, submission, variant)
-    date = format_date(data.exam.date) if data.exam.date else ""
+    date = format_date(data.table.date) if data.table.date else ""
     heading = f"{course.name} · {course.academic_year}"
     titles = {item.id: item.title for item in data.exercises}
     exercises = [copy_of(item) for item in data.exercises]
@@ -246,7 +246,7 @@ async def submission_pdf(exam_id: str, submission_id: str, request: Request, use
     except TypstRenderError as error:
         return typst_problem(error, labels)
     suffix = f" {variant.code}" if variant.code is not None else ""
-    return inline_pdf(pdf, file_stem(data.exam.title + suffix, data.exam.date) + ".pdf")
+    return inline_pdf(pdf, file_stem(data.exam.title + suffix, data.table.date) + ".pdf")
 
 README = """Sorgente Typst del compito «{title}», esportato da Gradient.
 
@@ -295,7 +295,7 @@ async def exam_typst(exam_id: str, request: Request, paper: str = "a3", flip_bac
     prepared = prepare(course, data, paper, flip_back, unprinted)
     if isinstance(prepared, JSONResponse):
         return prepared
-    stem = file_stem(prepared.title, data.exam.date)
+    stem = file_stem(prepared.title, data.table.date)
     return typst_zip(stem, prepared.template, prepared.document, prepared.files,
                      README.format(title=prepared.title, stem=stem, omr="" if prepared.open else OMR_NOTE))
 
@@ -313,7 +313,7 @@ async def exam_answers_qr(exam_id: str, request: Request, user=Depends(require_u
     url = request.app.state.settings.auth_base_url.rstrip("/") + f"/r/{data.exam.answers_token}"
     copies = {item.id: copy_of(item) for item in data.exercises}
     keys = [(variant.code, answer_key(variant.layout, copies)) for variant in data.variants if variant.code is not None]
-    date = format_date(data.exam.date) if data.exam.date else ""
+    date = format_date(data.table.date) if data.table.date else ""
     try:
         document = sheet_data(f"{course.name} · {course.academic_year}", data.exam.title, date, url, keys)
     except SheetOverflow:
@@ -326,7 +326,7 @@ async def exam_answers_qr(exam_id: str, request: Request, user=Depends(require_u
 
     if len(pypdfium2.PdfDocument(pdf)) > 1:
         return problem("I codici sono troppi per stare in una pagina insieme al QR.", "SHEET_OVERFLOW")
-    return pdf_response(pdf, data.exam.title + " risposte QR", data.exam.date)
+    return pdf_response(pdf, data.exam.title + " risposte QR", data.table.date)
 
 
 SOLUTIONS_README = """Sorgente Typst {what} del compito «{title}», esportato da Gradient.
@@ -354,10 +354,10 @@ async def solutions_source(exam_id: str, request: Request, practice: bool, user)
     exercises = [SolutionExercise(item.id, item.title, item.kind, item.variants, item.fixed_options,
                                   format_decimal(item.points) if item.points is not None else None) for item in data.exercises]
     document, files, labels = solutions_document(
-        f"{course.name} · {course.academic_year}", data.exam.title, format_date(data.exam.date) if data.exam.date else "", exercises,
+        f"{course.name} · {course.academic_year}", data.exam.title, format_date(data.table.date) if data.table.date else "", exercises,
         seed=data.exam.id, practice=practice,
         points=tuple(format_decimal(value) for value in (data.exam.points_correct, data.exam.points_wrong, data.exam.points_blank)))
-    return data.exam.title, data.exam.date, document, files, labels
+    return data.exam.title, data.table.date, document, files, labels
 
 
 @router.get("/exams/{exam_id}/solutions", include_in_schema=False)

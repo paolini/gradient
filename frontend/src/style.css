@@ -42,6 +42,9 @@ legend { padding: 0; font-weight: 650; font-size: 14px; margin-bottom: 14px; }
 .link-list a { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 16px; padding: 14px 8px; color: inherit; text-decoration: none; border-radius: 6px; }
 .link-list a:hover { background: #f3f6f5; }
 .link-list span { color: #536770; font-size: 14px; }
+.link-list.nested { margin: 0 0 10px 24px; }
+.link-list.nested a { padding: 8px; }
+.link-list.nested button { margin: 6px 8px; }
 
 .dialog { width: min(480px, calc(100vw - 32px)); max-height: calc(100vh - 48px); padding: 24px; border: 0; border-radius: 12px; box-shadow: 0 20px 50px rgba(23,44,53,.3); color: inherit; }
 .dialog.wide { width: min(960px, calc(100vw - 32px)); }
@@ -112,6 +115,8 @@ label.inline select { width: auto; padding: 8px 10px; }
 .menu-list { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; min-width: 210px; background: white; border: 1px solid #dbe3e0; border-radius: 10px; box-shadow: 0 10px 30px rgba(23,44,53,.18); padding: 6px; }
 .menu-list [role="menuitem"], .menu-list [role="menuitemradio"] { display: block; width: 100%; text-align: left; background: transparent; color: #172c35; padding: 8px 10px; font-weight: 500; }
 .menu-list [role="menuitem"]:hover:not(:disabled), .menu-list [role="menuitem"]:focus-visible, .menu-list [role="menuitemradio"]:hover, .menu-list [role="menuitemradio"]:focus-visible { background: #f3f6f5; }
+.menu-list a[role="menuitem"] { box-sizing: border-box; text-decoration: none; border-radius: 6px; }
+.menu-list p { margin: 0; padding: 8px 10px; color: #536770; }
 .menu-list .danger { color: #a33a1f; }
 .hint { font-size: 12px; color: #71817d; margin: 10px 0 0; }
 

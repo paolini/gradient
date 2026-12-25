@@ -508,6 +508,14 @@ class CreateTableInput:
 
 
 @strawberry.input
+class UpdateTableInput:
+    id: strawberry.ID
+    name: str
+    date: Date | None = strawberry.field(default=strawberry.UNSET, description="Data della prova e dei suoi compiti; assente per lasciarla invariata, null per toglierla.")
+    location: str | None = strawberry.field(default=strawberry.UNSET, description="Assente per lasciarlo invariato, null per toglierlo.")
+
+
+@strawberry.input
 class AddStudentInput:
     table_id: strawberry.ID
     matricola: str | None = None
@@ -954,13 +962,13 @@ class Exam:
     points_wrong: str
     points_blank: str
     header: str = strawberry.field(description="Intestazione in Typst stampata in ogni foglio.")
-    date: Date | None
+    date: Date | None = strawberry.field(description="Data della prova: si modifica con updateTable.")
     duration_minutes: int | None = strawberry.field(description="Tempo a disposizione in minuti.")
     complement_correction: bool = strawberry.field(description="Annerire le altre caselle corregge la risposta, annerirle tutte la annulla.")
     template: ExamTemplate
     answers_token: str | None = strawberry.field(description="Codice del link pubblico /r/{codice} con le risposte giuste di ogni codice compito; null se il link non è stato creato. Non cambia mai.")
     answers_enabled: bool = strawberry.field(description="Il link pubblico mostra le risposte soltanto se attivo.")
-    table_id: strawberry.ID | None = strawberry.field(description="Tabella della prova: i suoi studenti sono i candidati per i fogli dei codici anonimi.")
+    table_id: strawberry.ID = strawberry.field(description="Prova del compito: i suoi studenti sono i candidati per i fogli dei codici anonimi.")
     created_at: datetime
     updated_at: datetime
     exercises: list[ExamExercise]
@@ -971,6 +979,7 @@ class Exam:
 @strawberry.type
 class ExamSummary:
     id: strawberry.ID
+    table_id: strawberry.ID
     title: str
     updated_at: datetime
     exercise_count: int
@@ -1001,7 +1010,7 @@ class CreateSubmissionsResult:
 
 @strawberry.input
 class CreateExamInput:
-    course_id: strawberry.ID
+    table_id: strawberry.ID = strawberry.field(description="Prova del compito.")
     title: str
 
 
@@ -1013,11 +1022,10 @@ class UpdateExamInput:
     points_wrong: str
     points_blank: str
     header: str | None = strawberry.field(default=None, description="Assente per lasciarla invariata.")
-    date: Date | None = strawberry.field(default=strawberry.UNSET, description="Assente per lasciarla invariata, null per toglierla.")
     duration_minutes: int | None = strawberry.field(default=strawberry.UNSET, description="Assente per lasciarlo invariato, null per toglierlo.")
     complement_correction: bool | None = strawberry.field(default=None, description="Assente per lasciarla invariata.")
     template: ExamTemplate | None = strawberry.field(default=None, description="Assente per lasciarlo invariato.")
-    table_id: strawberry.ID | None = strawberry.field(default=strawberry.UNSET, description="Tabella della prova; assente per lasciarla invariata, null per toglierla.")
+    table_id: strawberry.ID | None = strawberry.field(default=None, description="Prova del compito, nello stesso corso; assente per lasciarla invariata.")
 
 
 @strawberry.input
@@ -1052,7 +1060,7 @@ class ReorderExamExercisesInput:
 @strawberry.input
 class GenerateExamVariantsInput:
     exam_id: strawberry.ID
-    personal: bool = strawberry.field(default=False, description="Varianti personalizzate per gli studenti della tabella collegata al compito.")
+    personal: bool = strawberry.field(default=False, description="Varianti personalizzate per gli studenti della prova.")
     count: int | None = strawberry.field(default=None, description="Numero di varianti anonime.")
 
 
@@ -1132,8 +1140,8 @@ def exam_type(data):
     return Exam(
         id=strawberry.ID(exam.id), course_id=strawberry.ID(exam.course_id), title=exam.title,
         points_correct=format_decimal(exam.points_correct), points_wrong=format_decimal(exam.points_wrong),
-        points_blank=format_decimal(exam.points_blank), header=exam.header or "", date=exam.date, duration_minutes=exam.duration_minutes, complement_correction=exam.complement_correction, template=ExamTemplate(exam.template), answers_token=exam.answers_token, answers_enabled=exam.answers_enabled,
-        table_id=strawberry.ID(exam.table_id) if exam.table_id else None, created_at=exam.created_at, updated_at=exam.updated_at,
+        points_blank=format_decimal(exam.points_blank), header=exam.header or "", date=data.table.date, duration_minutes=exam.duration_minutes, complement_correction=exam.complement_correction, template=ExamTemplate(exam.template), answers_token=exam.answers_token, answers_enabled=exam.answers_enabled,
+        table_id=strawberry.ID(exam.table_id), created_at=exam.created_at, updated_at=exam.updated_at,
         exercises=[ExamExercise(
             id=strawberry.ID(item.id), source_id=strawberry.ID(item.source_id) if item.source_id else None,
             course_source_id=strawberry.ID(item.course_source_id) if item.course_source_id else None, title=item.title,
@@ -1747,7 +1755,7 @@ class Query:
     @strawberry.field(description="Compiti a risposta multipla del corso, dal più recente.")
     async def exams(self, info: Info, course_id: strawberry.ID) -> list[ExamSummary]:
         rows = await execute(info.context["store"].exams(str(course_id)))
-        return [ExamSummary(id=strawberry.ID(exam.id), title=exam.title, updated_at=exam.updated_at, exercise_count=exercises,
+        return [ExamSummary(id=strawberry.ID(exam.id), table_id=strawberry.ID(exam.table_id), title=exam.title, updated_at=exam.updated_at, exercise_count=exercises,
                             variant_count=variants, submission_count=submissions)
                 for exam, exercises, variants, submissions in rows]
 
@@ -1868,7 +1876,13 @@ class Mutation:
     async def create_table(self, info: Info, input: CreateTableInput) -> TableResult:
         return await mutate(info.context["store"].create_table(str(input.course_id), input.name, input.date, input.location), TableResult, "table", table_type)
 
-    @strawberry.mutation(description="Elimina la tabella con studenti, colonne, celle e viste; le altre tabelle e i compiti non cambiano.")
+    @strawberry.mutation(description="Nome, data e luogo della prova.")
+    async def update_table(self, info: Info, input: UpdateTableInput) -> TableResult:
+        operation = info.context["store"].update_table(str(input.id), input.name, date=given(input.date), clear_date=input.date is None,
+                                                       location=given(input.location), clear_location=input.location is None)
+        return await mutate(operation, TableResult, "table", table_type)
+
+    @strawberry.mutation(description="Elimina la prova con studenti, colonne, celle e viste, ma soltanto se non ha compiti (TABLE_HAS_EXAMS); le altre prove non cambiano.")
     async def delete_table(self, info: Info, id: strawberry.ID) -> TableResult:
         return await mutate(info.context["store"].delete_table(str(id)), TableResult, "table", table_type)
 
@@ -1980,15 +1994,14 @@ class Mutation:
 
     @strawberry.mutation
     async def create_exam(self, info: Info, input: CreateExamInput) -> ExamResult:
-        return await mutate(info.context["store"].create_exam(str(input.course_id), input.title), ExamResult, "exam", exam_type)
+        return await mutate(info.context["store"].create_exam(str(input.table_id), input.title), ExamResult, "exam", exam_type)
 
     @strawberry.mutation(description="Titolo e schema di punteggio; modificabili anche dopo la generazione dei codici.")
     async def update_exam(self, info: Info, input: UpdateExamInput) -> ExamResult:
         operation = info.context["store"].update_exam(str(input.id), input.title, input.points_correct, input.points_wrong, input.points_blank, input.header,
-            date=given(input.date), clear_date=input.date is None,
             duration=given(input.duration_minutes), clear_duration=input.duration_minutes is None,
             complement_correction=input.complement_correction, template=input.template.value if input.template else None,
-            table_id=str(input.table_id) if given(input.table_id) else None, clear_table=input.table_id is None)
+            table_id=str(input.table_id) if input.table_id else None)
         return await mutate(operation, ExamResult, "exam", exam_type)
 
     @strawberry.mutation(description="Crea, disattivato, il link pubblico con le risposte giuste, per stamparne il QR prima della prova; "

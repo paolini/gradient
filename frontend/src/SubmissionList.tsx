@@ -305,7 +305,7 @@ function SubmissionForm({ exam, submission, variant, reading, onChange, onClose 
   const openItems = exam.exercises.filter(item => item.kind === 'OPEN');
   const savedStudent = submission.studentMatch === 'new' ? NEW_STUDENT
     : submission.studentMatch === 'personal' ? EXPECTED : submission.student?.rowId ?? '';
-  const [students, setStudents] = useState<ExamStudent[] | null>(exam.tableId ? null : []);
+  const [students, setStudents] = useState<ExamStudent[] | null>(null);
   const [student, setStudent] = useState(savedStudent);
   const [newStudent, setNewStudent] = useState({
     matricola: submission.newStudent?.matricola ?? '', lastName: submission.newStudent?.lastName ?? '', firstName: submission.newStudent?.firstName ?? '' });
@@ -315,7 +315,6 @@ function SubmissionForm({ exam, submission, variant, reading, onChange, onClose 
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (!exam.tableId) return;
     let active = true;
     graphql<{ studentRows: ExamStudent[] }>(operations.scanStudents, { tableId: exam.tableId }).then(
       data => { if (active) setStudents([...data.studentRows].sort((a, b) => `${a.lastName} ${a.firstName}`.localeCompare(`${b.lastName} ${b.firstName}`, 'it'))); },
@@ -540,10 +539,10 @@ export default function SubmissionList({ exam, courseId, scanId, version = 0, on
   return <>
     {!scanId && <div className="section-heading"><h2>Elaborati</h2>
       <div className="actions">
-        {exam.tableId && !coded.length && exam.exercises.length > 0 && <button type="button" className="secondary" disabled={pending || reading} title="Compito a variante unica: un elaborato senza dati per ogni studente della tabella che non ne ha uno" onClick={fromTable}>Uno per ogni studente della tabella</button>}
+        {!coded.length && exam.exercises.length > 0 && <button type="button" className="secondary" disabled={pending || reading} title="Compito a variante unica: un elaborato senza dati per ogni studente della prova che non ne ha uno" onClick={fromTable}>Uno per ogni studente della prova</button>}
         {empty.length > 0 && <button type="button" className="secondary danger" disabled={pending || reading} onClick={() => remove(empty.map(item => item.id), false)}>Elimina quelli senza dati</button>}
         {exam.exercises.length > 0 && <button type="button" className="secondary" disabled={pending || reading} onClick={() => coded.length ? setAdding(value => !value) : add()}>+ Elaborato</button>}
-        {exam.tableId && withData > 0 && <button type="button" disabled={pending || reading} onClick={() => setRecording(true)}>Registra nella tabella…</button>}
+        {withData > 0 && <button type="button" disabled={pending || reading} onClick={() => setRecording(true)}>Registra nella tabella…</button>}
       </div></div>}
     {!scanId && <p className="hint">Un elaborato è il compito svolto da uno studente: variante, studente, risposte e punti degli esercizi aperti. Nasce senza dati quando una variante diventa definitiva o qui, e riceve i dati dalla lettura ottica o dall'inserimento a mano. Nell'elenco compaiono anche i fogli scansionati senza elaborato, da rivedere. La tabella cambia soltanto con «Registra nella tabella».</p>}
     {adding && <form className="inline-form" onSubmit={add}>
@@ -555,7 +554,7 @@ export default function SubmissionList({ exam, courseId, scanId, version = 0, on
     {error && <p role="alert" className="error">{error}</p>}
     {notice && <p role="status" className="notice">{notice}</p>}
     {sheets === null && !error ? <p role="status">Caricamento…</p> : !all.length
-      ? <p className="muted-text">{scanId ? 'Nessun foglio.' : coded.length ? 'Nessun elaborato. Quando distribuisci i fogli, rendi definitive le varianti stampate in «Varianti e stampa», oppure aggiungi gli elaborati a mano.' : exam.tableId ? 'Nessun elaborato. Creane uno per ogni studente della tabella, oppure aggiungili a mano.' : 'Nessun elaborato. Aggiungili a mano.'}</p>
+      ? <p className="muted-text">{scanId ? 'Nessun foglio.' : coded.length ? 'Nessun elaborato. Quando distribuisci i fogli, rendi definitive le varianti stampate in «Varianti e stampa», oppure aggiungi gli elaborati a mano.' : 'Nessun elaborato. Creane uno per ogni studente della prova, oppure aggiungili a mano.'}</p>
       : <>
         <div className="toolbar" role="group" aria-label="Filtro">
           {filters.map(value => <button key={value} type="button" className={filter === value ? 'small' : 'secondary small'} aria-pressed={filter === value} onClick={() => setFilter(value)}>

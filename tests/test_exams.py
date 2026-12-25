@@ -15,7 +15,7 @@ from sqlalchemy import delete, select
 
 from gradient.app import create_app
 from gradient.auth import COOKIE, save_login
-from gradient.models import ContainerRef, Course, CourseTeacher, CourseTable, ExamVariant, LoginSession, StudentRow, User, UserIdentity, HistoryEntry
+from gradient.models import ContainerRef, Course, CourseTeacher, CourseTable, Exam, ExamVariant, LoginSession, StudentRow, User, UserIdentity, HistoryEntry
 from gradient.services import InputError, Store, digest
 from revision_cleanup import delete_user_exercises
 
@@ -24,7 +24,7 @@ pytestmark = [
     pytest.mark.skipif(os.getenv("GRADIENT_TEST_DB") != "1", reason="Usare make test-db per abilitare MariaDB"),
 ]
 
-EXAM = ("id courseId title pointsCorrect pointsWrong pointsBlank"
+EXAM = ("id courseId tableId date title pointsCorrect pointsWrong pointsBlank"
         " exercises { id sourceId title fixedOptions variants { text options correct } }"
         " variants { id code personal matricola firstName lastName key layout { exerciseId variant options } printedAt inUse }"
         " submissions { id variantId code hasData answers key score points { exerciseId value } student { rowId } studentMatch }")
@@ -56,6 +56,7 @@ def users():
                 courses = list(await session.scalars(select(CourseTeacher.course_id).where(CourseTeacher.user_id.in_(ids))))
                 tables = select(CourseTable.id).where(CourseTable.course_id.in_(courses))
                 await session.execute(delete(StudentRow).where(StudentRow.table_id.in_(tables)))
+                await session.execute(delete(Exam).where(Exam.course_id.in_(courses)))
                 await session.execute(delete(CourseTable).where(CourseTable.course_id.in_(courses)))
                 # Compiti, esercizi copiati, varianti ed elaborati sono eliminati in cascata con il corso.
                 await session.execute(delete(HistoryEntry).where(HistoryEntry.course_id.in_(courses)))
@@ -96,8 +97,10 @@ def variant(text, options, correct):
     return {"text": text, "options": options, "correct": correct}
 
 
-def create_exam(client, course_id, title="Primo scritto"):
-    return gql(client, f"mutation($input: CreateExamInput!) {{ createExam(input: $input) {{ {RESULT} }} }}", input={"courseId": course_id, "title": title})["createExam"]
+def create_exam(client, course_id, title="Primo scritto", table_id=None):
+    """Compito di una prova: senza table_id ne crea una vuota."""
+    table_id = table_id or create_table(client, course_id)
+    return gql(client, f"mutation($input: CreateExamInput!) {{ createExam(input: $input) {{ {RESULT} }} }}", input={"tableId": table_id, "title": title})["createExam"]
 
 
 def add_exercises(client, exam_id, ids):
@@ -115,8 +118,15 @@ def link_table(client, exam_id, table_id):
                       "pointsBlank": exam["pointsBlank"], "tableId": table_id})["updateExam"]
 
 
+def update_table(client, exam_id, **values):
+    """Modifica la prova del compito."""
+    table_id = gql(client, "query($id: ID!) { exam(id: $id) { tableId } }", id=exam_id)["exam"]["tableId"]
+    return gql(client, "mutation($input: UpdateTableInput!) { updateTable(input: $input) { table { name date location } errors { field code } } }",
+               input={"id": table_id, "name": "Prova", **values})["updateTable"]
+
+
 def generate(client, exam_id, table_id=None, count=None, personal=None):
-    """Con table_id collega prima la tabella al compito e genera le varianti personali."""
+    """Con table_id sposta prima il compito in quella prova e genera le varianti personali."""
     if table_id is not None:
         linked = link_table(client, exam_id, table_id)
         if linked["errors"]:
@@ -292,7 +302,7 @@ def test_validation(users):
     assert wrong["errors"][0]["field"] == "pointsCorrect"
     add_exercises(client, exam_id, [save_exercise(client, "E", [variant("x", ["a", "b"], 0)])])
     other_course_table = create_table(client, create_course(client, "Altro"), [("1", "Neri")])
-    assert generate(client, exam_id, personal=True)["errors"][0]["code"] == "NO_TABLE"
+    assert generate(client, exam_id, personal=True)["errors"][0]["field"] == "tableId"
     assert generate(client, exam_id, table_id=other_course_table)["errors"][0]["code"] == "NOT_FOUND"
     assert generate(client, exam_id, table_id=create_table(client, course_id))["errors"][0]["field"] == "tableId"
 
@@ -440,14 +450,20 @@ def test_print_pdf(users):
     exam_id = create_exam(client, course_id, "Scritto di prova")["exam"]["id"]
     add_exercises(client, exam_id, [save_exercise(client, "Limite", [variant("$lim_(x->0) x$", ["$0$", "$1$"], 0)])])
     updated = gql(client, f"mutation($input: UpdateExamInput!) {{ updateExam(input: $input) {{ exam {{ header date }} errors {{ code }} }} }}",
-                  input={"id": exam_id, "title": "Scritto di prova", "pointsCorrect": "1", "pointsWrong": "0", "pointsBlank": "0", "header": " Durata: *90* minuti. ", "date": "2027-01-15", "durationMinutes": 90})
+                  input={"id": exam_id, "title": "Scritto di prova", "pointsCorrect": "1", "pointsWrong": "0", "pointsBlank": "0", "header": " Durata: *90* minuti. ", "durationMinutes": 90})
+    assert update_table(client, exam_id, date="2027-01-15", location=" Aula A ")["table"] == {"name": "Prova", "date": "2027-01-15", "location": "Aula A"}
+    # Data e luogo assenti: invariati.
+    assert update_table(client, exam_id, name="Scritto")["table"] == {"name": "Scritto", "date": "2027-01-15", "location": "Aula A"}
+    assert update_table(client, exam_id, name=" ")["errors"][0]["field"] == "name"
     assert updated["updateExam"]["exam"]["header"] == "Durata: *90* minuti."
     kept = gql(client, "mutation($input: UpdateExamInput!) { updateExam(input: $input) { exam { date header durationMinutes } } }",
                input={"id": exam_id, "title": "Scritto di prova", "pointsCorrect": "1", "pointsWrong": "0", "pointsBlank": "0"})
     assert kept["updateExam"]["exam"] == {"date": "2027-01-15", "header": "Durata: *90* minuti.", "durationMinutes": 90}
     cleared = gql(client, "mutation($input: UpdateExamInput!) { updateExam(input: $input) { exam { date durationMinutes } } }",
-                  input={"id": exam_id, "title": "Scritto di prova", "pointsCorrect": "1", "pointsWrong": "0", "pointsBlank": "0", "date": None, "durationMinutes": None})
-    assert cleared["updateExam"]["exam"] == {"date": None, "durationMinutes": None}
+                  input={"id": exam_id, "title": "Scritto di prova", "pointsCorrect": "1", "pointsWrong": "0", "pointsBlank": "0", "durationMinutes": None})
+    assert cleared["updateExam"]["exam"] == {"date": "2027-01-15", "durationMinutes": None}
+    assert update_table(client, exam_id, date=None, location=None)["table"] == {"name": "Prova", "date": None, "location": None}
+    assert read_exam(client, exam_id)["date"] is None
     off = gql(client, "mutation($input: UpdateExamInput!) { updateExam(input: $input) { exam { complementCorrection } } }",
               input={"id": exam_id, "title": "Scritto di prova", "pointsCorrect": "1", "pointsWrong": "0", "pointsBlank": "0", "complementCorrection": False})
     assert off["updateExam"]["exam"]["complementCorrection"] is False
@@ -481,9 +497,8 @@ def test_print_pdf(users):
     assert client.portal.call(printed_variants, client, exam_id) == printed
     assert client.get(f"/exams/{exam_id}/typst", headers={"X-Gradient-Request": ""}).status_code == 403
 
-    # Con la data del compito i nomi dei file iniziano con la data in formato inverso, anche dentro lo ZIP.
-    gql(client, "mutation($input: UpdateExamInput!) { updateExam(input: $input) { errors { code } } }",
-        input={"id": exam_id, "title": "Scritto di prova", "pointsCorrect": "1", "pointsWrong": "0", "pointsBlank": "0", "date": "2027-01-15"})
+    # Con la data della prova i nomi dei file iniziano con la data in formato inverso, anche dentro lo ZIP.
+    update_table(client, exam_id, date="2027-01-15")
     assert 'filename="2027-01-15-scritto-di-prova.pdf"' in client.get(url).headers["content-disposition"]
     dated = client.get(f"/exams/{exam_id}/typst")
     assert 'filename="2027-01-15-scritto-di-prova-typst.zip"' in dated.headers["content-disposition"]
@@ -547,10 +562,32 @@ def test_deleting_table_keeps_personal_variants(users):
     assert generate(client, exam["id"], table_id)["createdCount"] == 2
 
     result = gql(client, "mutation($id: ID!) { deleteTable(id: $id) { errors { code } } }", id=table_id)["deleteTable"]
-    assert result["errors"] == []
-    # Le varianti personali conservano i dati anagrafici copiati alla generazione.
-    codes = read_exam(client, exam["id"])["variants"]
-    assert sorted((code["matricola"], code["lastName"], code["personal"]) for code in codes) == [("100", "Rossi", True), ("200", "Bianchi", True)]
+    # Una prova con compiti non si elimina, e non perde nulla.
+    assert result["errors"][0]["code"] == "TABLE_HAS_EXAMS"
+    assert len(read_exam(client, exam["id"])["variants"]) == 2
+    assert len(gql(client, "query($id: ID!) { studentRows(tableId: $id) { id } }", id=table_id)["studentRows"]) == 2
+    gql(client, "mutation($id: ID!) { deleteExam(id: $id) { errors { code } } }", id=exam["id"])
+    assert gql(client, "mutation($id: ID!) { deleteTable(id: $id) { errors { code } } }", id=table_id)["deleteTable"]["errors"] == []
+
+
+def test_exam_belongs_to_a_table(users):
+    client, owner, other = users
+    client.cookies.set(COOKIE, owner)
+    course_id = create_course(client)
+    table_id = create_table(client, course_id)
+    exam = create_exam(client, course_id, table_id=table_id)["exam"]
+    listed = gql(client, "query($id: ID!) { exams(courseId: $id) { id tableId } }", id=course_id)["exams"]
+    assert listed == [{"id": exam["id"], "tableId": table_id}]
+    assert create_exam(client, course_id, table_id=str(uuid4()))["errors"][0]["code"] == "NOT_FOUND"
+    client.cookies.set(COOKIE, other)
+    assert create_exam(client, course_id, table_id=table_id)["errors"][0]["code"] == "NOT_FOUND"
+    denied = gql(client, "mutation($id: ID!) { updateTable(input: {id: $id, name: \"x\"}) { errors { code } } }", id=table_id)
+    assert denied["updateTable"]["errors"][0]["code"] == "NOT_FOUND"
+    client.cookies.set(COOKIE, owner)
+    # Il corso si elimina con prove e compiti.
+    deleted = gql(client, "mutation($id: ID!) { deleteCourse(id: $id) { errors { code } } }", id=course_id)
+    assert deleted["deleteCourse"]["errors"] == []
+    assert client.post("/graphql", json={"query": "query($id: ID!) { exam(id: $id) { id } }", "variables": {"id": exam["id"]}}).json()["errors"]
 
 
 SAVE = "mutation($input: SaveExerciseInput!) { saveExercise(input: $input) { exercise { id kind points variants { options correct solution } } errors { field message } } }"

@@ -134,7 +134,7 @@ def test_scan_flow(users):
     recorded = gql(client, RECORD, input={"examId": exam_id, "columns": []})["recordExamResults"]
     assert recorded["errors"][0]["code"] == "BUSY"
     client.portal.call(set_scan_status, client, result["id"], "done")
-    table_id = gql(client, "query($id: ID!) { courseTables(courseId: $id) { id } }", id=course_id)["courseTables"][0]["id"]
+    table_id = gql(client, "query($id: ID!) { exam(id: $id) { tableId } }", id=exam_id)["exam"]["tableId"]
     row_id = gql(client, "query($id: ID!) { studentRows(tableId: $id) { id } }", id=table_id)["studentRows"][0]["id"]
     # Un errore nelle risposte non salva neppure lo studente.
     failed = gql(client, confirm, input={"id": sheets[103]["id"], "answers": "Z", "student": {"rowId": row_id}})["confirmScanSheet"]
@@ -282,7 +282,7 @@ def test_record_exam_results(users):
     client, owner, other = users
     client.cookies.set(COOKIE, owner)
     course_id, exam_id = prepare(client)
-    table_id = gql(client, "query($id: ID!) { courseTables(courseId: $id) { id } }", id=course_id)["courseTables"][0]["id"]
+    table_id = gql(client, "query($id: ID!) { exam(id: $id) { tableId } }", id=exam_id)["exam"]["tableId"]
     pdf, layout = final_print(client, exam_id)
     key = {code["code"]: code["key"] for code in read_exam(client, exam_id)["variants"]}
     letter = "ABCD".index
@@ -290,13 +290,6 @@ def test_record_exam_results(users):
     marks = {101: {q: [letter(key[101][q])] for q in range(4)}, 102: {0: [0, 1]}, 103: {q: [letter(key[103][q])] for q in range(3)}}
     scan_id = client.post(f"/exams/{exam_id}/scans", content=scan(pdf, layout, marks, angle=0.3), headers=HEADERS).json()["id"]
     assert wait_scan(client, scan_id)["status"] == "done"
-
-    # Senza tabella collegata al compito non si registra.
-    gql(client, "mutation($input: UpdateExamInput!) { updateExam(input: $input) { errors { code } } }",
-        input={"id": exam_id, "title": "Scritto", "pointsCorrect": "2", "pointsWrong": "-0,5", "pointsBlank": "0", "tableId": None})
-    assert "Collegare una tabella" in client.post("/graphql", json={"query": RECORD_PREVIEW, "variables": {"id": exam_id}}).json()["errors"][0]["message"]
-    gql(client, "mutation($input: UpdateExamInput!) { updateExam(input: $input) { errors { code } } }",
-        input={"id": exam_id, "title": "Scritto", "pointsCorrect": "2", "pointsWrong": "-0,5", "pointsBlank": "0", "tableId": table_id})
 
     preview = gql(client, RECORD_PREVIEW, id=exam_id)["examRecordPreview"]
     assert [(c["field"], c["newName"]) for c in preview["columns"]] == [
@@ -374,7 +367,7 @@ def test_student_update_from_sheet(users):
     client, owner, _ = users
     client.cookies.set(COOKIE, owner)
     course_id, exam_id = prepare(client)
-    table_id = gql(client, "query($id: ID!) { courseTables(courseId: $id) { id } }", id=course_id)["courseTables"][0]["id"]
+    table_id = gql(client, "query($id: ID!) { exam(id: $id) { tableId } }", id=exam_id)["exam"]["tableId"]
     row_id = gql(client, "mutation($input: AddStudentInput!) { addStudent(input: $input) { row { id } errors { code } } }",
                  input={"tableId": table_id, "lastName": "Verdi", "firstName": "Anna"})["addStudent"]["row"]["id"]
     pdf, layout = final_print(client, exam_id)

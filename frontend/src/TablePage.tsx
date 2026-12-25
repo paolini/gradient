@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react';
 import { graphql, operations, requireSuccess } from './api';
-import type { Course, CourseTable, Formula, MutationResult, RowSort, SharedTable, StudentRow, TableColumn, TableView } from './api';
+import type { Course, CourseTable, ExamSummary, Formula, MutationResult, RowSort, SharedTable, StudentRow, TableColumn, TableView } from './api';
 import ColumnDialog from './ColumnDialog';
 import FormulaEditor, { formulaInput, formulaText, isComplete, treeFromFormula, useFormulaFunctions } from './FormulaEditor';
 import type { FormulaTree } from './FormulaEditor';
 import CsvImport from './CsvImport';
 import { KIND_LABELS, isBuiltin, isNumberKind, isTextKind, sortRows, studentName } from './columns';
-import { LoadError, NotFound, courseDetails, courseHref, courseLabel, message, tableDetails, viewSegment, Required, RequiredLegend } from './common';
+import { LoadError, NotFound, courseDetails, courseHref, courseLabel, examHref, message, tableDetails, useList, viewSegment, Required, RequiredLegend } from './common';
 import { LOADING, useBreadcrumbs } from './breadcrumbs';
 import Dialog from './Dialog';
+import { ExamForm, TableForm } from './Tables';
 import DistributionDialog from './Distribution';
 import Grid from './Grid';
 import { stableRead, useLiveUpdates } from './live';
@@ -299,8 +300,20 @@ function useTableMeta(courseId: string | null, tableId: string, revision: number
   return state;
 }
 
+/** Compiti della prova, riletti a ogni apertura del menu. */
+function ExamsMenu({ table, onCreate }: { table: CourseTable; onCreate: () => void }) {
+  const exams = useList<ExamSummary>(operations.exams, 'exams', table.courseId, 0);
+  const items = exams.items.filter(exam => exam.tableId === table.id);
+  return <>
+    {exams.loading ? <p role="status">Caricamento…</p> : exams.error ? <p role="alert">{exams.error}</p> : !items.length ? <p>Nessun compito</p>
+      : items.map(exam => <a key={exam.id} role="menuitem" href={examHref(table.courseId, exam.id)}>{exam.title}</a>)}
+    <hr className="menu-separator" />
+    <button type="button" role="menuitem" onClick={onCreate}>Nuovo compito…</button>
+  </>;
+}
+
 /**
- * Pagina della tabella. Con courseId la apre un docente del corso; senza, è una tabella condivisa con
+ * Pagina della tabella di una prova. Con courseId la apre un docente del corso; senza, è una tabella condivisa con
  * l'utente, che vede soltanto le colonne condivise e ne modifica soltanto le celle in scrittura.
  */
 export default function TablePage({ courseId, tableId }: { courseId: string | null; tableId: string }) {
@@ -310,7 +323,7 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
   const [loadError, setLoadError] = useState('');
   const [rowOrder, setRowOrder] = useState<string[]>([]);
   const [error, setError] = useState('');
-  const [dialog, setDialog] = useState<null | { type: 'add-column' } | { type: 'edit-column'; column: TableColumn } | { type: 'columns' } | { type: 'save-view' } | { type: 'rename-view' } | { type: 'csv' } | { type: 'fill' } | { type: 'filter' } | { type: 'export-csv' } | { type: 'export-pdf' } | { type: 'copy' } | { type: 'distribution' } | { type: 'shares' }>(null);
+  const [dialog, setDialog] = useState<null | { type: 'add-column' } | { type: 'edit-column'; column: TableColumn } | { type: 'columns' } | { type: 'save-view' } | { type: 'rename-view' } | { type: 'csv' } | { type: 'fill' } | { type: 'filter' } | { type: 'export-csv' } | { type: 'export-pdf' } | { type: 'copy' } | { type: 'distribution' } | { type: 'shares' } | { type: 'edit-table' } | { type: 'exam' }>(null);
   const [importing, setImporting] = useState(false);
   const [notice, setNotice] = useState('');
   // Vista salvata da cui si è partiti prima delle modifiche: è il nome proposto per salvare.
@@ -555,7 +568,7 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
 
   async function deleteTable(table: CourseTable) {
     const count = data ? ` e i suoi ${data.studentRows.length} studenti` : '';
-    if (!window.confirm(`Eliminare la tabella «${table.name}»${count}, con colonne, valori e viste? Le altre tabelle e i compiti del corso non vengono modificati. L'operazione non può essere annullata.`)) return;
+    if (!window.confirm(`Eliminare la prova «${table.name}»${count}, con colonne, valori e viste? Se ha dei compiti vanno eliminati prima. Le altre prove del corso non vengono modificate. L'operazione non può essere annullata.`)) return;
     setError(''); setDeleting(true);
     try {
       requireSuccess((await graphql<{ deleteTable: MutationResult<object> }>(operations.deleteTable, { id: table.id })).deleteTable);
@@ -607,14 +620,14 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
     : [{ label: LOADING }, { label: LOADING }]);
   if (loadError || meta.error) return <LoadError text={loadError || meta.error} onRetry={() => setRevision(value => value + 1)} />;
   if (meta.loading) return <p role="status">Caricamento…</p>;
-  if (!meta.meta) return <NotFound text="Tabella non trovata." />;
+  if (!meta.meta) return <NotFound text="Prova non trovata." />;
   const { course, table, shared } = meta.meta;
   const exported = { fileName: `${table.date ? `${table.date}-` : ''}${table.name}${view?.name ? ` - ${view.name}` : ''}`,
     columns: visibleColumns, rows: shownRows, selected, uncolored: view?.uncoloredColumns ?? [] };
   const writable = data?.tableColumns.some(column => column.access === 'WRITE' && column.kind !== 'MATRICOLA') ?? false;
 
   return <>
-    {shared && data && <p className="hint">Tabella condivisa da un docente del corso: vedi soltanto le colonne condivise con te{writable
+    {shared && data && <p className="hint">Prova condivisa da un docente del corso: vedi soltanto le colonne condivise con te{writable
       ? ' e puoi modificare le celle di quelle in scrittura' : ', in sola lettura'}. Per aggiungere studenti o colonne rivolgiti ai docenti.</p>}
     {notice && <div role="status" className="notice">{notice} <button type="button" onClick={() => setNotice('')}>Chiudi</button></div>}
     {error && <div role="alert" className="error">{error} <button type="button" onClick={() => setError('')}>Chiudi</button></div>}
@@ -650,7 +663,9 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
         <span className="spacer" />
         <button type="button" className="secondary" disabled={!data.tableColumns.length} title="Grafici e statistiche di una colonna sulle righe mostrate"
           onClick={() => setDialog({ type: 'distribution' })}>Grafici…</button>
-        <Menu label="Tabella ▾" title="Comandi della tabella">{close => <>
+        {!shared && <Menu label="Compiti ▾" title="Compiti della prova">{close => <ExamsMenu table={table} onCreate={() => { close(); setDialog({ type: 'exam' }); }} />}</Menu>}
+        <Menu label="Prova ▾" title="Comandi della prova">{close => <>
+          {!shared && <button type="button" role="menuitem" onClick={() => { close(); setDialog({ type: 'edit-table' }); }}>Nome, data e luogo…</button>}
           {!shared && <button type="button" role="menuitem" onClick={() => { close(); setNotice(''); setDialog({ type: 'csv' }); }}>Carica CSV…</button>}
           <button type="button" role="menuitem" disabled={!visibleColumns.length} title="Scarica le righe e le colonne visibili della vista, nell'ordine mostrato"
             onClick={() => { close(); setDialog({ type: 'export-csv' }); }}>Esporta CSV…</button>
@@ -661,8 +676,8 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
           {!shared && <button type="button" role="menuitem" title="Condividi la tabella, o alcune colonne, con chi non è docente del corso"
             onClick={() => { close(); setDialog({ type: 'shares' }); }}>Condivisioni…</button>}
           {shared
-            ? <button type="button" role="menuitem" className="danger" disabled={deleting} onClick={() => { close(); void leaveTable(table); }}>Esci dalla tabella…</button>
-            : <button type="button" role="menuitem" className="danger" disabled={deleting} onClick={() => { close(); void deleteTable(table); }}>Elimina tabella…</button>}
+            ? <button type="button" role="menuitem" className="danger" disabled={deleting} onClick={() => { close(); void leaveTable(table); }}>Esci dalla prova…</button>
+            : <button type="button" role="menuitem" className="danger" disabled={deleting} onClick={() => { close(); void deleteTable(table); }}>Elimina prova…</button>}
         </>}</Menu>
         {!shared && <button type="button" className={adding ? 'secondary' : undefined} aria-pressed={adding}
           disabled={!visibleColumns.some(column => ['MATRICOLA', 'LAST_NAME', 'FIRST_NAME'].includes(column.kind))}
@@ -730,6 +745,12 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
     {dialog?.type === 'fill' && data && view && <FillDialog count={selected.size}
       columns={view.columnOrder.map(id => data.tableColumns.find(column => column.id === id)).filter(Boolean) as TableColumn[]}
       onSubmit={fillSelected} onClose={() => setDialog(null)} />}
+    {dialog?.type === 'edit-table' && <Dialog title="Nome, data e luogo" onClose={() => setDialog(null)}>
+      <TableForm courseId={table.courseId} table={table} onSaved={() => { setDialog(null); setRevision(value => value + 1); }} />
+    </Dialog>}
+    {dialog?.type === 'exam' && <Dialog title="Nuovo compito" onClose={() => setDialog(null)}>
+      <ExamForm table={table} onCreated={exam => { window.location.hash = examHref(table.courseId, exam.id); }} />
+    </Dialog>}
     {dialog?.type === 'shares' && data && <SharesDialog table={table} columns={data.tableColumns} onClose={() => setDialog(null)} />}
     {dialog?.type === 'rename-view' && view && <NameDialog title="Rinomina vista" initial={view.name} action="Rinomina" onSubmit={renameView} onClose={() => setDialog(null)} />}
   </>;

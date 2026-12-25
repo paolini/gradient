@@ -6,7 +6,7 @@ import type { Course, CourseTable, Exam, ExamExercise, ExamVariant, ExamScan, Ex
 import Dialog from './Dialog';
 import { KIND_NAMES, KindSelect, OpenVariantEditor, Preview, RevisionList, VariantEditor, emptyVariant, exerciseHref, exercisesHref, withoutErrors } from './Exercises';
 import { LOADING, useBreadcrumbs } from './breadcrumbs';
-import { LoadError, NotFound, courseHref, courseLabel, downloadFile, formatDate, formatDateTime, message, scanHref, useList, Required, RequiredLegend } from './common';
+import { LoadError, NotFound, courseHref, courseLabel, downloadFile, formatDate, formatDateTime, message, scanHref, tableHref, useList, Required, RequiredLegend } from './common';
 import SubmissionList from './SubmissionList';
 import { stableRead, useLiveUpdates } from './live';
 
@@ -23,23 +23,22 @@ function SettingsForm({ exam, tables, onSaved }: { exam: Exam; tables: CourseTab
   const [wrong, setWrong] = useState(exam.pointsWrong);
   const [blank, setBlank] = useState(exam.pointsBlank);
   const [header, setHeader] = useState(exam.header);
-  const [date, setDate] = useState(exam.date ?? '');
   const [duration, setDuration] = useState(exam.durationMinutes?.toString() ?? '');
   const [complement, setComplement] = useState(exam.complementCorrection);
   const [template, setTemplate] = useState<ExamTemplate>(exam.template);
-  const [tableId, setTableId] = useState(exam.tableId ?? '');
+  const [tableId, setTableId] = useState(exam.tableId);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const dirty = title !== exam.title || correct !== exam.pointsCorrect || wrong !== exam.pointsWrong || blank !== exam.pointsBlank || header !== exam.header || date !== (exam.date ?? '') || duration !== (exam.durationMinutes?.toString() ?? '') || complement !== exam.complementCorrection || template !== exam.template || tableId !== (exam.tableId ?? '');
+  const dirty = title !== exam.title || correct !== exam.pointsCorrect || wrong !== exam.pointsWrong || blank !== exam.pointsBlank || header !== exam.header || duration !== (exam.durationMinutes?.toString() ?? '') || complement !== exam.complementCorrection || template !== exam.template || tableId !== exam.tableId;
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     setPending(true); setError(''); setNotice('');
     try {
-      const saved = await mutateExam(operations.updateExam, { input: { id: exam.id, title, pointsCorrect: correct, pointsWrong: wrong, pointsBlank: blank, header, date: date || null, durationMinutes: duration ? Number(duration) : null, complementCorrection: complement, template, tableId: tableId || null } }, 'updateExam');
+      const saved = await mutateExam(operations.updateExam, { input: { id: exam.id, title, pointsCorrect: correct, pointsWrong: wrong, pointsBlank: blank, header, durationMinutes: duration ? Number(duration) : null, complementCorrection: complement, template, tableId } }, 'updateExam');
       // Il server normalizza i numeri (per esempio 0.50 diventa 0,5).
-      setTitle(saved.title); setCorrect(saved.pointsCorrect); setWrong(saved.pointsWrong); setBlank(saved.pointsBlank); setHeader(saved.header); setDate(saved.date ?? ''); setDuration(saved.durationMinutes?.toString() ?? ''); setComplement(saved.complementCorrection); setTemplate(saved.template); setTableId(saved.tableId ?? '');
+      setTitle(saved.title); setCorrect(saved.pointsCorrect); setWrong(saved.pointsWrong); setBlank(saved.pointsBlank); setHeader(saved.header); setDuration(saved.durationMinutes?.toString() ?? ''); setComplement(saved.complementCorrection); setTemplate(saved.template); setTableId(saved.tableId);
       onSaved(saved);
       setNotice('Impostazioni salvate.');
     } catch (failure) { setError(message(failure, 'Salvataggio non riuscito.')); }
@@ -54,15 +53,13 @@ function SettingsForm({ exam, tables, onSaved }: { exam: Exam; tables: CourseTab
         <RequiredLegend />
         <div className="title-row">
           <label><span>Titolo<Required /></span><input value={title} onChange={event => setTitle(event.target.value)} required maxLength={200} /></label>
-          <label>Data<input type="date" value={date} onChange={event => setDate(event.target.value)} min="1000-01-01" max="9999-12-31" /></label>
           <label>Tempo a disposizione, in minuti<input type="number" value={duration} onChange={event => setDuration(event.target.value)} min={1} max={1440} step={1} /></label>
         </div>
-        <label className="template-field">Tabella della prova<select value={tableId} onChange={event => setTableId(event.target.value)}>
-          <option value="">Nessuna</option>
+        <label className="template-field">Prova<select value={tableId} onChange={event => setTableId(event.target.value)}>
           {tables.map(table => <option key={table.id} value={table.id}>{table.name}{table.date ? ` (${formatDate(table.date)})` : ''}</option>)}
         </select></label>
-        <p className="hint">Gli studenti della tabella ricevono le varianti personalizzate e sono i candidati per i fogli delle varianti anonime: se il riconoscimento della scrittura è attivo, le scansioni abbinano ogni foglio allo studente che vi ha scritto cognome, nome e matricola. Nella tabella si registrano i risultati degli elaborati.</p>
-        {tableId !== (exam.tableId ?? '') && exam.variants.some(variant => variant.personal) && <p className="hint warning" role="status">Le varianti personalizzate già generate restano assegnate agli studenti della tabella precedente: le nuove varianti personalizzate saranno per gli studenti della tabella scelta che non ne hanno una.</p>}
+        <p className="hint">La data stampata sui fogli è quella della prova e si modifica nella sua pagina. Gli studenti della prova ricevono le varianti personalizzate e sono i candidati per i fogli delle varianti anonime: se il riconoscimento della scrittura è attivo, le scansioni abbinano ogni foglio allo studente che vi ha scritto cognome, nome e matricola. Nella tabella si registrano i risultati degli elaborati.</p>
+        {tableId !== exam.tableId && exam.variants.some(variant => variant.personal) && <p className="hint warning" role="status">Le varianti personalizzate già generate restano assegnate agli studenti della prova precedente: le nuove varianti personalizzate saranno per gli studenti della prova scelta che non ne hanno una.</p>}
         <label className="template-field">Modello di stampa<select value={template} onChange={event => setTemplate(event.target.value as ExamTemplate)}>
           <option value="A4">{TEMPLATE_NAMES.A4}: un foglio solo fronte per variante, con lettura ottica</option>
           <option value="A3">{TEMPLATE_NAMES.A3}: un A3 fronte-retro piegato a libretto</option>
@@ -437,12 +434,10 @@ function VariantsSection({ exam, tables, onChange }: { exam: Exam; tables: Cours
   const printed = coded.filter(variant => !variant.inUse && variant.printedAt);
   const unprinted = coded.filter(variant => !variant.inUse && !variant.printedAt);
 
-  useEffect(() => { if (!exam.tableId) setMode('anonymous'); }, [exam.tableId]);
 
   // Studenti della tabella senza una variante personalizzata: quelli che la generazione creerebbe.
   const [tableRows, setTableRows] = useState<string[] | null>(null);
   useEffect(() => {
-    if (!exam.tableId) { setTableRows(null); return; }
     let active = true;
     graphql<{ studentRows: { id: string }[] }>(operations.scanStudents, { tableId: exam.tableId }).then(
       data => { if (active) setTableRows(data.studentRows.map(row => row.id)); }, () => { if (active) setTableRows(null); });
@@ -550,12 +545,11 @@ function VariantsSection({ exam, tables, onChange }: { exam: Exam; tables: Cours
       : <form onSubmit={generate} className="generate-form">
         <fieldset disabled={busy}>
           <div className="generate-options">
-            <label className="check"><input type="radio" name="mode" checked={mode === 'personal'} disabled={!exam.tableId} onChange={() => setMode('personal')} />
-              {exam.tableId ? <>Personalizzate, con i nomi degli studenti della tabella «{linked?.name ?? 'collegata'}»{personalLabel}</> : 'Personalizzate, con i nomi degli studenti della tabella'}</label>
+            <label className="check"><input type="radio" name="mode" checked={mode === 'personal'} onChange={() => setMode('personal')} />
+              Personalizzate, con i nomi degli studenti della prova{linked && ` «${linked.name}»`}{personalLabel}</label>
             <label className="check"><input type="radio" name="mode" checked={mode === 'anonymous'} onChange={() => setMode('anonymous')} />Anonime, in numero di</label>
             <input aria-label="Numero di varianti anonime" type="number" min={1} max={500} value={count} disabled={mode !== 'anonymous'} onChange={event => { countEdited.current = true; setCount(event.target.value); }} required />
           </div>
-          {!exam.tableId && <p className="hint">Per le varianti personalizzate collegare una tabella al compito nelle impostazioni («Tabella della prova»).</p>}
           <p className="hint">Ogni variante ha un codice, che determina l'ordine degli esercizi e delle risposte e la variante di ogni esercizio. Gli studenti che hanno già una variante personalizzata non ne ricevono un'altra; le nuove varianti prendono i codici liberi più bassi.</p>
           <div className="form-actions"><button disabled={mode === 'personal' && toGenerate === 0}>
             {mode === 'personal' && toGenerate ? `Genera ${variantCount(toGenerate)}` : mode === 'anonymous' && Number(count) > 0 ? `Genera ${variantCount(Number(count))}` : 'Genera varianti'}</button></div>
@@ -789,7 +783,9 @@ export default function ExamPage({ courseId, examId }: { courseId: string; examI
   }
 
   const course = courses.items.find(item => item.id === courseId);
-  useBreadcrumbs([{ label: course ? courseLabel(course) : LOADING, href: courseHref(courseId) }, exam ? { label: exam.title, detail: [TEMPLATE_NAMES[exam.template],
+  const table = tables.items.find(item => item.id === exam?.tableId);
+  useBreadcrumbs([{ label: course ? courseLabel(course) : LOADING, href: courseHref(courseId) },
+    { label: table?.name ?? LOADING, href: table && tableHref(courseId, table.id) }, exam ? { label: exam.title, detail: [TEMPLATE_NAMES[exam.template],
     exam.date && formatDate(exam.date), `${exam.exercises.length} esercizi`, variantsText(exam.variants.length),
     exam.submissions.length === 1 ? '1 elaborato' : `${exam.submissions.length} elaborati`].filter(Boolean).join(' · ') } : { label: LOADING }]);
   if (notFound || (exam && exam.courseId !== courseId)) return <NotFound text="Compito non trovato." />;

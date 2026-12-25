@@ -265,7 +265,7 @@ class ContainerRef(Base):
 
 
 class Exam(Base):
-    """Compito del corso, collegato facoltativamente alla tabella della prova."""
+    """Compito di una prova del corso: la data è quella della prova (CourseTable)."""
     __tablename__ = "exams"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
@@ -277,8 +277,6 @@ class Exam(Base):
     points_blank: Mapped[Decimal] = mapped_column(Numeric(10, 4))
     # Intestazione in Typst stampata in ogni foglio, per esempio le istruzioni.
     header: Mapped[str | None] = mapped_column(Text)
-    # Data della prova, senza orario, stampata accanto al corso.
-    date: Mapped[DateValue | None] = mapped_column(Date)
     # Tempo a disposizione in minuti, stampato prima della griglia delle risposte.
     duration_minutes: Mapped[int | None] = mapped_column(Integer)
     # Lettura ottica: annerire le altre caselle corregge la risposta, annerirle tutte la annulla.
@@ -290,8 +288,9 @@ class Exam(Base):
     answers_token: Mapped[str | None] = mapped_column(String(16), unique=True)
     # Il link mostra le risposte soltanto se attivo; disattivandolo il codice resta lo stesso.
     answers_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
-    # Tabella della prova: i suoi studenti sono i candidati per i fogli dei codici anonimi.
-    table_id: Mapped[str | None] = mapped_column(ForeignKey("course_tables.id", ondelete="SET NULL"), index=True)
+    # Prova del compito, dello stesso corso: i suoi studenti sono i candidati per i fogli dei codici
+    # anonimi. Una prova con compiti non si elimina.
+    table_id: Mapped[str] = mapped_column(ForeignKey("course_tables.id"), index=True)
     # Colonne della tabella usate nell'ultima registrazione dei risultati, per dato (code, answers,
     # key, score, correct, wrong, blank): si ripropongono alla successiva. La tabella non ne dipende.
     result_columns: Mapped[dict | None] = mapped_column(JSON)

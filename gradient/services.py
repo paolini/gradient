@@ -146,6 +146,8 @@ class HistoryNode:
 @dataclass
 class ExamData:
     exam: Exam
+    # Prova del compito, con la data.
+    table: CourseTable
     exercises: list[ExamItem]
     variants: list[ExamVariant]
     submissions: list[ExamSubmission]
@@ -628,11 +630,12 @@ class Store:
             await session.execute(select(Course.id).where(Course.id == course_id).with_for_update())
             if await self.teacher_count(session, course_id) > 1:
                 raise InputError("id", "Il corso ha altri docenti: può eliminarlo soltanto l'ultimo docente rimasto.", "OTHER_TEACHERS")
+            # I compiti prima delle loro prove; varianti, elaborati e scansioni si eliminano in cascata.
+            await self.delete_all(session, await session.scalars(select(Exam).where(Exam.course_id == course_id)))
             for table in list(await session.scalars(select(CourseTable).where(CourseTable.course_id == course_id))):
                 await self.delete_table_records(session, table)
             await session.flush()
-            # Compiti (con codici, stampe e scansioni), contenitore del corso, docenti e inviti
-            # si eliminano in cascata nel database.
+            # Contenitore del corso, docenti e inviti si eliminano in cascata nel database.
             await session.delete(course)
         return course
 
@@ -647,6 +650,26 @@ class Store:
             session.add(table)
             for column in builtin_columns(table.id):
                 session.add(column)
+        return table
+
+    async def update_table(self, table_id: str, name: str, date: DateValue | None = None, clear_date: bool = False,
+                           location: str | None = None, clear_location: bool = False) -> CourseTable:
+        """Nome, data e luogo della prova; la data vale per tutti i suoi compiti."""
+        table_id = identifier(table_id, "id")
+        name = text(name, "name")
+        if location is not None:
+            location = text(location, "location", required=False) or None
+            clear_location = clear_location or location is None
+        async with self.sessions.begin() as session:
+            table = await self.require(session, CourseTable, table_id, "id")
+            table.name = name
+            if date is not None or clear_date:
+                table.date = date
+            if location is not None or clear_location:
+                table.location = location
+            # Le pagine dei compiti mostrano nome e data della prova.
+            for exam_id in await session.scalars(select(Exam.id).where(Exam.table_id == table_id)):
+                touch(session, f"exam:{exam_id}")
         return table
 
     async def add_student(self, table_id: str, matricola: str | None, first_name: str, last_name: str):
@@ -1011,12 +1034,15 @@ class Store:
         return column
 
     async def delete_table(self, table_id: str):
-        """Elimina la tabella con righe, celle, colonne e viste; le altre tabelle non cambiano.
-
-        I codici compito personali generati dalla tabella restano, con i dati anagrafici copiati."""
+        """Elimina la prova con righe, celle, colonne e viste, ma soltanto se non ha compiti, per non
+        perdere per sbaglio scansioni ed elaborati; le altre prove non cambiano."""
         table_id = identifier(table_id, "id")
         async with self.sessions.begin() as session:
             table = await self.require(session, CourseTable, table_id, "id")
+            # Il blocco della riga esclude un compito creato nel frattempo.
+            await session.execute(select(CourseTable.id).where(CourseTable.id == table_id).with_for_update())
+            if await session.scalar(select(func.count()).select_from(Exam).where(Exam.table_id == table_id)):
+                raise InputError("id", "La prova ha dei compiti: eliminarli prima di eliminare la prova.", "TABLE_HAS_EXAMS")
             await self.delete_table_records(session, table)
         return table
 
@@ -1775,7 +1801,7 @@ class Store:
             query = (select(ExamScanSheet.submission_id, ExamScanSheet.id, ExamScanSheet.scan_id, ExamScanSheet.page)
                      .join(ExamScan, ExamScan.id == ExamScanSheet.scan_id).where(ExamScan.exam_id == exam.id, ExamScanSheet.submission_id.is_not(None)))
             sources = {submission_id: (sheet_id, scan_id, page) for submission_id, sheet_id, scan_id, page in await session.execute(query)}
-        return ExamData(exam, await self.exam_items(session, exam.id), variants, submissions, rows, sources)
+        return ExamData(exam, await session.get(CourseTable, exam.table_id), await self.exam_items(session, exam.id), variants, submissions, rows, sources)
 
     async def exams(self, course_id: str):
         course_id = identifier(course_id, "courseId")
@@ -1791,16 +1817,18 @@ class Store:
         async with self.sessions() as session:
             return await self.load_exam(session, await self.require_exam(session, exam_id, "id"))
 
-    async def create_exam(self, course_id: str, title: str) -> ExamData:
-        course_id = identifier(course_id, "courseId")
+    async def create_exam(self, table_id: str, title: str) -> ExamData:
+        """Nuovo compito della prova, che può non avere ancora studenti."""
+        table_id = identifier(table_id, "tableId")
+        title = text(title, "title")
         created = now()
         correct, wrong, blank = DEFAULT_POINTS
-        exam = Exam(id=new_id(), course_id=course_id, title=text(title, "title"), points_correct=correct,
-                    points_wrong=wrong, points_blank=blank, complement_correction=True, answers_enabled=False, created_at=created, updated_at=created)
         async with self.sessions.begin() as session:
-            await self.require(session, Course, course_id, "courseId")
+            table = await self.require(session, CourseTable, table_id, "tableId")
+            exam = Exam(id=new_id(), course_id=table.course_id, table_id=table.id, title=title, points_correct=correct,
+                        points_wrong=wrong, points_blank=blank, complement_correction=True, answers_enabled=False, created_at=created, updated_at=created)
             session.add(exam)
-        return ExamData(exam, [], [], [])
+        return ExamData(exam, table, [], [], [])
 
     @staticmethod
     def points(value: str, field: str) -> Decimal:
@@ -1810,10 +1838,10 @@ class Store:
             raise InputError(field, str(error)) from None
 
     async def update_exam(self, exam_id: str, title: str, points_correct: str, points_wrong: str, points_blank: str,
-                          header: str | None = None, date: DateValue | None = None, clear_date: bool = False,
+                          header: str | None = None,
                           duration: int | None = None, clear_duration: bool = False,
                           complement_correction: bool | None = None, template: str | None = None,
-                          table_id: str | None = None, clear_table: bool = False) -> ExamData:
+                          table_id: str | None = None) -> ExamData:
         title = text(title, "title")
         if template is not None and template not in EXAM_TEMPLATES:
             raise InputError("template", "Modello di stampa non valido.")
@@ -1828,8 +1856,6 @@ class Store:
             exam.points_correct, exam.points_wrong, exam.points_blank = values
             if header is not None:
                 exam.header = header or None
-            if date is not None or clear_date:
-                exam.date = date
             if duration is not None or clear_duration:
                 exam.duration_minutes = duration
             if complement_correction is not None:
@@ -1839,10 +1865,8 @@ class Store:
             if table_id is not None:
                 table = await session.get(CourseTable, identifier(table_id, "tableId"))
                 if table is None or table.course_id != exam.course_id:
-                    raise InputError("tableId", "Tabella non trovata nel corso del compito.", "NOT_FOUND")
+                    raise InputError("tableId", "Prova non trovata nel corso del compito.", "NOT_FOUND")
                 exam.table_id = table.id
-            elif clear_table:
-                exam.table_id = None
             exam.updated_at = now()
             return await self.load_exam(session, exam)
 
@@ -1998,18 +2022,15 @@ class Store:
                     await session.flush()
                 students: list[StudentRow | None]
                 if personal:
-                    table = await session.get(CourseTable, exam.table_id) if exam.table_id else None
-                    if table is None or table.course_id != exam.course_id:
-                        raise InputError("tableId", "Collegare una tabella al compito, nelle impostazioni, per generare le varianti personalizzate.", "NO_TABLE")
-                    rows = list(await session.scalars(select(StudentRow).where(StudentRow.table_id == table.id).order_by(StudentRow.last_name, StudentRow.first_name, StudentRow.id)))
+                    rows = list(await session.scalars(select(StudentRow).where(StudentRow.table_id == exam.table_id).order_by(StudentRow.last_name, StudentRow.first_name, StudentRow.id)))
                     if not rows:
-                        raise InputError("tableId", "La tabella non contiene studenti.")
+                        raise InputError("tableId", "La prova non contiene studenti.")
                     done = set(await session.scalars(select(ExamVariant.row_id).where(ExamVariant.exam_id == exam.id, ExamVariant.row_id.is_not(None))))
                     students = [row for row in rows if row.id not in done]
                     if len(students) < len(rows):
                         warnings.append(f"{len(rows) - len(students)} studenti avevano già una variante e sono stati saltati.")
                     if not students:
-                        raise InputError("tableId", "Tutti gli studenti della tabella hanno già una variante.", "NOTHING_TO_GENERATE")
+                        raise InputError("tableId", "Tutti gli studenti della prova hanno già una variante.", "NOTHING_TO_GENERATE")
                     missing = sum(1 for row in students if not row.matricola)
                     if missing:
                         warnings.append(f"{missing} studenti senza matricola: la variante è associata soltanto al nome.")
@@ -2196,8 +2217,6 @@ class Store:
         async with self.sessions.begin() as session:
             exam = await self.require_exam(session, exam_id)
             await self.ensure_not_reading(session, exam)
-            if exam.table_id is None:
-                raise InputError("examId", "Collegare una tabella al compito, nelle impostazioni.", "NO_TABLE")
             variant = await self.single_variant(session, exam, await self.exam_items(session, exam.id), create=True)
             done = set(await session.scalars(select(ExamSubmission.row_id).where(ExamSubmission.exam_id == exam.id, ExamSubmission.row_id.is_not(None))))
             rows = [row for row in await session.scalars(select(StudentRow).where(StudentRow.table_id == exam.table_id)) if row.id not in done]
@@ -2421,12 +2440,13 @@ class Store:
         if not ANSWERS_TOKEN_PATTERN.fullmatch(token):
             return None
         async with self.sessions() as session:
-            row = (await session.execute(select(Exam, Course).join(Course, Course.id == Exam.course_id)
+            row = (await session.execute(select(Exam, Course, CourseTable.date).join(Course, Course.id == Exam.course_id)
+                                         .join(CourseTable, CourseTable.id == Exam.table_id)
                                          .where(Exam.answers_token == token, Exam.answers_enabled.is_(True)))).first()
             if row is None:
                 return None
-            exam, course = row
-            result = PublicAnswers(course.name, course.academic_year, exam.title, exam.date, code)
+            exam, course, date = row
+            result = PublicAnswers(course.name, course.academic_year, exam.title, date, code)
             if code is None:
                 return result
             variant = await session.scalar(select(ExamVariant).where(ExamVariant.exam_id == exam.id, ExamVariant.code == code))
@@ -2465,9 +2485,7 @@ class Store:
         return ScanJob(scan, layout, exam.complement_correction, anonymous, candidates)
 
     @staticmethod
-    async def scan_candidates(session, table_id: str | None) -> list[Candidate]:
-        if table_id is None:
-            return []
+    async def scan_candidates(session, table_id: str) -> list[Candidate]:
         rows = await session.scalars(select(StudentRow).where(StudentRow.table_id == table_id))
         return [Candidate(row.id, row.matricola, row.last_name, row.first_name) for row in rows]
 
@@ -2630,8 +2648,6 @@ class Store:
     async def exam_record_plan(self, session, exam: Exam, choices: list[ColumnChoice] | None) -> RecordPlan:
         """Valori da registrare per ogni elaborato con risposte, confrontati con le celle esistenti, ed
         elaborati esclusi. Senza choices propone le colonne dell'ultima registrazione o nuove colonne."""
-        if exam.table_id is None:
-            raise InputError("examId", "Collegare una tabella al compito, nelle impostazioni, prima di registrare i risultati.", "NO_TABLE")
         table_id = exam.table_id
         columns = {column.id: column for column in await session.scalars(select(TableColumn).where(TableColumn.table_id == table_id))}
         taken_names = {column.name.casefold() for column in columns.values()}

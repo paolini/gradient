@@ -136,7 +136,7 @@ export default function CsvImport({ courseId, tableId, disabled, onBusy, onCreat
   return <div className="csv-import">
     {tableId
       ? <p>Carica gli iscritti scaricati dal sito di ateneo. Le matricole nuove e le righe senza matricola vengono aggiunte; per le matricole già presenti si aggiornano i campi anagrafici associati. Gli studenti assenti dal CSV e i valori delle altre colonne non cambiano.</p>
-      : <p>Carica gli iscritti scaricati dal sito di ateneo, verifica le colonne e crea una nuova tabella nel corso.</p>}
+      : <p>Carica gli iscritti scaricati dal sito di ateneo, verifica le colonne e crea una nuova prova nel corso.</p>}
     {error && <p role="alert" className="error">{error}</p>}
     <fieldset disabled={!courseId || disabled || busy}>
       <label>File CSV degli iscritti<input key={filename || 'empty'} type="file" accept=".csv,text/csv" onChange={event => { void upload(event.target.files?.[0]); }} /></label>
@@ -161,12 +161,12 @@ export default function CsvImport({ courseId, tableId, disabled, onBusy, onCreat
       </tbody></table></div>}
       {tableId ? <form onSubmit={save}><fieldset disabled={busy || disabled || !!preview.errors.length || !preview.totalRows || !merge || (!merge.addedCount && !merge.updatedCount)}>
         <button>{merge && !merge.addedCount && !merge.updatedCount ? 'Nessuna modifica da salvare' : `Aggiungi ${merge?.addedCount ?? 0} e aggiorna ${merge?.updatedCount ?? 0} studenti`}</button>
-      </fieldset></form> : <form onSubmit={save}><fieldset disabled={busy || disabled || !!preview.errors.length || !preview.totalRows}><legend>Informazioni della nuova tabella</legend>
+      </fieldset></form> : <form onSubmit={save}><fieldset disabled={busy || disabled || !!preview.errors.length || !preview.totalRows}><legend>Informazioni della nuova prova</legend>
         <RequiredLegend />
-        <label><span>Nome della tabella da importare<Required /></span><input value={name} onChange={event => setName(event.target.value)} required maxLength={200} /></label>
-        <label>Data della tabella importata<input type="date" min="1000-01-01" max="9999-12-31" value={date} onChange={event => setDate(event.target.value)} /></label>
-        <label>Luogo della tabella importata<input value={location} onChange={event => setLocation(event.target.value)} maxLength={200} /></label>
-        <button>Crea tabella e importa {preview.totalRows} studenti</button>
+        <label><span>Nome della prova<Required /></span><input value={name} onChange={event => setName(event.target.value)} required maxLength={200} /></label>
+        <label>Data<input type="date" min="1000-01-01" max="9999-12-31" value={date} onChange={event => setDate(event.target.value)} /></label>
+        <label>Luogo<input value={location} onChange={event => setLocation(event.target.value)} maxLength={200} /></label>
+        <button>Crea prova e importa {preview.totalRows} studenti</button>
       </fieldset></form>}
     </>}
   </div>;

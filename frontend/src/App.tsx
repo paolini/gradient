@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { graphql, operations, requireSuccess } from './api';
-import type { Course, CourseTable, Exam, ExamSummary, ExerciseKind, ExerciseSummary, MutationResult, SharedTable } from './api';
+import type { Course, CourseTable, ExamSummary, ExerciseKind, ExerciseSummary, MutationResult, SharedTable } from './api';
 import './style.css';
 import CsvImport from './CsvImport';
+import { ExamForm, TableForm } from './Tables';
 import Dialog from './Dialog';
 import { LOADING, useBreadcrumbs } from './breadcrumbs';
 import { LoadError, NotFound, courseDetails, courseLabel, courseHref, examHref, formatDateTime, message, sharedTableHref, tableDetails, tableHref, useList, Required, RequiredLegend } from './common';
@@ -85,59 +86,6 @@ function CourseForm({ onCreated }: { onCreated: (course: Course) => void }) {
   </form>;
 }
 
-function TableForm({ courseId, onCreated }: { courseId: string; onCreated: (table: CourseTable) => void }) {
-  const [name, setName] = useState('');
-  const [date, setDate] = useState('');
-  const [location, setLocation] = useState('');
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState('');
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    setPending(true); setError('');
-    try {
-      const data = await graphql<{ createTable: MutationResult<{ table: CourseTable | null }> }>(operations.createTable, { input: { courseId, name, date: date || null, location: location || null } });
-      const result = requireSuccess(data.createTable);
-      if (!result.table) throw new Error('Tabella non restituita dal server.');
-      onCreated(result.table);
-    } catch (failure) { setError(message(failure, 'Salvataggio non riuscito.')); }
-    finally { setPending(false); }
-  }
-  return <form onSubmit={submit}>{error && <p role="alert" className="error">{error}</p>}
-    <fieldset disabled={pending}>
-      <RequiredLegend />
-      <label><span>Nome della tabella<Required /></span><input value={name} onChange={event => setName(event.target.value)} required maxLength={200} autoFocus /></label>
-      <label>Data<input type="date" value={date} onChange={event => setDate(event.target.value)} min="1000-01-01" max="9999-12-31" /></label>
-      <label>Luogo<input value={location} onChange={event => setLocation(event.target.value)} maxLength={200} /></label>
-      <div className="dialog-actions"><button>Crea tabella</button></div>
-    </fieldset>
-  </form>;
-}
-
-function ExamForm({ courseId, onCreated }: { courseId: string; onCreated: (exam: Exam) => void }) {
-  const [title, setTitle] = useState('');
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState('');
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    setPending(true); setError('');
-    try {
-      const data = await graphql<{ createExam: MutationResult<{ exam: Exam | null }> }>(operations.createExam, { input: { courseId, title } });
-      const result = requireSuccess(data.createExam);
-      if (!result.exam) throw new Error('Compito non restituito dal server.');
-      onCreated(result.exam);
-    } catch (failure) { setError(message(failure, 'Salvataggio non riuscito.')); }
-    finally { setPending(false); }
-  }
-  return <form onSubmit={submit}>{error && <p role="alert" className="error">{error}</p>}
-    <fieldset disabled={pending}>
-      <RequiredLegend />
-      <label><span>Titolo del compito<Required /></span><input value={title} onChange={event => setTitle(event.target.value)} required maxLength={200} autoFocus /></label>
-      <p className="hint">Il compito è indipendente dalle tabelle: puoi prepararlo anche prima di importare gli iscritti.</p>
-      <div className="dialog-actions"><button>Crea compito</button></div>
-    </fieldset>
-  </form>;
-}
-
 function HomePage() {
   const [revision, setRevision] = useState(0);
   const [creating, setCreating] = useState(false);
@@ -156,8 +104,8 @@ function HomePage() {
           <strong>{course.name}</strong><span>{courseDetails(course)}</span></a></li>)}</ul>}
     </section>
     {shared.items.length > 0 && <section className="course-section">
-      <h2>Tabelle condivise con te</h2>
-      <p className="hint">Tabelle di corsi di cui non sei docente, condivise da un docente del corso: vedi soltanto le colonne condivise con te.</p>
+      <h2>Prove condivise con te</h2>
+      <p className="hint">Prove di corsi di cui non sei docente, condivise da un docente del corso: vedi soltanto le colonne condivise con te.</p>
       <ul className="link-list">{shared.items.map(({ table, course }) => <li key={table.id}><a href={sharedTableHref(table.id)}>
         <strong>{table.name}</strong><span>{[course.name, courseDetails(course), tableDetails(table)].filter(Boolean).join(' · ')}</span><span aria-hidden="true">›</span></a></li>)}</ul>
     </section>}
@@ -178,6 +126,8 @@ function HomePage() {
 function CoursePage({ courseId }: { courseId: string }) {
   const [revision, setRevision] = useState(0);
   const [dialog, setDialog] = useState<'' | 'table' | 'csv' | 'exam'>('');
+  // Prova in cui si crea il nuovo compito.
+  const [examTable, setExamTable] = useState<CourseTable | null>(null);
   const [busy, setBusy] = useState(false);
   const courses = useList<Course>(operations.courses, 'courses', null, revision);
   const tables = useList<CourseTable>(operations.tables, 'courseTables', courseId, revision);
@@ -192,22 +142,19 @@ function CoursePage({ courseId }: { courseId: string }) {
   return <>
     <div className="page-heading"><div />
       <div className="actions"><button type="button" className="secondary" onClick={() => setDialog('csv')}>Importa da CSV</button>
-        <button type="button" onClick={() => setDialog('table')}>+ Nuova tabella</button></div></div>
+        <button type="button" onClick={() => setDialog('table')}>+ Nuova prova</button></div></div>
     <section>
-      <h2>Tabelle</h2>
-      {tables.loading ? <p role="status">Caricamento…</p> : !tables.items.length
-        ? <p className="muted-text">Nessuna tabella. Creane una vuota o importa gli iscritti da un CSV.</p>
+      <h2>Prove</h2>
+      {tables.loading || exams.loading ? <p role="status">Caricamento…</p> : !tables.items.length
+        ? <p className="muted-text">Nessuna prova. Creane una vuota o importa gli iscritti da un CSV: i compiti si creano dentro la loro prova.</p>
         : <ul className="link-list">{tables.items.map(table => <li key={table.id}><a href={tableHref(courseId, table.id)}>
-            <strong>{table.name}</strong><span>{tableDetails(table)}</span><span aria-hidden="true">›</span></a></li>)}</ul>}
-    </section>
-    <section className="course-section">
-      <div className="section-heading"><h2>Compiti</h2>
-        <button type="button" className="secondary" onClick={() => setDialog('exam')}>+ Nuovo compito</button></div>
-      {exams.loading ? <p role="status">Caricamento…</p> : !exams.items.length
-        ? <p className="muted-text">Nessun compito. Un compito raccoglie esercizi del corso o dell'archivio e genera i codici per i fogli.</p>
-        : <ul className="link-list">{exams.items.map(exam => <li key={exam.id}><a href={examHref(courseId, exam.id)}>
-            <strong>{exam.title}</strong>
-            <span>{exam.exerciseCount} esercizi · {exam.variantCount} varianti · {exam.submissionCount} elaborati · {formatDateTime(exam.updatedAt)}</span><span aria-hidden="true">›</span></a></li>)}</ul>}
+            <strong>{table.name}</strong><span>{tableDetails(table)}</span><span aria-hidden="true">›</span></a>
+            <ul className="link-list nested">
+              {exams.items.filter(exam => exam.tableId === table.id).map(exam => <li key={exam.id}><a href={examHref(courseId, exam.id)}>
+                <span>Compito «{exam.title}»</span>
+                <span>{exam.exerciseCount} esercizi · {exam.variantCount} varianti · {exam.submissionCount} elaborati · {formatDateTime(exam.updatedAt)}</span><span aria-hidden="true">›</span></a></li>)}
+              <li><button type="button" className="secondary small" aria-label={`Nuovo compito per ${table.name}`} onClick={() => { setExamTable(table); setDialog('exam'); }}>+ Compito</button></li>
+            </ul></li>)}</ul>}
     </section>
     <section className="course-section">
       <h2>Esercizi del corso</h2>
@@ -218,13 +165,13 @@ function CoursePage({ courseId }: { courseId: string }) {
     </section>
     <NotesSection courseId={courseId} />
     <TeachersSection course={course} />
-    {dialog === 'table' && <Dialog title="Nuova tabella" onClose={() => setDialog('')}>
-      <TableForm courseId={courseId} onCreated={table => { window.location.hash = tableHref(courseId, table.id); }} />
+    {dialog === 'table' && <Dialog title="Nuova prova" onClose={() => setDialog('')}>
+      <TableForm courseId={courseId} onSaved={table => { window.location.hash = tableHref(courseId, table.id); }} />
     </Dialog>}
-    {dialog === 'exam' && <Dialog title="Nuovo compito" onClose={() => setDialog('')}>
-      <ExamForm courseId={courseId} onCreated={exam => { window.location.hash = examHref(courseId, exam.id); }} />
+    {dialog === 'exam' && examTable && <Dialog title="Nuovo compito" onClose={() => setDialog('')}>
+      <ExamForm table={examTable} onCreated={exam => { window.location.hash = examHref(courseId, exam.id); }} />
     </Dialog>}
-    {dialog === 'csv' && <Dialog title="Nuova tabella da CSV" wide onClose={() => { if (!busy) setDialog(''); }}>
+    {dialog === 'csv' && <Dialog title="Nuova prova da CSV" wide onClose={() => { if (!busy) setDialog(''); }}>
       <CsvImport courseId={courseId} disabled={false} onBusy={setBusy} onCreated={table => { window.location.hash = tableHref(courseId, table.id); }} />
     </Dialog>}
   </>;
