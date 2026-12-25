@@ -28,6 +28,7 @@ Sono implementati:
 - preparazione dei compiti a risposta multipla nel corso, con esercizi copiati dall'archivio, schema di punteggio e generazione delle varianti del compito, personali o anonime, ciascuna con un codice e la chiave di correzione, e stampa in PDF con un foglio per variante;
 - elaborati: i compiti degli studenti, con variante, studente, risposte e punti degli esercizi aperti, creati rendendo definitive le varianti stampate, dalla tabella o a mano e riempiti dalla lettura ottica o dall'inserimento a mano;
 - link pubblico, attivabile dal docente, con le risposte giuste di ogni codice;
+- portale pubblico, senza login, con corsi, docenti, prove, testi e soluzioni che i docenti scelgono di pubblicare;
 - PDF delle soluzioni del compito e del testo degli esercizi, con tutte le varianti, da distribuire agli studenti;
 - compiti con due esercizi a risposta aperta, stampati su un A3 fronte-retro piegato a libretto, con codici facoltativi (variante unica senza codice);
 - token API personali per l'accesso programmatico a GraphQL, con permessi completi o in sola lettura;
@@ -139,7 +140,7 @@ La rappresentazione dei dati descritta in questo file è logica e non impone tip
 
 ### Prove e portale pubblico
 
-Deciso il 25 dicembre 2026. La struttura è **implementata** (migrazione `0030`); la pubblicazione **non ancora**.
+Deciso il 25 dicembre 2026. Sono **implementati** la struttura (migrazione `0030`) e il portale pubblico (migrazione `0031`); i risultati personali, con login, **non ancora**.
 
 #### Struttura
 
@@ -171,17 +172,21 @@ Il portale elenca senza login i corsi pubblicati. Ogni voce è spenta finché un
 | Livello | Voci |
 |---|---|
 | Corso | nome e anno accademico; docenti (soltanto i nomi, senza email) |
-| Prova | nome e data; luogo; risultati personali, con login |
+| Prova | nome e data; luogo; risultati personali, con login (non ancora implementati) |
 | Compito | testo; soluzioni; risposte giuste per codice |
 
 - se il corso non è pubblicato non si vede nulla di ciò che contiene; toglierlo dal portale nasconde tutto senza perdere le scelte sulle singole voci;
+- testo, soluzioni e risposte si pubblicano soltanto su richiesta esplicita del docente, mai in automatico. Se la prova non è certamente passata (senza data, oggi o in futuro) Gradient chiede conferma, senza impedirlo; vale anche per attivare il link delle risposte;
+- le pagine sono `/portale` (elenco dei corsi, raggiungibile anche dalla pagina di accesso) e `/portale/corsi/{id}`. Si pubblica dalla pagina del corso («Portale pubblico»), dalla prova («Prova ▾», «Pubblicazione…») e dal compito («Per gli studenti»);
+- testo e soluzioni sono gli stessi PDF che scarica il docente, con tutte le varianti e sempre aggiornati alla revisione in uso; le risposte per codice compaiono quando il link `/r/{codice}` è attivo;
+- di un docente senza nome nel provider, per il quale Gradient conosce soltanto l'email, non si mostra nulla;
+- ai motori di ricerca si chiede di non indicizzare le pagine;
 - i risultati personali appartengono alla prova, quindi possono comprendere colonne scelte della tabella, come il voto finale, e valgono anche per gli orali. Hanno controlli di accesso propri, distinti da «docente del corso» e dalle condivisioni;
 - i link `/r/{codice}` esistenti restano validi come scorciatoia a un compito;
 - per ora ogni docente può pubblicare i propri corsi, senza un elenco di docenti abilitati. Conseguenza accettata: chiunque acceda può creare e pubblicare un corso con nomi qualsiasi.
 
 Proposte non ancora decise:
 
-- attivazione sempre manuale, senza pubblicazione programmata; testo, soluzioni, risposte e risultati attivabili soltanto dal giorno della prova, con conferma se è il giorno stesso, perché la prova non ha un orario;
 - mostrare allo studente risposte date, punteggio e ritagli del foglio già conservati (griglia e intestazione), con le risposte giuste soltanto se pubblicate; escludere e segnalare al docente gli elaborati con abbinamento da confermare, fogli da rivedere o studente duplicato;
 
 Questioni aperte:

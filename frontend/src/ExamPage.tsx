@@ -8,6 +8,7 @@ import { KIND_NAMES, KindSelect, OpenVariantEditor, Preview, RevisionList, Varia
 import { LOADING, useBreadcrumbs } from './breadcrumbs';
 import { LoadError, NotFound, courseHref, courseLabel, downloadFile, formatDate, formatDateTime, message, scanHref, tableHref, useList, Required, RequiredLegend } from './common';
 import SubmissionList from './SubmissionList';
+import { ExamPublication, publishExam } from './Publication';
 import { stableRead, useLiveUpdates } from './live';
 
 
@@ -584,7 +585,7 @@ type DownloadKind = 'qr' | 'solutions' | 'practice' | 'solutionsTypst' | 'practi
 /** Materiale per gli studenti: soluzioni e testo degli esercizi (PDF), per ogni compito con esercizi, e
  * link pubblico, senza login, con le risposte giuste di ogni codice compito. Il codice del link si crea una
  * volta e non cambia attivando o disattivando il link: il QR si stampa prima della prova. */
-function StudentsSection({ exam, onChange }: { exam: Exam; onChange: (exam: Exam) => void }) {
+function StudentsSection({ exam, course, table, onChange }: { exam: Exam; course: Course | undefined; table: CourseTable | undefined; onChange: (exam: Exam) => void }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
@@ -597,6 +598,15 @@ function StudentsSection({ exam, onChange }: { exam: Exam; onChange: (exam: Exam
     setPending(true); setError(''); setCopied(false);
     try { onChange(await mutateExam(operation, { examId: exam.id, ...variables }, field)); }
     catch (failure) { setError(message(failure, 'Operazione non riuscita.')); }
+    finally { setPending(false); }
+  }
+
+  async function activate() {
+    setPending(true); setError(''); setCopied(false);
+    try {
+      const saved = await publishExam(operations.setExamAnswersLink, 'setExamAnswersLink', { examId: exam.id, enabled: true });
+      if (saved) onChange(saved);
+    } catch (failure) { setError(message(failure, 'Operazione non riuscita.')); }
     finally { setPending(false); }
   }
 
@@ -630,13 +640,14 @@ function StudentsSection({ exam, onChange }: { exam: Exam; onChange: (exam: Exam
       <button type="button" className="secondary" disabled={pending} title="Sorgente Typst del testo degli esercizi in uno ZIP, da compilare con typst compile main.typ" onClick={() => void download('practiceTypst')}>{downloading === 'practiceTypst' && <Spinner />}Testo esercizi (Typst)</button>
     </div>
     <p className="hint">Tutti gli esercizi del compito con tutte le varianti, senza codici né nomi degli studenti. Le soluzioni segnano la risposta giusta e riportano le soluzioni degli esercizi aperti, se inserite; il testo degli esercizi non ha né l\'una né le altre, e le risposte sono mescolate.</p>
+    <ExamPublication exam={exam} course={course} table={table} onChange={onChange} />
     {linkable && <>
       <div className="section-heading subsection"><h3>Link alle risposte</h3>
         {!exam.answersToken
           ? <button type="button" disabled={pending} onClick={() => void run(operations.createExamAnswersLink, 'createExamAnswersLink')}>Crea link</button>
           : exam.answersEnabled
-            ? <button type="button" className="secondary danger" disabled={pending} onClick={() => void run(operations.setExamAnswersLink, 'setExamAnswersLink', { enabled: false })}>Disattiva link</button>
-            : <button type="button" disabled={pending} onClick={() => void run(operations.setExamAnswersLink, 'setExamAnswersLink', { enabled: true })}>Attiva link</button>}</div>
+            ? <button type="button" className="secondary danger" disabled={pending} onClick={() => void run(operations.setExamAnswersLink, 'setExamAnswersLink', { enabled: false, confirm: false })}>Disattiva link</button>
+            : <button type="button" disabled={pending} onClick={() => void activate()}>Attiva link</button>}</div>
       {exam.answersToken
         ? <><p className="answers-link"><a href={url} target="_blank" rel="noreferrer">{url}</a>
             <span className={exam.answersEnabled ? 'answers-state active' : 'answers-state'}>{exam.answersEnabled ? 'Attivo' : 'Non attivo'}</span>
@@ -800,7 +811,7 @@ export default function ExamPage({ courseId, examId }: { courseId: string; examI
       <SettingsForm key={exam.id} exam={exam} tables={tables.items} onSaved={setExam} />
       <ExercisesSection exam={exam} onChange={setExam} />
       <section className="exam-section"><SubmissionList exam={exam} courseId={courseId} version={scansVersion} onChange={setExam} onReload={() => void refresh()} /></section>
-      {exam.exercises.length > 0 && <StudentsSection exam={exam} onChange={setExam} />}
+      {exam.exercises.length > 0 && <StudentsSection exam={exam} course={course} table={table} onChange={setExam} />}
       <VariantsSection exam={exam} tables={tables.items} onChange={setExam} />
       {exam.template === 'A4' && <ScansSection exam={exam} courseId={courseId} live={live} version={scansVersion} onUpdate={onScansUpdate} />}
     </div>

@@ -331,9 +331,9 @@ def test_exams_are_private(users):
 LINK = "exam { answersToken answersEnabled } errors { code }"
 
 
-def answers_link(client, exam_id, enabled):
-    return gql(client, f"mutation($id: ID!, $on: Boolean!) {{ setExamAnswersLink(examId: $id, enabled: $on) {{ {LINK} }} }}",
-               id=exam_id, on=enabled)["setExamAnswersLink"]
+def answers_link(client, exam_id, enabled, confirm=True):
+    return gql(client, f"mutation($id: ID!, $on: Boolean!, $yes: Boolean!) {{ setExamAnswersLink(examId: $id, enabled: $on, confirm: $yes) {{ {LINK} }} }}",
+               id=exam_id, on=enabled, yes=confirm)["setExamAnswersLink"]
 
 
 def link_operation(client, name, exam_id):
@@ -361,6 +361,8 @@ def test_public_answers_link(users):
     client.cookies.clear()
     assert client.get(f"/r/{token}", params={"codice": "101"}).status_code == 404
     client.cookies.set(COOKIE, owner)
+    # La prova non ha una data: attivare richiede conferma.
+    assert answers_link(client, exam_id, True, confirm=False)["errors"][0]["code"] == "CONFIRMATION_REQUIRED"
     assert answers_link(client, exam_id, True)["exam"] == {"answersToken": token, "answersEnabled": True}
     client.cookies.set(COOKIE, other)
     for name in ("createExamAnswersLink", "deleteExamAnswersLink"):

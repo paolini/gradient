@@ -66,6 +66,8 @@ class Course:
     name: str
     academic_year: str
     degree_program: str | None
+    published: bool = strawberry.field(description="Nome e anno accademico nel portale pubblico; senza, non si vede nulla del corso.")
+    teachers_published: bool = strawberry.field(description="Nomi dei docenti nel portale pubblico.")
 
 
 @strawberry.type
@@ -75,6 +77,8 @@ class CourseTable:
     name: str
     date: Date | None
     location: str | None
+    published: bool = strawberry.field(description="Nome e data della prova nel portale pubblico, se il corso è pubblicato.")
+    location_published: bool = strawberry.field(description="Luogo della prova nel portale pubblico.")
 
 
 @strawberry.enum
@@ -236,11 +240,13 @@ class TableView:
 
 
 def course_type(row):
-    return Course(id=strawberry.ID(row.id), name=row.name, academic_year=row.academic_year, degree_program=row.degree_program)
+    return Course(id=strawberry.ID(row.id), name=row.name, academic_year=row.academic_year, degree_program=row.degree_program,
+                  published=row.published, teachers_published=row.teachers_published)
 
 
 def table_type(row):
-    return CourseTable(id=strawberry.ID(row.id), course_id=strawberry.ID(row.course_id), name=row.name, date=row.date, location=row.location)
+    return CourseTable(id=strawberry.ID(row.id), course_id=strawberry.ID(row.course_id), name=row.name, date=row.date, location=row.location,
+                       published=row.published, location_published=row.location_published)
 
 
 def cell_type(cell):
@@ -968,6 +974,8 @@ class Exam:
     template: ExamTemplate
     answers_token: str | None = strawberry.field(description="Codice del link pubblico /r/{codice} con le risposte giuste di ogni codice compito; null se il link non è stato creato. Non cambia mai.")
     answers_enabled: bool = strawberry.field(description="Il link pubblico mostra le risposte soltanto se attivo.")
+    text_published: bool = strawberry.field(description="Testo degli esercizi nel portale pubblico, se prova e corso sono pubblicati.")
+    solutions_published: bool = strawberry.field(description="Soluzioni nel portale pubblico, se prova e corso sono pubblicati.")
     table_id: strawberry.ID = strawberry.field(description="Prova del compito: i suoi studenti sono i candidati per i fogli dei codici anonimi.")
     created_at: datetime
     updated_at: datetime
@@ -1141,6 +1149,7 @@ def exam_type(data):
         id=strawberry.ID(exam.id), course_id=strawberry.ID(exam.course_id), title=exam.title,
         points_correct=format_decimal(exam.points_correct), points_wrong=format_decimal(exam.points_wrong),
         points_blank=format_decimal(exam.points_blank), header=exam.header or "", date=data.table.date, duration_minutes=exam.duration_minutes, complement_correction=exam.complement_correction, template=ExamTemplate(exam.template), answers_token=exam.answers_token, answers_enabled=exam.answers_enabled,
+        text_published=exam.text_published, solutions_published=exam.solutions_published,
         table_id=strawberry.ID(exam.table_id), created_at=exam.created_at, updated_at=exam.updated_at,
         exercises=[ExamExercise(
             id=strawberry.ID(item.id), source_id=strawberry.ID(item.source_id) if item.source_id else None,
@@ -2014,9 +2023,24 @@ class Mutation:
         return await mutate(info.context["store"].delete_exam_answers_link(str(exam_id)), ExamResult, "exam", exam_type)
 
     @strawberry.mutation(description="Attiva o disattiva il link pubblico, senza login, che mostra le risposte giuste di un codice compito. "
-                                     "Il codice del link resta sempre lo stesso; attivandolo viene creato, se manca.")
-    async def set_exam_answers_link(self, info: Info, exam_id: strawberry.ID, enabled: bool) -> ExamResult:
-        return await mutate(info.context["store"].set_exam_answers_link(str(exam_id), enabled), ExamResult, "exam", exam_type)
+                                     "Il codice del link resta sempre lo stesso; attivandolo viene creato, se manca. "
+                                     "Richiede confirm come setExamPublication.")
+    async def set_exam_answers_link(self, info: Info, exam_id: strawberry.ID, enabled: bool, confirm: bool = False) -> ExamResult:
+        return await mutate(info.context["store"].set_exam_answers_link(str(exam_id), enabled, confirm), ExamResult, "exam", exam_type)
+
+    @strawberry.mutation(description="Che cosa del corso compare nel portale pubblico; assente per lasciarlo invariato.")
+    async def set_course_publication(self, info: Info, course_id: strawberry.ID, published: bool | None = None, teachers: bool | None = None) -> CourseResult:
+        return await mutate(info.context["store"].set_course_publication(str(course_id), published, teachers), CourseResult, "course", course_type)
+
+    @strawberry.mutation(description="Che cosa della prova compare nel portale pubblico; assente per lasciarlo invariato.")
+    async def set_table_publication(self, info: Info, table_id: strawberry.ID, published: bool | None = None, location: bool | None = None) -> TableResult:
+        return await mutate(info.context["store"].set_table_publication(str(table_id), published, location), TableResult, "table", table_type)
+
+    @strawberry.mutation(description="Pubblica o nasconde testo e soluzioni del compito; assente per lasciarlo invariato. Se la prova non è certamente "
+                                     "passata (senza data, oggi o in futuro) pubblicare fallisce con CONFIRMATION_REQUIRED finché confirm non è vero.")
+    async def set_exam_publication(self, info: Info, exam_id: strawberry.ID, text: bool | None = None, solutions: bool | None = None,
+                                   confirm: bool = False) -> ExamResult:
+        return await mutate(info.context["store"].set_exam_publication(str(exam_id), text, solutions, confirm), ExamResult, "exam", exam_type)
 
     @strawberry.mutation
     async def delete_exam(self, info: Info, id: strawberry.ID) -> ExamResult:

@@ -119,6 +119,14 @@ type Course {
   name: String!
   academicYear: String!
   degreeProgram: String
+
+  """
+  Nome e anno accademico nel portale pubblico; senza, non si vede nulla del corso.
+  """
+  published: Boolean!
+
+  """Nomi dei docenti nel portale pubblico."""
+  teachersPublished: Boolean!
 }
 
 """
@@ -154,6 +162,14 @@ type CourseTable {
   name: String!
   date: Date
   location: String
+
+  """
+  Nome e data della prova nel portale pubblico, se il corso è pubblicato.
+  """
+  published: Boolean!
+
+  """Luogo della prova nel portale pubblico."""
+  locationPublished: Boolean!
 }
 
 """Docente del corso; tutti i docenti hanno gli stessi permessi."""
@@ -383,6 +399,14 @@ type Exam {
 
   """Il link pubblico mostra le risposte soltanto se attivo."""
   answersEnabled: Boolean!
+
+  """
+  Testo degli esercizi nel portale pubblico, se prova e corso sono pubblicati.
+  """
+  textPublished: Boolean!
+
+  """Soluzioni nel portale pubblico, se prova e corso sono pubblicati."""
+  solutionsPublished: Boolean!
 
   """
   Prova del compito: i suoi studenti sono i candidati per i fogli dei codici anonimi.
@@ -996,9 +1020,24 @@ type Mutation {
   deleteExamAnswersLink(examId: ID!): ExamResult!
 
   """
-  Attiva o disattiva il link pubblico, senza login, che mostra le risposte giuste di un codice compito. Il codice del link resta sempre lo stesso; attivandolo viene creato, se manca.
+  Attiva o disattiva il link pubblico, senza login, che mostra le risposte giuste di un codice compito. Il codice del link resta sempre lo stesso; attivandolo viene creato, se manca. Richiede confirm come setExamPublication.
   """
-  setExamAnswersLink(examId: ID!, enabled: Boolean!): ExamResult!
+  setExamAnswersLink(examId: ID!, enabled: Boolean!, confirm: Boolean! = false): ExamResult!
+
+  """
+  Che cosa del corso compare nel portale pubblico; assente per lasciarlo invariato.
+  """
+  setCoursePublication(courseId: ID!, published: Boolean = null, teachers: Boolean = null): CourseResult!
+
+  """
+  Che cosa della prova compare nel portale pubblico; assente per lasciarlo invariato.
+  """
+  setTablePublication(tableId: ID!, published: Boolean = null, location: Boolean = null): TableResult!
+
+  """
+  Pubblica o nasconde testo e soluzioni del compito; assente per lasciarlo invariato. Se la prova non è certamente passata (senza data, oggi o in futuro) pubblicare fallisce con CONFIRMATION_REQUIRED finché confirm non è vero.
+  """
+  setExamPublication(examId: ID!, text: Boolean = null, solutions: Boolean = null, confirm: Boolean! = false): ExamResult!
   deleteExam(id: ID!): ExamResult!
 
   """

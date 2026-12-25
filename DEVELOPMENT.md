@@ -72,7 +72,7 @@ I log del callback OAuth indicano la fase non riuscita (scambio del codice, lett
 
 Solo i provider completamente configurati vengono mostrati nella pagina di accesso. Non è previsto un accesso anonimo di sviluppo. I test con provider simulati non sostituiscono la verifica reale, in particolare per le impostazioni del client UniPi.
 
-Tutte le richieste GraphQL richiedono una sessione autenticata o un token API; l'unica pagina dati pubblica è quella delle risposte giuste (`/r/{codice}`), soltanto se il docente l'ha attivata. Ogni POST, logout compreso, richiede l'intestazione `X-Gradient-Request: 1` e, se presente, un'`Origin` corrispondente ad `AUTH_BASE_URL`. L'editor GraphiQL su `/graphql` invia automaticamente questa intestazione e va aperto tramite l'origine frontend dopo il login. In sviluppo Vite inoltra `/graphql`, `/auth`, `/exams` e `/r/` al backend locale, senza configurazioni CORS.
+Tutte le richieste GraphQL richiedono una sessione autenticata o un token API; le uniche pagine dati pubbliche sono il portale (`/portale`, soltanto ciò che i docenti hanno pubblicato) e quella delle risposte giuste (`/r/{codice}`), soltanto se il docente l'ha attivata. Ogni POST, logout compreso, richiede l'intestazione `X-Gradient-Request: 1` e, se presente, un'`Origin` corrispondente ad `AUTH_BASE_URL`. L'editor GraphiQL su `/graphql` invia automaticamente questa intestazione e va aperto tramite l'origine frontend dopo il login. In sviluppo Vite inoltra `/graphql`, `/auth`, `/exams` e `/r/` al backend locale, senza configurazioni CORS.
 
 ### Token API
 
@@ -144,6 +144,10 @@ Gli errori operativi riconosciuti sono intercettati e producono un solo messaggi
   GROUP BY t.id, t.name, t.date
   HAVING COUNT(DISTINCT e.date) > 1 OR MAX(e.date <> t.date) = 1;
   ```
+
+- `0031`: portale pubblico, sei flag spenti in partenza: `courses.published` e `teachers_published`, `course_tables.published` e `location_published`, `exams.text_published` e `solutions_published`. Solo aggiunte, nessuna conversione.
+
+`gradient/portal.py` genera le pagine del portale con `Store.portal_courses`, `portal_course` e `portal_exam`, le sole letture senza utente oltre a `public_answers`: applicano i flag di corso, prova e compito, e ciò che non è pubblicato risponde 404. I PDF si compilano uno alla volta e restano in memoria (gli ultimi 32, per impronta del contenuto), perché chiunque può richiederli. Si pubblica con `setCoursePublication`, `setTablePublication` e `setExamPublication`; quest'ultima e `setExamAnswersLink` rispondono `CONFIRMATION_REQUIRED` finché manca `confirm`, se la data della prova non è precedente a oggi (in UTC).
 
 `tableViews` restituisce per prima la vista predefinita (`id` nullo, nome vuoto), calcolata e mai memorizzata, poi quelle salvate. La vista mostrata è stato del client (`TableData.view` in `frontend/src/TablePage.tsx`): ha l'identificativo di una vista salvata soltanto finché è uguale a essa (`sameSettings`), e `updateView` lo toglie. Il filtro non salvato si valuta con `tableFilterRows`. La vista con nome aperta è nell'indirizzo (`…/tabelle/{id}/vista/{id}`), aggiornato con `history.replaceState`. Anche le modifiche alle viste avvisano le pagine aperte sulla tabella.
 - `0020`: tabella della prova collegata al compito (`exams.table_id`, facoltativa, `SET NULL` se la tabella viene eliminata) e usata dalla scansione (`exam_scans.table_id`); per ogni foglio ritaglio dell'intestazione, riconoscimento della scrittura, studente abbinato (`student_row_id`, `SET NULL`), tipo di abbinamento e scarto.

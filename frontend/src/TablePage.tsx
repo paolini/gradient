@@ -11,6 +11,7 @@ import { LoadError, NotFound, courseDetails, courseHref, courseLabel, examHref, 
 import { LOADING, useBreadcrumbs } from './breadcrumbs';
 import Dialog from './Dialog';
 import { ExamForm, TableForm } from './Tables';
+import { TablePublication } from './Publication';
 import DistributionDialog from './Distribution';
 import Grid from './Grid';
 import { stableRead, useLiveUpdates } from './live';
@@ -323,8 +324,10 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
   const [loadError, setLoadError] = useState('');
   const [rowOrder, setRowOrder] = useState<string[]>([]);
   const [error, setError] = useState('');
-  const [dialog, setDialog] = useState<null | { type: 'add-column' } | { type: 'edit-column'; column: TableColumn } | { type: 'columns' } | { type: 'save-view' } | { type: 'rename-view' } | { type: 'csv' } | { type: 'fill' } | { type: 'filter' } | { type: 'export-csv' } | { type: 'export-pdf' } | { type: 'copy' } | { type: 'distribution' } | { type: 'shares' } | { type: 'edit-table' } | { type: 'exam' }>(null);
+  const [dialog, setDialog] = useState<null | { type: 'add-column' } | { type: 'edit-column'; column: TableColumn } | { type: 'columns' } | { type: 'save-view' } | { type: 'rename-view' } | { type: 'csv' } | { type: 'fill' } | { type: 'filter' } | { type: 'export-csv' } | { type: 'export-pdf' } | { type: 'copy' } | { type: 'distribution' } | { type: 'shares' } | { type: 'edit-table' } | { type: 'publication' } | { type: 'exam' }>(null);
   const [importing, setImporting] = useState(false);
+  // Pubblicazione cambiata nella finestra: la prova si rilegge alla chiusura.
+  const published = useRef(false);
   const [notice, setNotice] = useState('');
   // Vista salvata da cui si è partiti prima delle modifiche: è il nome proposto per salvare.
   const [origin, setOrigin] = useState('');
@@ -666,6 +669,7 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
         {!shared && <Menu label="Compiti ▾" title="Compiti della prova">{close => <ExamsMenu table={table} onCreate={() => { close(); setDialog({ type: 'exam' }); }} />}</Menu>}
         <Menu label="Prova ▾" title="Comandi della prova">{close => <>
           {!shared && <button type="button" role="menuitem" onClick={() => { close(); setDialog({ type: 'edit-table' }); }}>Nome, data e luogo…</button>}
+          {!shared && <button type="button" role="menuitem" title="Che cosa della prova si vede nel portale pubblico" onClick={() => { close(); setDialog({ type: 'publication' }); }}>Pubblicazione…</button>}
           {!shared && <button type="button" role="menuitem" onClick={() => { close(); setNotice(''); setDialog({ type: 'csv' }); }}>Carica CSV…</button>}
           <button type="button" role="menuitem" disabled={!visibleColumns.length} title="Scarica le righe e le colonne visibili della vista, nell'ordine mostrato"
             onClick={() => { close(); setDialog({ type: 'export-csv' }); }}>Esporta CSV…</button>
@@ -747,6 +751,9 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
       onSubmit={fillSelected} onClose={() => setDialog(null)} />}
     {dialog?.type === 'edit-table' && <Dialog title="Nome, data e luogo" onClose={() => setDialog(null)}>
       <TableForm courseId={table.courseId} table={table} onSaved={() => { setDialog(null); setRevision(value => value + 1); }} />
+    </Dialog>}
+    {dialog?.type === 'publication' && <Dialog title="Portale pubblico" onClose={() => { setDialog(null); if (published.current) { published.current = false; setRevision(value => value + 1); } }}>
+      <TablePublication course={course} table={table} onSaved={() => { published.current = true; }} />
     </Dialog>}
     {dialog?.type === 'exam' && <Dialog title="Nuovo compito" onClose={() => setDialog(null)}>
       <ExamForm table={table} onCreated={exam => { window.location.hash = examHref(table.courseId, exam.id); }} />

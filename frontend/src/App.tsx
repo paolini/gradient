@@ -5,6 +5,7 @@ import type { Course, CourseTable, ExamSummary, ExerciseKind, ExerciseSummary, M
 import './style.css';
 import CsvImport from './CsvImport';
 import { ExamForm, TableForm } from './Tables';
+import { CoursePublication } from './Publication';
 import Dialog from './Dialog';
 import { LOADING, useBreadcrumbs } from './breadcrumbs';
 import { LoadError, NotFound, courseDetails, courseLabel, courseHref, examHref, formatDateTime, message, sharedTableHref, tableDetails, tableHref, useList, Required, RequiredLegend } from './common';
@@ -163,6 +164,7 @@ function CoursePage({ courseId }: { courseId: string }) {
         <span>{exercises.loading ? 'Caricamento…' : exercises.items.length === 1 ? '1 esercizio' : `${exercises.items.length} esercizi`} · da cui scegliere per i compiti del corso</span>
         <span aria-hidden="true">›</span></a></li></ul>
     </section>
+    <CoursePublication key={revision} course={course} />
     <NotesSection courseId={courseId} />
     <TeachersSection course={course} />
     {dialog === 'table' && <Dialog title="Nuova prova" onClose={() => setDialog('')}>

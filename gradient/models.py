@@ -29,6 +29,9 @@ class Course(Base):
     degree_program: Mapped[str | None] = mapped_column(String(200))
     # Testo libero visibile soltanto ai docenti del corso (per ora, per esempio, le email dei tutor).
     notes: Mapped[str | None] = mapped_column(Text)
+    # Portale pubblico: nome e anno del corso; nomi dei docenti. Senza published non si vede nulla del corso.
+    published: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    teachers_published: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
 
 
 class CourseTeacher(Base):
@@ -63,6 +66,9 @@ class CourseTable(Base):
 
     date: Mapped[DateValue | None] = mapped_column(Date)
     location: Mapped[str | None] = mapped_column(String(200))
+    # Portale pubblico: nome e data della prova; luogo. Senza published non si vede nulla dei suoi compiti.
+    published: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    location_published: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
 
 
 class StudentRow(Base):
@@ -288,6 +294,9 @@ class Exam(Base):
     answers_token: Mapped[str | None] = mapped_column(String(16), unique=True)
     # Il link mostra le risposte soltanto se attivo; disattivandolo il codice resta lo stesso.
     answers_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    # Portale pubblico: testo degli esercizi e soluzioni; le risposte per codice seguono answers_enabled.
+    text_published: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    solutions_published: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     # Prova del compito, dello stesso corso: i suoi studenti sono i candidati per i fogli dei codici
     # anonimi. Una prova con compiti non si elimina.
     table_id: Mapped[str] = mapped_column(ForeignKey("course_tables.id"), index=True)

@@ -1,7 +1,7 @@
-export type Course = { id: string; name: string; academicYear: string; degreeProgram: string | null };
+export type Course = { id: string; name: string; academicYear: string; degreeProgram: string | null; published: boolean; teachersPublished: boolean };
 export type CourseTeacher = { userId: string; name: string; email: string; providers: string[]; me: boolean; since: string };
 export type CourseInvitation = { id: string; createdAt: string; expiresAt: string; createdBy: string | null };
-export type CourseTable = { id: string; courseId: string; name: string; date: string | null; location: string | null };
+export type CourseTable = { id: string; courseId: string; name: string; date: string | null; location: string | null; published: boolean; locationPublished: boolean };
 export type Cell = { columnId: string; display: string; flag: boolean | null; gradeBase: string | null; gradeModifier: string; text: string | null };
 /** Per chi riceve una condivisione i campi anagrafici delle colonne non condivise sono null. */
 export type StudentRow = { id: string; tableId: string; matricola: string | null; firstName: string | null; lastName: string | null; email: string | null; dsa: boolean | null; dis: boolean | null; cells: Cell[] };
@@ -49,7 +49,7 @@ export type ExamSubmission = {
   newStudent: StudentData | null; studentUpdate: StudentData | null; answers: string | null; key: string | null; score: string | null;
   points: { exerciseId: string; value: string }[]; hasData: boolean; sheetId: string | null; scanId: string | null; page: number | null; createdAt: string; updatedAt: string;
 };
-export type Exam = { id: string; courseId: string; title: string; pointsCorrect: string; pointsWrong: string; pointsBlank: string; header: string; date: string | null; durationMinutes: number | null; complementCorrection: boolean; template: ExamTemplate; answersToken: string | null; answersEnabled: boolean; tableId: string; createdAt: string; updatedAt: string; exercises: ExamExercise[]; variants: ExamVariant[]; submissions: ExamSubmission[] };
+export type Exam = { id: string; courseId: string; title: string; pointsCorrect: string; pointsWrong: string; pointsBlank: string; header: string; date: string | null; durationMinutes: number | null; complementCorrection: boolean; template: ExamTemplate; answersToken: string | null; answersEnabled: boolean; textPublished: boolean; solutionsPublished: boolean; tableId: string; createdAt: string; updatedAt: string; exercises: ExamExercise[]; variants: ExamVariant[]; submissions: ExamSubmission[] };
 export type ExamSummary = { id: string; tableId: string; title: string; updatedAt: string; exerciseCount: number; variantCount: number; submissionCount: number };
 export type ScanStatus = 'queued' | 'running' | 'done' | 'failed' | 'interrupted';
 export type ScanQuestion = { status: string; levels: number[]; suggestion: string | null };
@@ -108,28 +108,28 @@ async function request<T>(query: string, variables: Record<string, unknown>): Pr
 const ROW = 'id tableId matricola firstName lastName email dsa dis cells { columnId display flag gradeBase gradeModifier text }';
 const COLUMN = 'id tableId kind name grade { maximum allowAboveMaximum allowNegative passThreshold modifiers states { word abbreviation } } formula { root nodes { column number boolean text function args } } computed access';
 const SHARE = 'id tableId name readColumns writeColumns members { userId name email since } invitations { id createdAt expiresAt createdBy }';
-const SHARED_TABLE = 'table { id courseId name date location } course { id name academicYear degreeProgram }';
+const SHARED_TABLE = 'table { id courseId name date location published locationPublished } course { id name academicYear degreeProgram published teachersPublished }';
 const VIEW = 'id name columnOrder hiddenColumns uncoloredColumns rowSort { columnId descending } filter { root nodes { column number boolean text function args } } matchingRows';
 const API_TOKEN = 'id name readOnly createdAt expiresAt lastUsedAt';
 const SCAN = 'id examId filename status tableId pagesTotal pagesDone error createdAt sheetCount reviewCount errorCount';
 const SCAN_SHEET = 'id scanId page code status answersToReview studentToConfirm readAnswers reviewedAnswers answers key score lastName firstName matricola personal warnings error questions { status levels suggestion } student { rowId matricola lastName firstName } studentMatch matchMargin handwriting { lastName firstName matricola } newStudent { matricola lastName firstName } studentUpdate { matricola lastName firstName } submissionId linkIssue linkChoices { submissionId student hasData page }';
 const EXERCISE = 'id revisionId courseId title kind points createdAt updatedAt variants { text options correct solution }';
 const REVISION = 'id parentId author createdAt title kind points variants { text options correct solution } exams { examId courseId title }';
-const EXAM = 'id courseId title pointsCorrect pointsWrong pointsBlank header date durationMinutes complementCorrection template answersToken answersEnabled tableId createdAt updatedAt exercises { id sourceId courseSourceId revisionId newerCount title kind points fixedOptions variants { text options correct solution } } variants { id code personal matricola firstName lastName rowId key layout { exerciseId variant options } printedAt inUse } submissions { id variantId code personal student { rowId matricola lastName firstName } studentMatch newStudent { matricola lastName firstName } studentUpdate { matricola lastName firstName } answers key score points { exerciseId value } hasData sheetId scanId page createdAt updatedAt }';
+const EXAM = 'id courseId title pointsCorrect pointsWrong pointsBlank header date durationMinutes complementCorrection template answersToken answersEnabled textPublished solutionsPublished tableId createdAt updatedAt exercises { id sourceId courseSourceId revisionId newerCount title kind points fixedOptions variants { text options correct solution } } variants { id code personal matricola firstName lastName rowId key layout { exerciseId variant options } printedAt inUse } submissions { id variantId code personal student { rowId matricola lastName firstName } studentMatch newStudent { matricola lastName firstName } studentUpdate { matricola lastName firstName } answers key score points { exerciseId value } hasData sheetId scanId page createdAt updatedAt }';
 
 export const operations = {
-  courses: 'query Courses { courses { id name academicYear degreeProgram } }',
-  tables: 'query Tables($courseId: ID!) { courseTables(courseId: $courseId) { id courseId name date location } }',
+  courses: 'query Courses { courses { id name academicYear degreeProgram published teachersPublished } }',
+  tables: 'query Tables($courseId: ID!) { courseTables(courseId: $courseId) { id courseId name date location published locationPublished } }',
   tableLive: `query TableLive($tableId: ID!) { tableColumns(tableId: $tableId) { ${COLUMN} } studentRows(tableId: $tableId) { ${ROW} } tableViews(tableId: $tableId) { ${VIEW} } }`,
   tableRows: `query TableRows($tableId: ID!) { studentRows(tableId: $tableId) { ${ROW} } }`,
   tableData: `query TableData($tableId: ID!) { tableColumns(tableId: $tableId) { ${COLUMN} } studentRows(tableId: $tableId) { ${ROW} } tableViews(tableId: $tableId) { ${VIEW} } }`,
-  createCourse: 'mutation CreateCourse($input: CreateCourseInput!) { createCourse(input: $input) { course { id name academicYear degreeProgram } errors { field code message } } }',
-  updateTable: 'mutation UpdateTable($input: UpdateTableInput!) { updateTable(input: $input) { table { id courseId name date location } errors { field code message } } }',
-  createTable: 'mutation CreateTable($input: CreateTableInput!) { createTable(input: $input) { table { id courseId name date location } errors { field code message } } }',
+  createCourse: 'mutation CreateCourse($input: CreateCourseInput!) { createCourse(input: $input) { course { id name academicYear degreeProgram published teachersPublished } errors { field code message } } }',
+  updateTable: 'mutation UpdateTable($input: UpdateTableInput!) { updateTable(input: $input) { table { id courseId name date location published locationPublished } errors { field code message } } }',
+  createTable: 'mutation CreateTable($input: CreateTableInput!) { createTable(input: $input) { table { id courseId name date location published locationPublished } errors { field code message } } }',
   courseNotes: 'query CourseNotes($courseId: ID!) { courseNotes(courseId: $courseId) }',
   updateCourseNotes: 'mutation UpdateCourseNotes($courseId: ID!, $notes: String!) { updateCourseNotes(courseId: $courseId, notes: $notes) { notes errors { field code message } } }',
   courseTeachers: 'query CourseTeachers($courseId: ID!) { courseTeachers(courseId: $courseId) { userId name email providers me since } courseInvitations(courseId: $courseId) { id createdAt expiresAt createdBy } }',
-  invitationPreview: 'query InvitationPreview($token: String!) { invitationPreview(token: $token) { course { id name academicYear degreeProgram } alreadyTeacher } }',
+  invitationPreview: 'query InvitationPreview($token: String!) { invitationPreview(token: $token) { course { id name academicYear degreeProgram published teachersPublished } alreadyTeacher } }',
   createCourseInvitation: 'mutation CreateCourseInvitation($courseId: ID!) { createCourseInvitation(courseId: $courseId) { token invitation { id createdAt expiresAt createdBy } errors { field code message } } }',
   revokeCourseInvitation: 'mutation RevokeCourseInvitation($id: ID!) { revokeCourseInvitation(id: $id) { invitation { id } errors { field code message } } }',
   acceptCourseInvitation: 'mutation AcceptCourseInvitation($token: String!) { acceptCourseInvitation(token: $token) { course { id } errors { field code message } } }',
@@ -189,7 +189,10 @@ export const operations = {
   deleteExamSubmissions: `mutation DeleteExamSubmissions($input: DeleteExamSubmissionsInput!) { deleteExamSubmissions(input: $input) { exam { ${EXAM} } errors { field code message } } }`,
   createExamAnswersLink: `mutation CreateExamAnswersLink($examId: ID!) { createExamAnswersLink(examId: $examId) { exam { ${EXAM} } errors { field code message } } }`,
   deleteExamAnswersLink: `mutation DeleteExamAnswersLink($examId: ID!) { deleteExamAnswersLink(examId: $examId) { exam { ${EXAM} } errors { field code message } } }`,
-  setExamAnswersLink: `mutation SetExamAnswersLink($examId: ID!, $enabled: Boolean!) { setExamAnswersLink(examId: $examId, enabled: $enabled) { exam { ${EXAM} } errors { field code message } } }`,
+  setCoursePublication: 'mutation SetCoursePublication($courseId: ID!, $published: Boolean, $teachers: Boolean) { setCoursePublication(courseId: $courseId, published: $published, teachers: $teachers) { course { id name academicYear degreeProgram published teachersPublished } errors { field code message } } }',
+  setTablePublication: 'mutation SetTablePublication($tableId: ID!, $published: Boolean, $location: Boolean) { setTablePublication(tableId: $tableId, published: $published, location: $location) { table { id courseId name date location published locationPublished } errors { field code message } } }',
+  setExamPublication: `mutation SetExamPublication($examId: ID!, $text: Boolean, $solutions: Boolean, $confirm: Boolean!) { setExamPublication(examId: $examId, text: $text, solutions: $solutions, confirm: $confirm) { exam { ${EXAM} } errors { field code message } } }`,
+  setExamAnswersLink: `mutation SetExamAnswersLink($examId: ID!, $enabled: Boolean!, $confirm: Boolean!) { setExamAnswersLink(examId: $examId, enabled: $enabled, confirm: $confirm) { exam { ${EXAM} } errors { field code message } } }`,
   examScans: `query ExamScans($examId: ID!) { examScans(examId: $examId) { ${SCAN} } }`,
   examScan: `query ExamScan($id: ID!) { examScan(id: $id) { ${SCAN} sheets { ${SCAN_SHEET} } } }`,
   examSheets: `query ExamSheets($examId: ID!) { examSheets(examId: $examId) { ${SCAN_SHEET} } }`,
@@ -208,7 +211,7 @@ export const operations = {
   apiTokens: `query ApiTokens { apiTokens { ${API_TOKEN} } }`,
   createApiToken: `mutation CreateApiToken($input: CreateApiTokenInput!) { createApiToken(input: $input) { token { ${API_TOKEN} } secret errors { field code message } } }`,
   revokeApiToken: 'mutation RevokeApiToken($id: ID!) { revokeApiToken(id: $id) { errors { field code message } } }',
-  importCsv: 'mutation ImportCsv($input: ImportCsvInput!) { importCsvTable(input: $input) { table { id courseId name date location } importedCount errors { row field message } warnings { row field message } } }',
+  importCsv: 'mutation ImportCsv($input: ImportCsvInput!) { importCsvTable(input: $input) { table { id courseId name date location published locationPublished } importedCount errors { row field message } warnings { row field message } } }',
 };
 
 export type ExamMutation = MutationResult<{ exam: Exam | null }>;

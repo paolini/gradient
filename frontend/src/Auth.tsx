@@ -61,6 +61,7 @@ export default function Auth() {
     {new URLSearchParams(window.location.search).has('auth_error') && <p role="alert">Accesso non riuscito o annullato. Riprova.</p>}
     {session.providers.length > 0 && <div className="login-buttons">{session.providers.map(provider =>
       <a key={provider} className="button" href={`/auth/login/${provider}`}>Accedi con {provider === 'google' ? 'Google' : 'UniPi'}</a>)}</div>}
+    <p><a href="/portale">Corsi pubblicati ›</a></p>
     {!session.providers.length && <p>Nessun metodo di accesso configurato. Contatta chi gestisce il servizio.</p>}
   </main></>;
   return <><TopBar user={session.user} pending={pending} onLogout={logout} />

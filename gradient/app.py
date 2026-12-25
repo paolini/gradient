@@ -20,6 +20,7 @@ from gradient.events import router as events_router
 from gradient.database import Database
 from gradient.printing import router as printing_router
 from gradient.answers import router as answers_router
+from gradient.portal import router as portal_router
 from gradient.table_pdf import router as table_pdf_router
 from gradient import scanning
 from gradient.schema import schema
@@ -92,6 +93,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(printing_router)
     # Pagina pubblica delle risposte giuste: senza login, soltanto se il docente ha attivato il link.
     application.include_router(answers_router)
+    # Portale pubblico: senza login, soltanto ciò che i docenti hanno pubblicato.
+    application.include_router(portal_router)
     application.include_router(scanning.router)
     application.include_router(events_router)
     application.include_router(table_pdf_router)

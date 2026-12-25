@@ -343,6 +343,16 @@ I pacchetti importati dagli esercizi, se presenti, vengono scaricati da Typst al
 """
 
 
+def solutions_of(course, table, exam, items, practice: bool) -> tuple[str, dict[str, str], dict[str, str]]:
+    """Documento delle soluzioni, o del testo con practice: lo stesso per il docente e per il portale."""
+    exercises = [SolutionExercise(item.id, item.title, item.kind, item.variants, item.fixed_options,
+                                  format_decimal(item.points) if item.points is not None else None) for item in items]
+    return solutions_document(
+        f"{course.name} · {course.academic_year}", exam.title, format_date(table.date) if table.date else "", exercises,
+        seed=exam.id, practice=practice,
+        points=tuple(format_decimal(value) for value in (exam.points_correct, exam.points_wrong, exam.points_blank)))
+
+
 async def solutions_source(exam_id: str, request: Request, practice: bool, user):
     """Titolo e data del compito, data.json, testi e nomi dei campi delle soluzioni del compito; oppure l'errore."""
     loaded = await load(exam_id, request, user)
@@ -351,12 +361,7 @@ async def solutions_source(exam_id: str, request: Request, practice: bool, user)
     _, course, data = loaded
     if not data.exercises:
         return problem("Il compito non ha esercizi.", "NO_EXERCISES")
-    exercises = [SolutionExercise(item.id, item.title, item.kind, item.variants, item.fixed_options,
-                                  format_decimal(item.points) if item.points is not None else None) for item in data.exercises]
-    document, files, labels = solutions_document(
-        f"{course.name} · {course.academic_year}", data.exam.title, format_date(data.table.date) if data.table.date else "", exercises,
-        seed=data.exam.id, practice=practice,
-        points=tuple(format_decimal(value) for value in (data.exam.points_correct, data.exam.points_wrong, data.exam.points_blank)))
+    document, files, labels = solutions_of(course, data.table, data.exam, data.exercises, practice)
     return data.exam.title, data.table.date, document, files, labels
 
 

@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import defer
 
 from gradient.cells import (
+    format_date,
     BUILTIN_KINDS, BUILTIN_NAMES, CUSTOM_KINDS, GRADE_DECIMALS, GRADE_PATTERN, MODIFIERS, NUMBER_KINDS, STATE_ABBREVIATION_MAX, STATE_WORD_MAX,
     TEXT_KINDS, TEXT_MAX, CellError, GradeScale,
     format_grade, grade_violation, parse_decimal, parse_flag, parse_grade, parse_number, parse_text,
@@ -173,6 +174,49 @@ class PublicAnswers:
     date: DateValue | None
     code: int | None
     key: str | None = None
+
+
+@dataclass
+class PortalExam:
+    """Materiali pubblicati di un compito; answers_token soltanto se il link delle risposte è attivo."""
+    id: str
+    title: str
+    text: bool
+    solutions: bool
+    answers_token: str | None
+
+
+@dataclass
+class PortalTable:
+    name: str
+    date: DateValue | None
+    location: str | None
+    exams: list[PortalExam]
+
+
+@dataclass
+class PortalCourse:
+    course: Course
+    teachers: list[str]
+    tables: list[PortalTable]
+
+
+@dataclass
+class PortalExercise:
+    id: str
+    title: str
+    kind: str
+    variants: list
+    fixed_options: bool
+    points: Decimal | None
+
+
+@dataclass
+class PortalDocument:
+    course: Course
+    table: CourseTable
+    exam: Exam
+    exercises: list[PortalExercise]
 
 
 # Stati di una scansione non ancora terminata.
@@ -2423,14 +2467,107 @@ class Store:
             exam.answers_enabled = False
             return await self.load_exam(session, exam)
 
-    async def set_exam_answers_link(self, exam_id: str, enabled: bool) -> ExamData:
+    async def set_exam_answers_link(self, exam_id: str, enabled: bool, confirm: bool = False) -> ExamData:
         """Attiva o disattiva il link pubblico senza cambiarne il codice; attivandolo lo crea, se manca."""
         async with self.sessions.begin() as session:
             exam = await self.require_exam(session, exam_id)
+            if enabled and not exam.answers_enabled:
+                await self.confirm_publication(session, exam, confirm)
             if enabled:
                 await self.ensure_answers_token(session, exam)
             exam.answers_enabled = enabled
             return await self.load_exam(session, exam)
+
+    # Portale pubblico
+
+    @staticmethod
+    async def confirm_publication(session, exam: Exam, confirm: bool):
+        """Testo, soluzioni e risposte si pubblicano senza conferma soltanto se la prova è certamente
+        passata: ha una data, precedente a oggi. In UTC, che in Italia non è mai in anticipo sulla data locale."""
+        if confirm:
+            return
+        date = (await session.get(CourseTable, exam.table_id)).date
+        today = now().date()
+        if date is not None and date < today:
+            return
+        reason = ("La prova non ha una data" if date is None else f"La prova è in data {format_date(date)}")
+        raise InputError("confirm", f"{reason}: potrebbe non essere ancora conclusa. Pubblicare lo stesso?", "CONFIRMATION_REQUIRED")
+
+    async def set_course_publication(self, course_id: str, published: bool | None, teachers: bool | None) -> Course:
+        async with self.sessions.begin() as session:
+            course = await self.require(session, Course, identifier(course_id, "courseId"), "courseId")
+            if published is not None:
+                course.published = published
+            if teachers is not None:
+                course.teachers_published = teachers
+        return course
+
+    async def set_table_publication(self, table_id: str, published: bool | None, location: bool | None) -> CourseTable:
+        async with self.sessions.begin() as session:
+            table = await self.require(session, CourseTable, identifier(table_id, "tableId"), "tableId")
+            if published is not None:
+                table.published = published
+            if location is not None:
+                table.location_published = location
+        return table
+
+    async def set_exam_publication(self, exam_id: str, text: bool | None, solutions: bool | None, confirm: bool) -> ExamData:
+        async with self.sessions.begin() as session:
+            exam = await self.require_exam(session, exam_id)
+            if (text and not exam.text_published) or (solutions and not exam.solutions_published):
+                await self.confirm_publication(session, exam, confirm)
+            if text is not None:
+                exam.text_published = text
+            if solutions is not None:
+                exam.solutions_published = solutions
+            return await self.load_exam(session, exam)
+
+    async def portal_courses(self) -> list[Course]:
+        """Corsi pubblicati, senza utente, dal più recente."""
+        async with self.sessions() as session:
+            return list(await session.scalars(select(Course).where(Course.published.is_(True))
+                                              .order_by(Course.academic_year.desc(), Course.name, Course.id)))
+
+    async def portal_course(self, course_id: str) -> PortalCourse | None:
+        """Ciò che è pubblicato di un corso, senza utente; None se il corso non esiste o non è pubblicato."""
+        async with self.sessions() as session:
+            course = await session.get(Course, course_id)
+            if course is None or not course.published:
+                return None
+            teachers = []
+            if course.teachers_published:
+                names = await session.scalars(select(User.name).join(CourseTeacher, CourseTeacher.user_id == User.id)
+                                              .where(CourseTeacher.course_id == course.id).order_by(CourseTeacher.created_at, User.name, User.id))
+                # Senza un nome dal provider, User.name è l'email, che non si pubblica.
+                teachers = [name for name in names if "@" not in name]
+            exams: dict[str, list[PortalExam]] = {}
+            for exam, exercises in await session.execute(
+                    select(Exam, select(func.count()).where(ExamExercise.exam_id == Exam.id).correlate(Exam).scalar_subquery())
+                    .where(Exam.course_id == course.id).order_by(Exam.created_at, Exam.id)):
+                item = PortalExam(exam.id, exam.title, exam.text_published and exercises > 0, exam.solutions_published and exercises > 0,
+                                  exam.answers_token if exam.answers_enabled else None)
+                if item.text or item.solutions or item.answers_token:
+                    exams.setdefault(exam.table_id, []).append(item)
+            tables = await session.scalars(select(CourseTable).where(CourseTable.course_id == course.id, CourseTable.published.is_(True))
+                                           .order_by(CourseTable.date.is_(None), CourseTable.date, CourseTable.name, CourseTable.id))
+            return PortalCourse(course, teachers, [
+                PortalTable(table.name, table.date, table.location if table.location_published else None, exams.get(table.id, [])) for table in tables])
+
+    async def portal_exam(self, exam_id: str, solutions: bool) -> PortalDocument | None:
+        """Esercizi di un compito di cui è pubblicato il testo, o le soluzioni; None se non lo è, o se
+        non lo sono la prova o il corso."""
+        async with self.sessions() as session:
+            row = (await session.execute(select(Exam, CourseTable, Course).join(CourseTable, CourseTable.id == Exam.table_id)
+                                         .join(Course, Course.id == Exam.course_id)
+                                         .where(Exam.id == exam_id, Course.published.is_(True), CourseTable.published.is_(True),
+                                                (Exam.solutions_published if solutions else Exam.text_published).is_(True)))).first()
+            if row is None:
+                return None
+            exam, table, course = row
+            items = await session.execute(select(ExamExercise, Revision).join(Revision, Revision.id == ExamExercise.revision_id)
+                                          .where(ExamExercise.exam_id == exam.id).order_by(ExamExercise.position, ExamExercise.id))
+            return PortalDocument(course, table, exam, [
+                PortalExercise(item.id, revision.title, revision.kind, revision.variants, item.fixed_options, revision.points) for item, revision in items])
 
     async def public_answers(self, token: str, code: int | None) -> PublicAnswers | None:
         """Risposte giuste di un codice compito tramite il link pubblico, senza utente.
