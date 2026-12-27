@@ -455,6 +455,15 @@ td.token-actions { text-align: right; }
 @media (max-width: 780px) { .breadcrumbs li { max-width: 8em; } .topbar-version { display: none; } }
 .login-buttons { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 20px; }
 .login-buttons .button { min-width: 12em; text-align: center; }
+.login > section { margin-top: 32px; }
+.link-list li.managed { display: flex; align-items: center; gap: 4px; }
+.link-list li.managed > a:first-child { flex: 1; min-width: 0; }
+.link-list a.manage-link, .manage-link { flex: none; display: grid; place-items: center; width: 38px; height: 38px; padding: 0; border-radius: 6px; color: #21634f; }
+.manage-link:hover { background: #e4eeea; }
+.manage-link svg { width: 20px; height: 20px; }
+.portal-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.portal-heading p { margin: 0; }
+.public-exam { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 6px 0; }
 /* Marchio su una riga, centrato con il pulsante utente: logo ∇ verde, nome, versione discreta. */
 .breadcrumbs ol { align-items: center; }
 .breadcrumbs .topbar-brand { display: inline-flex; align-items: baseline; gap: 6px; line-height: 1; }

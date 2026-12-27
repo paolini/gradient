@@ -5,6 +5,7 @@ import type { Course, CourseTable, ExamSummary, ExerciseKind, ExerciseSummary, M
 import './style.css';
 import CsvImport from './CsvImport';
 import { ExamForm, TableForm } from './Tables';
+import { PublishedCourses } from './Portal';
 import { CoursePublication } from './Publication';
 import Dialog from './Dialog';
 import { LOADING, useBreadcrumbs } from './breadcrumbs';
@@ -118,6 +119,7 @@ function HomePage() {
         <span aria-hidden="true">›</span></a></li></ul>
       <p className="hint">Gli esercizi di un corso sono nella pagina del corso.</p>
     </section>
+    <PublishedCourses />
     {creating && <Dialog title="Nuovo corso" onClose={() => setCreating(false)}>
       <CourseForm onCreated={course => { window.location.hash = courseHref(course.id); }} />
     </Dialog>}

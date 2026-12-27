@@ -3,6 +3,8 @@
 Il docente la attiva dalla pagina del compito: /r/{codice del link}?codice={codice compito}.
 Mostra soltanto le lettere corrette nell'ordine del foglio, senza testi e senza dati degli studenti."""
 import logging
+from collections.abc import Sequence
+from dataclasses import dataclass
 from html import escape
 
 from fastapi import APIRouter, Request
@@ -19,8 +21,21 @@ MAX_CODE_DIGITS = 9
 
 STYLE = """
 body { font-family: system-ui, sans-serif; color: #172c35; background: #f2f5f4; margin: 0; }
-main { max-width: 640px; margin: 0 auto; padding: 24px 16px; }
-h1 { font-size: 1.5rem; margin: 0 0 4px; }
+main { max-width: 1160px; box-sizing: border-box; margin: 0 auto; padding: 28px 32px 48px; }
+a { color: #21634f; }
+/* Come la barra dell'app (TopBar.tsx), ma il percorso va a capo: qui l'ultimo segmento è l'unico titolo. */
+.topbar { background: #172c35; color: white; }
+.topbar ol { list-style: none; max-width: 1160px; box-sizing: border-box; margin: 0 auto; padding: 14px 32px; display: flex; flex-wrap: wrap; align-items: center; row-gap: 4px; line-height: 1.3; }
+.topbar li { display: flex; align-items: center; min-width: 0; overflow-wrap: anywhere; }
+.topbar li + li::before { content: "›"; font-size: 20px; line-height: 1; padding: 0 10px; color: rgba(255,255,255,.4); }
+.topbar a { color: rgba(255,255,255,.7); font-weight: 500; text-decoration: none; }
+.topbar a:hover { color: white; text-decoration: underline; }
+.topbar .brand { display: inline-flex; align-items: center; gap: 6px; color: white; font-size: 20px; letter-spacing: -.5px; }
+.topbar .brand:hover { text-decoration: none; }
+.topbar svg { width: 19px; height: 17px; color: #4fc29b; }
+.topbar [aria-current] { font-weight: 700; }
+.topbar small { font-size: 13px; font-weight: 400; color: rgba(255,255,255,.6); }
+@media (max-width: 780px) { main { padding: 18px; } .topbar ol { padding: 12px 18px; } }
 .details { color: #5b6b67; margin: 0 0 24px; }
 form { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 24px; }
 input { font-size: 1.2rem; width: 8em; padding: 6px 8px; border: 1px solid #b8c5c1; border-radius: 6px; }
@@ -40,10 +55,34 @@ HEADERS = {
 }
 
 
-def page(title: str, body: str, status: int = 200) -> HTMLResponse:
+LOGO = ('<svg viewBox="0 0 20 18" aria-hidden="true"><path d="M2 2h16L10 16z" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round"/></svg>')
+
+
+@dataclass(frozen=True)
+class Crumb:
+    """Segmento del percorso nella barra: l'ultimo è il titolo della pagina, con eventuali dettagli."""
+    label: str
+    href: str | None = None
+    detail: str = ""
+
+
+def topbar(crumbs: Sequence[Crumb]) -> str:
+    items = [f'<li><a class="brand" href="/">{LOGO}<span>gradient</span></a></li>']
+    for index, crumb in enumerate(crumbs):
+        label = escape(crumb.label)
+        if index == len(crumbs) - 1:
+            detail = f" <small>· {escape(crumb.detail)}</small>" if crumb.detail else ""
+            items.append(f'<li><span aria-current="page">{label}{detail}</span></li>')
+        else:
+            items.append(f'<li><a href="{escape(crumb.href, quote=True)}">{label}</a></li>' if crumb.href else f"<li><span>{label}</span></li>")
+    return f'<header class="topbar"><nav aria-label="Percorso"><ol>{"".join(items)}</ol></nav></header>'
+
+
+def page(crumbs: Sequence[Crumb], body: str, status: int = 200) -> HTMLResponse:
+    title = f"{crumbs[-1].label} · gradient"
     html = (f'<!DOCTYPE html><html lang="it"><head><meta charset="utf-8">'
             f'<meta name="viewport" content="width=device-width, initial-scale=1"><title>{escape(title)}</title>'
-            f'<style>{STYLE}</style></head><body><main>{body}</main></body></html>')
+            f'<style>{STYLE}</style></head><body>{topbar(crumbs)}<main>{body}</main></body></html>')
     return HTMLResponse(html, status_code=status, headers=HEADERS)
 
 
@@ -59,10 +98,9 @@ def key_table(key: str) -> str:
 
 
 def answers_page(data: PublicAnswers, raw_code: str, invalid: bool) -> HTMLResponse:
-    details = f"{data.course} · {data.academic_year}" + (f" · {format_date(data.date)}" if data.date else "")
+    details = data.academic_year + (f" · {format_date(data.date)}" if data.date else "")
     value = escape(raw_code, quote=True)
-    body = (f"<h1>{escape(data.title)}</h1><p class=\"details\">{escape(details)}</p>"
-            f'<form method="get"><label for="codice">Codice compito</label>'
+    body = (f'<form method="get"><label for="codice">Codice compito</label>'
             f'<input id="codice" name="codice" inputmode="numeric" autocomplete="off" value="{value}" required>'
             f"<button>Mostra le risposte</button></form>")
     if invalid:
@@ -73,7 +111,8 @@ def answers_page(data: PublicAnswers, raw_code: str, invalid: bool) -> HTMLRespo
         body += '<p class="message">Il compito non ha domande a risposta multipla.</p>'
     elif data.key:
         body += f"<h2>Risposte giuste del codice {data.code}</h2>{key_table(data.key)}"
-    return page(f"Risposte · {data.title}", body)
+    # Il corso resta senza link: potrebbe non essere pubblicato nel portale.
+    return page([Crumb(data.course), Crumb(data.title), Crumb("Risposte giuste", detail=details)], body)
 
 
 @router.get("/r/{token}", include_in_schema=False)
@@ -86,8 +125,8 @@ async def public_answers(token: str, request: Request, codice: str = ""):
     except SQLAlchemyError as error:
         reason, message = database_error_details(error)
         logger.error("%s [%s]", message, reason, exc_info=reason == "DATABASE_ERROR")
-        return page("Risposte non disponibili", '<p class="message">Servizio momentaneamente non disponibile. Riprovare più tardi.</p>', 503)
+        return page([Crumb("Risposte non disponibili")], '<p class="message">Servizio momentaneamente non disponibile. Riprovare più tardi.</p>', 503)
     if data is None:
-        return page("Link non attivo", "<h1>Link non attivo</h1>"
+        return page([Crumb("Link non attivo")],
                     '<p class="message">Il link non esiste oppure il docente lo ha disattivato. Controllare di averlo trascritto correttamente.</p>', 404)
     return answers_page(data, raw_code, invalid)

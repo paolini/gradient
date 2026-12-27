@@ -1,5 +1,7 @@
 """Portale pubblico su MariaDB: si vede senza login soltanto ciò che un docente ha pubblicato."""
+import re
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -36,6 +38,21 @@ def public(client, path):
         client.cookies.update(cookies)
 
 
+def portal(client, course_id=None):
+    """Corso pubblicato, o elenco dei corsi, come li legge il frontend senza login."""
+    source = Path("frontend/src/api.ts").read_text()
+    name = "publicCourses" if course_id is None else "publicCourse"
+    query = re.search(rf"^  {name}: '(.*)',$", source, flags=re.MULTILINE)[1]
+    cookies = dict(client.cookies)
+    client.cookies.clear()
+    try:
+        response = client.post("/graphql", json={"query": query, "variables": {} if course_id is None else {"id": course_id}}, headers={"X-Gradient-Request": "1"})
+    finally:
+        client.cookies.update(cookies)
+    assert response.status_code == 200 and "errors" not in response.json(), response.text
+    return response.json()["data"]["public"]["courses" if course_id is None else "course"]
+
+
 def prepare(client):
     course_id = create_course(client, "Analisi <b>")
     table_id = create_table(client, course_id, [("100", "Rossi")])
@@ -49,33 +66,36 @@ def test_nothing_is_public_until_published(users):
     client, owner, other = users
     client.cookies.set(COOKIE, owner)
     course_id, table_id, exam_id = prepare(client)
-    course, text, solutions = f"/portale/corsi/{course_id}", f"/portale/compiti/{exam_id}/testo.pdf", f"/portale/compiti/{exam_id}/soluzioni.pdf"
-    assert public(client, course).status_code == 404 and course_id not in public(client, "/portale").text
-    assert public(client, "/portale/corsi/x").status_code == 404
+    text, solutions = f"/compiti/{exam_id}/testo.pdf", f"/compiti/{exam_id}/soluzioni.pdf"
+    listed = lambda: [item for item in portal(client) if item["id"] == course_id]
+    assert portal(client, course_id) is None and listed() == [] and portal(client, "x") is None
 
     # Compito e prova pubblicati, corso no: non si vede ancora nulla.
     assert publish_exam(client, exam_id, text=True)["exam"] == {"textPublished": True, "solutionsPublished": False}
     assert publish_table(client, table_id, published=True)["table"] == {"published": True, "locationPublished": False}
-    assert [public(client, path).status_code for path in (course, text, solutions)] == [404, 404, 404]
+    assert portal(client, course_id) is None and listed() == []
+    assert [public(client, path).status_code for path in (text, solutions)] == [404, 404]
 
     assert publish_course(client, course_id, published=True)["course"] == {"published": True, "teachersPublished": False}
-    listed = public(client, "/portale")
-    assert listed.status_code == 200 and course in listed.text and "Analisi &lt;b&gt;" in listed.text
-    shown = public(client, course).text
-    assert "Primo scritto" in shown and "20.1.2020" in shown and "testo.pdf" in shown
-    assert not any(hidden in shown for hidden in ("Aula A", "Docenti", "soluzioni.pdf", "Rossi", "Titolo interno", "<b>"))
+    summary = {"id": course_id, "name": "Analisi <b>", "academicYear": listed()[0]["academicYear"]}
+    assert listed() == [summary]
+    # Confronto completo: non compare nulla che non sia stato pubblicato, come luogo, docenti e soluzioni.
+    exam = {"id": exam_id, "title": "Parte A", "textUrl": text, "solutionsUrl": None, "answersUrl": None}
+    table = {"name": "Primo scritto", "date": "2020-01-20", "location": None, "exams": [exam]}
+    assert portal(client, course_id) == {**summary, "teachers": [], "tables": [table]}
     assert public(client, text).content.startswith(b"%PDF") and public(client, solutions).status_code == 404
 
     publish_table(client, table_id, location=True)
     publish_exam(client, exam_id, solutions=True)
-    assert "Aula A" in public(client, course).text and public(client, solutions).content.startswith(b"%PDF")
+    assert portal(client, course_id)["tables"] == [{**table, "location": "Aula A", "exams": [{**exam, "solutionsUrl": solutions}]}]
+    assert public(client, solutions).content.startswith(b"%PDF")
     # Senza nome dal provider il nome dell'utente è l'email, che non si pubblica.
     publish_course(client, course_id, teachers=True)
-    assert "example.invalid" not in public(client, course).text
+    assert not any("@" in name for name in portal(client, course_id)["teachers"])
 
     # Nascondere la prova nasconde anche i suoi compiti, senza perdere le scelte.
     publish_table(client, table_id, published=False)
-    assert "Primo scritto" not in public(client, course).text and public(client, text).status_code == 404
+    assert portal(client, course_id)["tables"] == [] and public(client, text).status_code == 404
     publish_table(client, table_id, published=True)
     assert public(client, text).status_code == 200
 
@@ -92,11 +112,11 @@ def test_answers_in_the_portal(users):
     publish_course(client, course_id, published=True)
     publish_table(client, table_id, published=True)
     generate(client, exam_id, count=1)
-    assert "/r/" not in public(client, f"/portale/corsi/{course_id}").text
+    assert portal(client, course_id)["tables"][0]["exams"] == []
     token = answers_link(client, exam_id, True, confirm=False)["exam"]["answersToken"]
-    assert f"/r/{token}" in public(client, f"/portale/corsi/{course_id}").text
+    assert portal(client, course_id)["tables"][0]["exams"][0]["answersUrl"] == f"/r/{token}"
     answers_link(client, exam_id, False)
-    assert token not in public(client, f"/portale/corsi/{course_id}").text
+    assert portal(client, course_id)["tables"][0]["exams"] == []
 
 
 def test_confirmation_unless_surely_past(users):

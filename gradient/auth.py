@@ -136,7 +136,8 @@ async def require_user(request: Request):
         user, request.state.api_token = result
         return user
     user = await current_user(request)
-    if user is None:
+    # allow_anonymous è impostato soltanto da GraphQL per le richieste del campo public (public_access.py).
+    if user is None and not getattr(request.state, "allow_anonymous", False):
         raise HTTPException(401, "Accedi per utilizzare Gradient.")
     return user
 

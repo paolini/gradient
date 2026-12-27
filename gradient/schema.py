@@ -20,6 +20,7 @@ from gradient.csv_import import FIELDS, Mapping, preview_csv
 from gradient.recording import FIELD_KINDS, FIELD_NAMES as FIELD_LABELS, ColumnChoice
 from gradient import formulas
 from gradient.omr import suggested_answer
+from gradient.public_access import only_public
 from gradient.services import UNCHANGED, ComputedCell, InputError, link_issue, sheet_review, sheet_status, submission_score
 from gradient.typst_render import TypstRenderError, render_variant
 
@@ -42,6 +43,18 @@ class ReadOnlyTokens(SchemaExtension):
         api_token = context.get("api_token") if isinstance(context, dict) else None
         if api_token is not None and api_token.read_only and self.execution_context.operation_type == OperationType.MUTATION:
             raise HandledError("Il token API è in sola lettura.", extensions={"code": "READ_ONLY_TOKEN"})
+        yield
+
+
+class PublicOnly(SchemaExtension):
+    """Chi non ha fatto l'accesso può chiedere soltanto il campo public. L'endpoint lo rifiuta già con 401:
+    questo controllo vale sul documento che si sta davvero per eseguire."""
+
+    def on_execute(self):
+        context = self.execution_context.context
+        anonymous = isinstance(context, dict) and "user" in context and context["user"] is None
+        if anonymous and not only_public(self.execution_context.graphql_document):
+            raise HandledError("Accedi per utilizzare Gradient.", extensions={"code": "UNAUTHENTICATED"})
         yield
 
 
@@ -1648,8 +1661,69 @@ def require_browser_session(info: Info, message: str = "I token API si gestiscon
 TEACHERS_FROM_BROWSER = "I docenti e gli inviti del corso si gestiscono soltanto dall'interfaccia web."
 
 
+@strawberry.type(description="Corso pubblicato nel portale.")
+class PublicCourseSummary:
+    id: strawberry.ID
+    name: str
+    academic_year: str
+
+
+@strawberry.type(description="Materiali pubblicati di un compito; null se il docente non li ha pubblicati.")
+class PublicExam:
+    id: strawberry.ID
+    title: str
+    text_url: str | None
+    solutions_url: str | None
+    answers_url: str | None
+
+
+@strawberry.type
+class PublicTable:
+    name: str
+    date: Date | None
+    location: str | None
+    exams: list[PublicExam]
+
+
+@strawberry.type(description="Ciò che i docenti hanno pubblicato di un corso.")
+class PublicCourse:
+    id: strawberry.ID
+    name: str
+    academic_year: str
+    teachers: list[str]
+    tables: list[PublicTable]
+
+
+def public_exam_type(exam) -> PublicExam:
+    return PublicExam(id=strawberry.ID(exam.id), title=exam.title,
+                      text_url=f"/compiti/{exam.id}/testo.pdf" if exam.text else None,
+                      solutions_url=f"/compiti/{exam.id}/soluzioni.pdf" if exam.solutions else None,
+                      answers_url=f"/r/{exam.answers_token}" if exam.answers_token else None)
+
+
+@strawberry.type(description="Unica parte dell'API disponibile senza accesso. Usa tipi propri: non aggiungervi campi dei tipi riservati.")
+class Public:
+    @strawberry.field(description="Corsi pubblicati, dal più recente.")
+    async def courses(self, info: Info) -> list[PublicCourseSummary]:
+        return [PublicCourseSummary(id=strawberry.ID(course.id), name=course.name, academic_year=course.academic_year)
+                for course in await execute(info.context["store"].portal_courses())]
+
+    @strawberry.field(description="Null se il corso non esiste o non è pubblicato.")
+    async def course(self, info: Info, id: strawberry.ID) -> PublicCourse | None:
+        data = await execute(info.context["store"].portal_course(str(id)))
+        if data is None:
+            return None
+        return PublicCourse(id=strawberry.ID(data.course.id), name=data.course.name, academic_year=data.course.academic_year, teachers=data.teachers,
+                            tables=[PublicTable(name=table.name, date=table.date, location=table.location,
+                                                exams=[public_exam_type(exam) for exam in table.exams]) for table in data.tables])
+
+
 @strawberry.type
 class Query:
+    @strawberry.field(description="Portale pubblico, disponibile anche senza accesso.")
+    def public(self) -> Public:
+        return Public()
+
     @strawberry.field
     def me(self, info: Info) -> User:
         user = info.context["user"]
@@ -2162,7 +2236,7 @@ class Mutation:
         return await mutate(info.context["store"].revoke_api_token(str(id)), ApiTokenResult, "token", api_token_type)
 
 
-schema = GradientSchema(query=Query, mutation=Mutation, extensions=[ReadOnlyTokens])
+schema = GradientSchema(query=Query, mutation=Mutation, extensions=[PublicOnly, ReadOnlyTokens])
 
 if __name__ == "__main__":
     Path("schema.graphql").write_text(schema.as_str() + "\n", encoding="utf-8")

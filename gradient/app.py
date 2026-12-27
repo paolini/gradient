@@ -7,6 +7,7 @@ import secrets
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Request
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 from sqlalchemy.exc import SQLAlchemyError
@@ -21,6 +22,7 @@ from gradient.database import Database
 from gradient.printing import router as printing_router
 from gradient.answers import router as answers_router
 from gradient.portal import router as portal_router
+from gradient.public_access import allow_public
 from gradient.table_pdf import router as table_pdf_router
 from gradient import scanning
 from gradient.schema import schema
@@ -78,12 +80,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(router)
     application.add_exception_handler(SQLAlchemyError, database_error_handler)
 
-    async def context(request: Request, user=Depends(require_user)):
+    async def context(request: Request, _=Depends(allow_public), user=Depends(require_user)):
+        # Senza accesso user è None: lo schema ammette soltanto il campo public (PublicOnly).
         api_token = getattr(request.state, "api_token", None)
         if request.method == "POST" and api_token is None:
             check_origin(request)
         client = client_id(request.headers.get(CLIENT_HEADER))
-        return {"store": Store(request.app.state.store.database, user.id, client), "user": user, "api_token": api_token}
+        return {"store": Store(request.app.state.store.database, user.id if user else None, client), "user": user, "api_token": api_token}
 
     @application.get("/healthz", include_in_schema=False)
     async def health():
@@ -93,7 +96,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(printing_router)
     # Pagina pubblica delle risposte giuste: senza login, soltanto se il docente ha attivato il link.
     application.include_router(answers_router)
-    # Portale pubblico: senza login, soltanto ciò che i docenti hanno pubblicato.
+    # PDF del portale pubblico: senza login, soltanto ciò che i docenti hanno pubblicato.
     application.include_router(portal_router)
     application.include_router(scanning.router)
     application.include_router(events_router)
@@ -101,6 +104,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(GradientGraphQLRouter(schema, context_getter=context, allow_queries_via_get=False), prefix="/graphql")
     frontend = Path(__file__).resolve().parents[1] / "frontend" / "dist"
     if frontend.is_dir():
+        # Pagine del portale: le disegna il frontend, con i dati del campo GraphQL public.
+        @application.get("/corsi", include_in_schema=False)
+        @application.get("/corsi/{path:path}", include_in_schema=False)
+        async def portal_page(path: str = ""):
+            return FileResponse(frontend / "index.html", headers={"Cache-Control": "no-cache", "X-Robots-Tag": "noindex, nofollow"})
+
         application.mount("/", FrontendFiles(directory=frontend, html=True), name="frontend")
     return application
 

@@ -177,7 +177,10 @@ Il portale elenca senza login i corsi pubblicati. Ogni voce è spenta finché un
 
 - se il corso non è pubblicato non si vede nulla di ciò che contiene; toglierlo dal portale nasconde tutto senza perdere le scelte sulle singole voci;
 - testo, soluzioni e risposte si pubblicano soltanto su richiesta esplicita del docente, mai in automatico. Se la prova non è certamente passata (senza data, oggi o in futuro) Gradient chiede conferma, senza impedirlo; vale anche per attivare il link delle risposte;
-- le pagine sono `/portale` (elenco dei corsi, raggiungibile anche dalla pagina di accesso) e `/portale/corsi/{id}`. Si pubblica dalla pagina del corso («Portale pubblico»), dalla prova («Prova ▾», «Pubblicazione…») e dal compito («Per gli studenti»);
+- le pagine sono `/corsi` (elenco dei corsi) e `/corsi/{id}`, con i PDF in `/compiti/{id}/testo.pdf` e `/compiti/{id}/soluzioni.pdf` (indirizzi senza il prefisso `/portale`, decisione del 27 dicembre 2026). La pagina iniziale `/` mostra a tutti lo stesso elenco dei corsi pubblicati, con il titolo «Informazioni pubbliche sui corsi»: sotto i pulsanti di accesso oppure, a chi ha fatto l'accesso, dopo i propri corsi ed esercizi. Si pubblica dalla pagina del corso («Portale pubblico»), dalla prova («Prova ▾», «Pubblicazione…») e dal compito («Per gli studenti»);
+- le pagine del portale fanno parte dell'app (decisione del 27 dicembre 2026): stessa barra con il percorso (gradient › Corsi › corso) e, per chi ha fatto l'accesso, il menu utente. La pagina delle risposte per codice `/r/{codice}` resta una pagina minima generata dal server, con la stessa barra senza menu;
+- nelle pagine del portale i docenti del corso, se hanno fatto l'accesso, vedono un'icona che porta alla pagina riservata del corso;
+- i dati del portale vengono dal contratto GraphQL, sotto l'unico campo `public`, il solo disponibile senza accesso;
 - testo e soluzioni sono gli stessi PDF che scarica il docente, con tutte le varianti e sempre aggiornati alla revisione in uso; le risposte per codice compaiono quando il link `/r/{codice}` è attivo;
 - di un docente senza nome nel provider, per il quale Gradient conosce soltanto l'email, non si mostra nulla;
 - ai motori di ricerca si chiede di non indicizzare le pagine;

@@ -3,6 +3,7 @@ import App from './App';
 import TopBar from './TopBar';
 import './style.css';
 import { useBreadcrumbs } from './breadcrumbs';
+import Portal, { PublishedCourses, portalRoute } from './Portal';
 
 /** Segmento della pagina di accesso nella barra. */
 function LoginPage() {
@@ -55,14 +56,18 @@ export default function Auth() {
     } catch { setError('Uscita non riuscita. Riprova.'); }
     finally { setPending(false); }
   }
+  // Il portale non aspetta la sessione: serve soltanto per il menu utente.
+  const portal = portalRoute(window.location.pathname);
+  if (portal) return <><TopBar user={session?.user ?? null} pending={pending} onLogout={logout} />
+    <Portal courseId={portal.courseId} signedIn={session && !!session.user} /></>;
   if (!session) return <><TopBar user={null} /><main className="app"><p role="status">{error || 'Verifica della sessione…'}</p></main></>;
   if (!session.user) return <><TopBar user={null} /><LoginPage /><main className="app login"><p>{window.location.hash.startsWith('#/invito/') ? 'Accedi con l\'account che vuoi usare per accettare l\'invito al corso.'
       : invitation() ? 'Accedi con l\'account che vuoi usare per accettare l\'invito alla tabella condivisa.' : 'Accedi per gestire i tuoi corsi e le valutazioni.'}</p>
     {new URLSearchParams(window.location.search).has('auth_error') && <p role="alert">Accesso non riuscito o annullato. Riprova.</p>}
     {session.providers.length > 0 && <div className="login-buttons">{session.providers.map(provider =>
       <a key={provider} className="button" href={`/auth/login/${provider}`}>Accedi con {provider === 'google' ? 'Google' : 'UniPi'}</a>)}</div>}
-    <p><a href="/portale">Corsi pubblicati ›</a></p>
     {!session.providers.length && <p>Nessun metodo di accesso configurato. Contatta chi gestisce il servizio.</p>}
+    {!invitation() && <PublishedCourses />}
   </main></>;
   return <><TopBar user={session.user} pending={pending} onLogout={logout} />
     {error && <p role="alert" className="error topbar-error">{error}</p>}<App key={session.user.id} /></>;

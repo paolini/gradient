@@ -24,6 +24,10 @@ def test_frontend_and_api_routes_remain_separate(tmp_path, monkeypatch, built):
             assert client.get('/').headers['cache-control'] == 'no-cache'
             assert client.get('/index.html').headers['cache-control'] == 'no-cache'
             assert 'cache-control' not in client.get('/assets/app.js').headers
+            # Le pagine del portale sono del frontend, senza indicizzazione.
+            for path in ('/corsi', '/corsi/x'):
+                page = client.get(path)
+                assert 'Gradient' in page.text and page.headers['cache-control'] == 'no-cache' and 'noindex' in page.headers['x-robots-tag']
             assert client.get('/assets/app.js').status_code == 200
         assert client.get('/assets/missing.js').status_code == 404
         assert client.get('/auth/session').json() == {'user': None, 'providers': []}

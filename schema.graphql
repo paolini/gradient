@@ -1125,7 +1125,54 @@ input PreviewCsvInput {
   mapping: CsvMappingInput = null
 }
 
+"""
+Unica parte dell'API disponibile senza accesso. Usa tipi propri: non aggiungervi campi dei tipi riservati.
+"""
+type Public {
+  """Corsi pubblicati, dal più recente."""
+  courses: [PublicCourseSummary!]!
+
+  """Null se il corso non esiste o non è pubblicato."""
+  course(id: ID!): PublicCourse
+}
+
+"""Ciò che i docenti hanno pubblicato di un corso."""
+type PublicCourse {
+  id: ID!
+  name: String!
+  academicYear: String!
+  teachers: [String!]!
+  tables: [PublicTable!]!
+}
+
+"""Corso pubblicato nel portale."""
+type PublicCourseSummary {
+  id: ID!
+  name: String!
+  academicYear: String!
+}
+
+"""
+Materiali pubblicati di un compito; null se il docente non li ha pubblicati.
+"""
+type PublicExam {
+  id: ID!
+  title: String!
+  textUrl: String
+  solutionsUrl: String
+  answersUrl: String
+}
+
+type PublicTable {
+  name: String!
+  date: Date
+  location: String
+  exams: [PublicExam!]!
+}
+
 type Query {
+  """Portale pubblico, disponibile anche senza accesso."""
+  public: Public!
   me: User!
   courses: [Course!]!
 

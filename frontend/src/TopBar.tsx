@@ -37,7 +37,7 @@ export default function TopBar({ user, pending = false, onLogout }: { user: User
     <div className="topbar-inner">
       <nav className="breadcrumbs" aria-label="Percorso">
         <ol>
-          <li><a className="topbar-brand" href="#/" onClick={guarded} aria-current={crumbs.length ? undefined : 'page'}><svg className="topbar-logo" viewBox="0 0 20 18" aria-hidden="true"><path d="M2 2h16L10 16z" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinejoin="round" /></svg><span className="topbar-name">gradient</span><span className="topbar-version">v{__APP_VERSION__}</span></a></li>
+          <li><a className="topbar-brand" href="/#/" onClick={guarded} aria-current={crumbs.length ? undefined : 'page'}><svg className="topbar-logo" viewBox="0 0 20 18" aria-hidden="true"><path d="M2 2h16L10 16z" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinejoin="round" /></svg><span className="topbar-name">gradient</span><span className="topbar-version">v{__APP_VERSION__}</span></a></li>
           {crumbs.map((crumb, index) => {
             const last = index === crumbs.length - 1;
             return <li key={index} className={last ? 'crumb-last' : undefined}>
@@ -56,8 +56,8 @@ export default function TopBar({ user, pending = false, onLogout }: { user: User
         </button>
         {open && <div className="user-dropdown" role="menu" aria-label="Account">
           <div className="user-info"><strong>{user.name}</strong><span>{user.email}</span><span>Accesso con {provider}</span></div>
-          <a ref={firstItemRef} role="menuitem" href="#/esercizi" onClick={event => { setOpen(false); guarded(event); }}>Esercizi personali</a>
-          <a role="menuitem" href="#/token" onClick={event => { setOpen(false); guarded(event); }}>Token API</a>
+          <a ref={firstItemRef} role="menuitem" href="/#/esercizi" onClick={event => { setOpen(false); guarded(event); }}>Esercizi personali</a>
+          <a role="menuitem" href="/#/token" onClick={event => { setOpen(false); guarded(event); }}>Token API</a>
           <a role="menuitem" href="https://codeberg.org/paolini/gradient" target="_blank" rel="noopener noreferrer" onClick={() => setOpen(false)}>Codice sorgente (AGPL)</a>
           <button type="button" role="menuitem" disabled={pending} onClick={() => { setOpen(false); onLogout?.(); }}>Esci</button>
         </div>}

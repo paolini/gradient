@@ -3,8 +3,8 @@ import type { ReactNode } from 'react';
 import { graphql, operations, requireSuccess } from './api';
 import type { Course, CourseTable, Exam, MutationResult } from './api';
 import { courseHref, message, tableHref } from './common';
+import { portalHref } from './Portal';
 
-export const portalHref = (courseId: string) => `/portale/corsi/${encodeURIComponent(courseId)}`;
 
 /**
  * Esegue una mutation che pubblica qualcosa di un compito: se la prova non è certamente passata il
