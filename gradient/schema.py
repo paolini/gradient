@@ -1694,6 +1694,14 @@ class PublicCourse:
     tables: list[PublicTable]
 
 
+@strawberry.type(description="Compito pubblicato, con il corso e la prova a cui appartiene.")
+class PublicExamPage:
+    course: PublicCourseSummary
+    table_name: str
+    date: Date | None
+    exam: PublicExam
+
+
 def public_exam_type(exam) -> PublicExam:
     return PublicExam(id=strawberry.ID(exam.id), title=exam.title,
                       text_url=f"/compiti/{exam.id}/testo.pdf" if exam.text else None,
@@ -1701,12 +1709,23 @@ def public_exam_type(exam) -> PublicExam:
                       answers_url=f"/r/{exam.answers_token}" if exam.answers_token else None)
 
 
+def public_summary_type(course) -> PublicCourseSummary:
+    return PublicCourseSummary(id=strawberry.ID(course.id), name=course.name, academic_year=course.academic_year)
+
+
 @strawberry.type(description="Unica parte dell'API disponibile senza accesso. Usa tipi propri: non aggiungervi campi dei tipi riservati.")
 class Public:
     @strawberry.field(description="Corsi pubblicati, dal più recente.")
     async def courses(self, info: Info) -> list[PublicCourseSummary]:
-        return [PublicCourseSummary(id=strawberry.ID(course.id), name=course.name, academic_year=course.academic_year)
-                for course in await execute(info.context["store"].portal_courses())]
+        return [public_summary_type(course) for course in await execute(info.context["store"].portal_courses())]
+
+    @strawberry.field(description="Null se il compito non esiste o non ha nulla di pubblicato.")
+    async def exam(self, info: Info, id: strawberry.ID) -> PublicExamPage | None:
+        found = await execute(info.context["store"].portal_exam_page(str(id)))
+        if found is None:
+            return None
+        data, table, exam = found
+        return PublicExamPage(course=public_summary_type(data.course), table_name=table.name, date=table.date, exam=public_exam_type(exam))
 
     @strawberry.field(description="Null se il corso non esiste o non è pubblicato.")
     async def course(self, info: Info, id: strawberry.ID) -> PublicCourse | None:

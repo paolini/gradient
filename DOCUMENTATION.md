@@ -181,7 +181,8 @@ Il portale elenca senza login i corsi pubblicati. Ogni voce è spenta finché un
 - le pagine del portale fanno parte dell'app (decisione del 27 dicembre 2026): stessa barra con il percorso (gradient › Corsi › corso) e, per chi ha fatto l'accesso, il menu utente. La pagina delle risposte per codice `/r/{codice}` resta una pagina minima generata dal server, con la stessa barra senza menu;
 - nelle pagine del portale i docenti del corso, se hanno fatto l'accesso, vedono un'icona che porta alla pagina riservata del corso;
 - i dati del portale vengono dal contratto GraphQL, sotto l'unico campo `public`, il solo disponibile senza accesso;
-- testo e soluzioni sono gli stessi PDF che scarica il docente, con tutte le varianti e sempre aggiornati alla revisione in uso; le risposte per codice compaiono quando il link `/r/{codice}` è attivo;
+- testo e soluzioni si leggono nel browser (27 dicembre 2026), nelle pagine `/compiti/{id}/testo` e `/compiti/{id}/soluzioni`, con un pulsante per scaricare il PDF, che resta la versione di riferimento. La pagina ha gli stessi esercizi, con varianti e risposte nello stesso ordine; i testi che la conversione non rende per intero (disegni, colori, alcuni simboli) vi compaiono come immagini, e se la conversione non riesce resta il PDF;
+- i PDF sono gli stessi che scarica il docente, con tutte le varianti e sempre aggiornati alla revisione in uso; le risposte per codice compaiono quando il link `/r/{codice}` è attivo;
 - di un docente senza nome nel provider, per il quale Gradient conosce soltanto l'email, non si mostra nulla;
 - ai motori di ricerca si chiede di non indicizzare le pagine;
 - i risultati personali appartengono alla prova, quindi possono comprendere colonne scelte della tabella, come il voto finale, e valgono anche per gli orali. Hanno controlli di accesso propri, distinti da «docente del corso» e dalle condivisioni;

@@ -53,6 +53,17 @@ def portal(client, course_id=None):
     return response.json()["data"]["public"]["courses" if course_id is None else "course"]
 
 
+def exam_page(client, exam_id):
+    source = Path("frontend/src/api.ts").read_text()
+    query = re.search(r"^  publicExam: '(.*)',$", source, flags=re.MULTILINE)[1]
+    cookies = dict(client.cookies)
+    client.cookies.clear()
+    try:
+        return client.post("/graphql", json={"query": query, "variables": {"id": exam_id}}, headers={"X-Gradient-Request": "1"}).json()["data"]["public"]["exam"]
+    finally:
+        client.cookies.update(cookies)
+
+
 def prepare(client):
     course_id = create_course(client, "Analisi <b>")
     table_id = create_table(client, course_id, [("100", "Rossi")])
@@ -74,7 +85,9 @@ def test_nothing_is_public_until_published(users):
     assert publish_exam(client, exam_id, text=True)["exam"] == {"textPublished": True, "solutionsPublished": False}
     assert publish_table(client, table_id, published=True)["table"] == {"published": True, "locationPublished": False}
     assert portal(client, course_id) is None and listed() == []
-    assert [public(client, path).status_code for path in (text, solutions)] == [404, 404]
+    pages = [f"/compiti/{exam_id}/testo.html", f"/compiti/{exam_id}/soluzioni.html"]
+    assert [public(client, path).status_code for path in (text, solutions, *pages)] == [404] * 4
+    assert exam_page(client, exam_id) is None and exam_page(client, "x") is None
 
     assert publish_course(client, course_id, published=True)["course"] == {"published": True, "teachersPublished": False}
     summary = {"id": course_id, "name": "Analisi <b>", "academicYear": listed()[0]["academicYear"]}
@@ -85,8 +98,15 @@ def test_nothing_is_public_until_published(users):
     assert portal(client, course_id) == {**summary, "teachers": [], "tables": [table]}
     assert public(client, text).content.startswith(b"%PDF") and public(client, solutions).status_code == 404
 
+    assert exam_page(client, exam_id) == {"course": summary, "tableName": "Primo scritto", "date": "2020-01-20", "exam": exam}
+    html = public(client, pages[0])
+    assert html.status_code == 200 and "<math" in html.text and "due" in html.text and 'class="correct"' not in html.text
+    assert "Titolo interno" not in html.text and "sandbox" in html.headers["content-security-policy"] and "noindex" in html.headers["x-robots-tag"]
+    assert public(client, pages[1]).status_code == 404 and public(client, f"/compiti/{exam_id}/testo.txt").status_code in (404, 422)
+
     publish_table(client, table_id, location=True)
     publish_exam(client, exam_id, solutions=True)
+    assert public(client, pages[1]).text.count('class="correct"') == 1
     assert portal(client, course_id)["tables"] == [{**table, "location": "Aula A", "exams": [{**exam, "solutionsUrl": solutions}]}]
     assert public(client, solutions).content.startswith(b"%PDF")
     # Senza nome dal provider il nome dell'utente è l'email, che non si pubblica.
@@ -96,6 +116,7 @@ def test_nothing_is_public_until_published(users):
     # Nascondere la prova nasconde anche i suoi compiti, senza perdere le scelte.
     publish_table(client, table_id, published=False)
     assert portal(client, course_id)["tables"] == [] and public(client, text).status_code == 404
+    assert exam_page(client, exam_id) is None and public(client, pages[0]).status_code == 404
     publish_table(client, table_id, published=True)
     assert public(client, text).status_code == 200
 

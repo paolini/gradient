@@ -4,6 +4,7 @@ import os
 import re
 import tempfile
 import threading
+import xml.etree.ElementTree as ElementTree
 from concurrent.futures import ProcessPoolExecutor, TimeoutError as FutureTimeout
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import asdict, dataclass
@@ -24,6 +25,7 @@ EXAM_TEMPLATE = Path(__file__).parent / "exam_template.typ"
 OPEN_TEMPLATE = Path(__file__).parent / "exam_open_a3.typ"
 ANSWERS_QR_TEMPLATE = Path(__file__).parent / "answers_qr.typ"
 SOLUTIONS_TEMPLATE = Path(__file__).parent / "exam_solutions.typ"
+SOLUTIONS_HTML_TEMPLATE = Path(__file__).parent / "exam_solutions_html.typ"
 TABLE_TEMPLATE = Path(__file__).parent / "table_view.typ"
 FILE_PATTERN = re.compile(r"(\w+)\.typ:(\d+):(\d+)")
 # Il processo occupa 50-90 MB: si chiude dopo un periodo di inattività e si ricrea quando serve.
@@ -246,6 +248,115 @@ def render_exam_pdf(data: str, files: dict[str, str], template: Path = EXAM_TEMP
     if status == "error":
         raise TypstRenderError([TypstIssue(**issue) for issue in result])
     return result
+
+
+# L'esportazione HTML di Typst è incompleta, ma segnala ciò che ignora. Questi avvisi non tolgono contenuto.
+HARMLESS_HTML_WARNINGS = ("html export is under active development", "v was ignored", "pagebreak was ignored", "page set rule was ignored")
+# I colori si perdono senza avviso.
+COLOR_PATTERN = re.compile(r"\b(?:fill|stroke)\s*:")
+# Gli script non servono e non devono poter agire: li può scrivere chiunque prepari un esercizio (html.elem).
+HTML_POLICY = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'"
+HTML_STYLE = """
+body { font: 16px/1.55 system-ui, sans-serif; color: #172c35; margin: 0; overflow-wrap: break-word; display: flow-root; }
+p { margin: 0 0 .7em; }
+.details { color: #536770; font-size: 14px; }
+.exercise { background: white; border: 1px solid #dbe3e0; border-radius: 12px; padding: 20px 24px; margin-bottom: 18px; }
+h2 { font-size: 19px; margin: 0 0 10px; }
+h2 small { margin-left: 6px; font-size: 14px; font-weight: 400; color: #536770; }
+h3 { font-size: 15px; font-style: italic; margin: 18px 0 6px; }
+h4 { font-size: 15px; margin: 0 0 4px; }
+.text, .options li > div, .solution > div { overflow-x: auto; overflow-y: hidden; min-width: 0; }
+.text > :last-child, .options li > div > p:last-of-type, .solution > div > :last-child { margin-bottom: 0; }
+math { font-size: 1.1em; }
+math[display="block"] { margin: .6em 0; }
+svg { max-width: 100%; height: auto; }
+.options { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 6px; }
+.options li { display: flex; gap: 12px; align-items: baseline; padding: 5px 8px; border-radius: 8px; }
+.options li > div { flex: 1; padding: 2px 0; }
+.letter { flex: none; width: 25px; height: 25px; border: 1px solid currentColor; border-radius: 50%; box-sizing: border-box; display: grid; place-items: center; font-size: 13px; font-weight: 700; }
+.options .correct { background: #e6f3ee; }
+.correct .letter { background: #21634f; border-color: #21634f; color: white; }
+.solution { border-left: 3px solid #21634f; padding: 4px 0 4px 14px; margin-top: 14px; }
+.numbered { list-style: none; margin: .5em 0; padding: 0; }
+.numbered > li { display: flex; gap: .6em; margin-bottom: .3em; }
+.numbered > li > div { flex: 1; min-width: 0; }
+table { border-collapse: collapse; margin: .6em 0; }
+td, th { border: 1px solid #b8c8c2; padding: 4px 10px; }
+@media (max-width: 560px) { .exercise { padding: 16px; } }
+"""
+
+
+MATH_PATTERN = re.compile(r"<math\b.*?</math>", re.DOTALL)
+DELIMITERS = set("()[]{}|‖⟨⟩")
+TALL_MATH = {"mfrac", "mtable", "munder", "munderover", "msqrt", "mroot"}
+TALL_OPERATORS = set("∑∏∐∫∬∭∮⋃⋂⨁⨂")
+
+
+def _fix_delimiters(match: re.Match) -> str:
+    """Rende fisse le parentesi attorno a contenuto di altezza normale: quelle estensibili, come le produce
+    Typst, in Chromium hanno intorno uno spazio di troppo, per esempio in f(x)."""
+    try:
+        math = ElementTree.fromstring(match[0])
+    except ElementTree.ParseError:
+        return match[0]
+    for row in math.iter("mrow"):
+        if any(node.tag in TALL_MATH or (node.tag == "mo" and (node.text or "") in TALL_OPERATORS) for node in row.iter()):
+            continue
+        for node in (row[0], row[-1]) if len(row) else ():
+            if node.tag == "mo" and node.text in DELIMITERS:
+                node.attrib.setdefault("stretchy", "false")
+    return ElementTree.tostring(math, encoding="unicode", short_empty_elements=False)
+
+
+def _lost_in_html(warnings) -> bool:
+    return any(not str(getattr(warning, "message", warning)).startswith(HARMLESS_HTML_WARNINGS) for warning in warnings)
+
+
+def _compile_html(data: str, files: dict[str, str], template: str) -> tuple[str, object]:
+    """Documento HTML; i testi che perderebbero qualcosa si disegnano come immagini (framed.json)."""
+    import json
+    import typst
+
+    with tempfile.TemporaryDirectory(prefix="gradient-html-") as directory:
+        root = Path(directory)
+        local = root / "local-packages"
+        local.mkdir()
+        main = root / "main.typ"
+
+        def compile_main(source: str):
+            main.write_text(source, encoding="utf-8")
+            return typst.compile_with_warnings(str(main), root=str(root), format="html", ignore_system_fonts=True,
+                                               package_path=str(local), package_cache_path=str(PACKAGES))
+
+        try:
+            framed = []
+            for name, content in files.items():
+                (root / f"{name}.typ").write_text(content, encoding="utf-8")
+                if COLOR_PATTERN.search(content) or _lost_in_html(compile_main(f'#include "{name}.typ"')[1]):
+                    framed.append(name)
+            (root / "data.json").write_text(data, encoding="utf-8")
+            (root / "framed.json").write_text(json.dumps(framed), encoding="utf-8")
+            html, warnings = compile_main(Path(template).read_text(encoding="utf-8"))
+        except typst.TypstError as error:
+            message = str(getattr(error, "message", "") or error).strip() or "Errore di compilazione Typst."
+            return "error", [asdict(TypstIssue("", message))]
+    if _lost_in_html(warnings):
+        return "error", [asdict(TypstIssue("", "La conversione in HTML non è completa."))]
+    return "ok", html.decode("utf-8")
+
+
+def render_solutions_html(data: str, files: dict[str, str]) -> str:
+    """Come il PDF di exam_solutions.typ, ma da leggere nel browser. Il documento vieta gli script."""
+    issues = [issue for name, content in files.items() for issue in check_imports(content, name)]
+    if issues:
+        raise TypstRenderError(issues)
+    status, result = worker.run(_compile_html, data, files, str(SOLUTIONS_HTML_TEMPLATE))
+    if status == "error":
+        raise TypstRenderError([TypstIssue(**issue) for issue in result])
+    head, found, rest = MATH_PATTERN.sub(_fix_delimiters, result).partition("<head>")
+    if not found:
+        raise TypstRenderError([TypstIssue("", "Documento HTML non riconosciuto.")])
+    return f'{head}<head><meta http-equiv="Content-Security-Policy" content="{HTML_POLICY}"><style>{HTML_STYLE}</style>{rest}'
 
 
 def exam_bubbles(data: str, files: dict[str, str]) -> list[dict]:

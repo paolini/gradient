@@ -59,7 +59,7 @@ export default function Auth() {
   // Il portale non aspetta la sessione: serve soltanto per il menu utente.
   const portal = portalRoute(window.location.pathname);
   if (portal) return <><TopBar user={session?.user ?? null} pending={pending} onLogout={logout} />
-    <Portal courseId={portal.courseId} signedIn={session && !!session.user} /></>;
+    <Portal route={portal} signedIn={session && !!session.user} /></>;
   if (!session) return <><TopBar user={null} /><main className="app"><p role="status">{error || 'Verifica della sessione…'}</p></main></>;
   if (!session.user) return <><TopBar user={null} /><LoginPage /><main className="app login"><p>{window.location.hash.startsWith('#/invito/') ? 'Accedi con l\'account che vuoi usare per accettare l\'invito al corso.'
       : invitation() ? 'Accedi con l\'account che vuoi usare per accettare l\'invito alla tabella condivisa.' : 'Accedi per gestire i tuoi corsi e le valutazioni.'}</p>

@@ -85,4 +85,4 @@ def test_public_types_do_not_reach_reserved_types():
             while hasattr(kind, "of_type"):
                 kind = kind.of_type
             queue.append(kind.name)
-    assert seen == {"Public", "PublicCourseSummary", "PublicCourse", "PublicTable", "PublicExam", "ID", "String", "Date"}
+    assert seen == {"Public", "PublicCourseSummary", "PublicCourse", "PublicTable", "PublicExam", "PublicExamPage", "ID", "String", "Date"}

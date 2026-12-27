@@ -463,6 +463,9 @@ td.token-actions { text-align: right; }
 .manage-link svg { width: 20px; height: 20px; }
 .portal-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .portal-heading p { margin: 0; }
+.portal-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; }
+@media (max-width: 560px) { .portal-heading { flex-wrap: wrap; } }
+.exam-document { display: block; width: 100%; border: 0; }
 .public-exam { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 6px 0; }
 /* Marchio su una riga, centrato con il pulsante utente: logo ∇ verde, nome, versione discreta. */
 .breadcrumbs ol { align-items: center; }

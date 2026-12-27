@@ -2553,6 +2553,14 @@ class Store:
             return PortalCourse(course, teachers, [
                 PortalTable(table.name, table.date, table.location if table.location_published else None, exams.get(table.id, [])) for table in tables])
 
+    async def portal_exam_page(self, exam_id: str) -> tuple[PortalCourse, PortalTable, PortalExam] | None:
+        """Corso, prova e materiali di un compito, con le stesse regole della pagina del corso."""
+        async with self.sessions() as session:
+            exam = await session.get(Exam, exam_id)
+            course_id = exam.course_id if exam else None
+        data = await self.portal_course(course_id) if course_id else None
+        return next(((data, table, item) for table in data.tables for item in table.exams if item.id == exam_id), None) if data else None
+
     async def portal_exam(self, exam_id: str, solutions: bool) -> PortalDocument | None:
         """Esercizi di un compito di cui è pubblicato il testo, o le soluzioni; None se non lo è, o se
         non lo sono la prova o il corso."""

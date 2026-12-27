@@ -3,6 +3,7 @@ export type Course = { id: string; name: string; academicYear: string; degreePro
 export type PublicCourseSummary = { id: string; name: string; academicYear: string };
 export type PublicExam = { id: string; title: string; textUrl: string | null; solutionsUrl: string | null; answersUrl: string | null };
 export type PublicTable = { name: string; date: string | null; location: string | null; exams: PublicExam[] };
+export type PublicExamPage = { course: PublicCourseSummary; tableName: string; date: string | null; exam: PublicExam };
 export type PublicCourse = PublicCourseSummary & { teachers: string[]; tables: PublicTable[] };
 export type CourseTeacher = { userId: string; name: string; email: string; providers: string[]; me: boolean; since: string };
 export type CourseInvitation = { id: string; createdAt: string; expiresAt: string; createdBy: string | null };
@@ -124,6 +125,7 @@ const EXAM = 'id courseId title pointsCorrect pointsWrong pointsBlank header dat
 
 export const operations = {
   publicCourses: 'query PublicCourses { public { courses { id name academicYear } } }',
+  publicExam: 'query PublicExam($id: ID!) { public { exam(id: $id) { course { id name academicYear } tableName date exam { id title textUrl solutionsUrl answersUrl } } } }',
   publicCourse: 'query PublicCourse($id: ID!) { public { course(id: $id) { id name academicYear teachers tables { name date location exams { id title textUrl solutionsUrl answersUrl } } } } }',
   courses: 'query Courses { courses { id name academicYear degreeProgram published teachersPublished } }',
   tables: 'query Tables($courseId: ID!) { courseTables(courseId: $courseId) { id courseId name date location published locationPublished } }',

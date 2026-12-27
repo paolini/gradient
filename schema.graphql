@@ -1132,6 +1132,9 @@ type Public {
   """Corsi pubblicati, dal più recente."""
   courses: [PublicCourseSummary!]!
 
+  """Null se il compito non esiste o non ha nulla di pubblicato."""
+  exam(id: ID!): PublicExamPage
+
   """Null se il corso non esiste o non è pubblicato."""
   course(id: ID!): PublicCourse
 }
@@ -1161,6 +1164,14 @@ type PublicExam {
   textUrl: String
   solutionsUrl: String
   answersUrl: String
+}
+
+"""Compito pubblicato, con il corso e la prova a cui appartiene."""
+type PublicExamPage {
+  course: PublicCourseSummary!
+  tableName: String!
+  date: Date
+  exam: PublicExam!
 }
 
 type PublicTable {

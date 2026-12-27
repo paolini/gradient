@@ -107,6 +107,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Pagine del portale: le disegna il frontend, con i dati del campo GraphQL public.
         @application.get("/corsi", include_in_schema=False)
         @application.get("/corsi/{path:path}", include_in_schema=False)
+        @application.get("/compiti/{path}/testo", include_in_schema=False)
+        @application.get("/compiti/{path}/soluzioni", include_in_schema=False)
         async def portal_page(path: str = ""):
             return FileResponse(frontend / "index.html", headers={"Cache-Control": "no-cache", "X-Robots-Tag": "noindex, nofollow"})
 
