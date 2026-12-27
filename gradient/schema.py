@@ -1666,6 +1666,7 @@ class PublicCourseSummary:
     id: strawberry.ID
     name: str
     academic_year: str
+    degree_program: str | None
 
 
 @strawberry.type(description="Materiali pubblicati di un compito; null se il docente non li ha pubblicati.")
@@ -1690,6 +1691,7 @@ class PublicCourse:
     id: strawberry.ID
     name: str
     academic_year: str
+    degree_program: str | None
     teachers: list[str]
     tables: list[PublicTable]
 
@@ -1710,7 +1712,7 @@ def public_exam_type(exam) -> PublicExam:
 
 
 def public_summary_type(course) -> PublicCourseSummary:
-    return PublicCourseSummary(id=strawberry.ID(course.id), name=course.name, academic_year=course.academic_year)
+    return PublicCourseSummary(id=strawberry.ID(course.id), name=course.name, academic_year=course.academic_year, degree_program=course.degree_program)
 
 
 @strawberry.type(description="Unica parte dell'API disponibile senza accesso. Usa tipi propri: non aggiungervi campi dei tipi riservati.")
@@ -1732,7 +1734,7 @@ class Public:
         data = await execute(info.context["store"].portal_course(str(id)))
         if data is None:
             return None
-        return PublicCourse(id=strawberry.ID(data.course.id), name=data.course.name, academic_year=data.course.academic_year, teachers=data.teachers,
+        return PublicCourse(id=strawberry.ID(data.course.id), name=data.course.name, academic_year=data.course.academic_year, degree_program=data.course.degree_program, teachers=data.teachers,
                             tables=[PublicTable(name=table.name, date=table.date, location=table.location,
                                                 exams=[public_exam_type(exam) for exam in table.exams]) for table in data.tables])
 

@@ -7,7 +7,7 @@ import FormulaEditor, { formulaInput, formulaText, isComplete, treeFromFormula, 
 import type { FormulaTree } from './FormulaEditor';
 import CsvImport from './CsvImport';
 import { KIND_LABELS, isBuiltin, isNumberKind, isTextKind, sortRows, studentName } from './columns';
-import { LoadError, NotFound, courseDetails, courseHref, courseLabel, examHref, message, tableDetails, useList, viewSegment, Required, RequiredLegend } from './common';
+import { LoadError, NotFound, courseDetails, courseHref, courseCrumb, examHref, message, tableDetails, useList, viewSegment, Required, RequiredLegend } from './common';
 import { LOADING, useBreadcrumbs } from './breadcrumbs';
 import Dialog from './Dialog';
 import { ExamForm, TableForm } from './Tables';
@@ -617,7 +617,7 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
   const loaded = meta.meta;
   // Chi riceve una condivisione non apre la pagina del corso: il corso è un segmento non cliccabile.
   useBreadcrumbs(loaded
-    ? [{ label: courseLabel(loaded.course), href: loaded.shared ? undefined : courseHref(loaded.course.id) },
+    ? [{ ...courseCrumb(loaded.course), href: loaded.shared ? undefined : courseHref(loaded.course.id) },
       // La pagina della tabella non ha una riga di intestazione: i dettagli stanno nella barra.
       { label: loaded.table.name, detail: [tableDetails(loaded.table), loaded.shared && 'condivisa', data && `${data.studentRows.length} studenti`].filter(Boolean).join(' · ') }]
     : [{ label: LOADING }, { label: LOADING }]);

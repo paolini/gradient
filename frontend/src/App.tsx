@@ -9,7 +9,7 @@ import { PublishedCourses } from './Portal';
 import { CoursePublication } from './Publication';
 import Dialog from './Dialog';
 import { LOADING, useBreadcrumbs } from './breadcrumbs';
-import { LoadError, NotFound, courseDetails, courseLabel, courseHref, examHref, formatDateTime, message, sharedTableHref, tableDetails, tableHref, useList, Required, RequiredLegend } from './common';
+import { LoadError, NotFound, courseDetails, courseCrumb, courseHref, examHref, formatDateTime, message, sharedTableHref, tableDetails, tableHref, useList, Required, RequiredLegend } from './common';
 import ExamPage from './ExamPage';
 import ScanPage from './ScanPage';
 import TablePage from './TablePage';
@@ -137,7 +137,7 @@ function CoursePage({ courseId }: { courseId: string }) {
   const exams = useList<ExamSummary>(operations.exams, 'exams', courseId, revision);
   const exercises = useList<ExerciseSummary>(operations.exercises, 'exercises', courseId, revision);
   const course = courses.items.find(item => item.id === courseId);
-  useBreadcrumbs([course ? { label: course.name, detail: courseDetails(course) } : { label: LOADING }]);
+  useBreadcrumbs([courseCrumb(course)]);
   const loadError = courses.error || tables.error || exams.error || exercises.error;
   if (loadError) return <LoadError text={loadError} onRetry={() => setRevision(value => value + 1)} />;
   if (courses.loading) return <p role="status">Caricamento…</p>;

@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { graphql } from './api';
 import type { Course, CourseTable } from './api';
+import { LOADING } from './breadcrumbs';
+import type { Crumb } from './breadcrumbs';
 
 export const courseHref = (courseId: string) => `#/corsi/${encodeURIComponent(courseId)}`;
 export const examHref = (courseId: string, examId: string) => `${courseHref(courseId)}/compiti/${encodeURIComponent(examId)}`;
@@ -41,7 +43,7 @@ export function formatDateTime(value: string) {
   return `${moment.getDate()}.${moment.getMonth() + 1}.${moment.getFullYear()} ${time}`;
 }
 
-export const courseDetails = (course: Course) => [course.degreeProgram, course.academicYear].filter(Boolean).join(' · ');
+export const courseDetails = (course: Pick<Course, 'academicYear' | 'degreeProgram'>) => [course.degreeProgram, course.academicYear].filter(Boolean).join(' · ');
 export const tableDetails = (table: CourseTable) => [table.date && formatDate(table.date), table.location].filter(Boolean).join(' · ');
 export const message = (failure: unknown, fallback: string) => failure instanceof Error ? failure.message : fallback;
 
@@ -91,8 +93,9 @@ export async function openPdf(path: string) {
   }
 }
 
-/** Nome del corso nelle breadcrumbs: nome e anno accademico, perché lo stesso insegnamento ha più edizioni. */
-export const courseLabel = (course: Course) => `${course.name} · ${course.academicYear}`;
+/** Corso nelle breadcrumbs: con corso di laurea e anno accademico, perché lo stesso insegnamento ha più edizioni. */
+export const courseCrumb = (course: Pick<Course, 'name' | 'academicYear' | 'degreeProgram'> | null | undefined): Crumb =>
+  course ? { label: course.name, detail: courseDetails(course) } : { label: LOADING };
 
 export function saveBlob(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob);

@@ -70,8 +70,8 @@ def users():
             client.portal.call(cleanup)
 
 
-def create_course(client, name="Analisi"):
-    return gql(client, 'mutation($n: String!) { createCourse(input: {name: $n, academicYear: "2026/27"}) { course { id } } }', n=name)["createCourse"]["course"]["id"]
+def create_course(client, name="Analisi", degree=None):
+    return gql(client, 'mutation($n: String!, $d: String) { createCourse(input: {name: $n, academicYear: "2026/27", degreeProgram: $d}) { course { id } } }', n=name, d=degree)["createCourse"]["course"]["id"]
 
 
 def create_table(client, course_id, students=()):

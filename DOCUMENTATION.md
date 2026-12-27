@@ -118,7 +118,7 @@ Decisa e implementata il 18 dicembre 2026. La barra in alto contiene le breadcru
 - il primo segmento è il marchio «∇ gradient» con la versione e porta alla dashboard: elenco dei corsi, tabelle condivise con l'utente ed esercizi personali; in futuro anche gli esercizi pubblici;
 - l'ultimo segmento è il titolo della pagina, che non ha più un `<h1>`, per lasciare spazio soprattutto alle tabelle; è anche il titolo della scheda del browser («Prova parziale n. 1 · gradient»). I dettagli della pagina (data, luogo e numero di studenti di una tabella, modello e conteggi di un compito, stato di una scansione, tipo di un esercizio) lo seguono nella barra, più piccoli; titolo e dettagli interi si leggono al passaggio del mouse. Sotto la barra resta soltanto la riga dei pulsanti;
 - nella pagina della tabella i pulsanti stanno in una sola riga con quelli della vista: Grafici…, il menu «Compiti ▾» (compiti della prova e Nuovo compito…), il menu «Prova ▾» (Nome, data e luogo…, Carica CSV…, Esporta CSV…, Esporta PDF…, Copia…, Condivisioni…, Elimina prova… o Esci dalla prova…), «+ Studente», che mostra la riga di inserimento in fondo alla griglia, altrimenti nascosta, e «+ Colonna»;
-- i segmenti intermedi sono cliccabili e si accorciano con «…» sugli schermi stretti, con il nome completo al passaggio del mouse. Il corso compare con nome e anno accademico. Dal 25 dicembre 2026 il compito segue la sua prova: per esempio Gradient › Analisi Matematica · 2026/27 › Prova parziale n. 1 › Compito; nella pagina di una scansione la prova non compare: Gradient › Corso › Compito › scansione.pdf. Gli esercizi del corso sono Gradient › Corso › Esercizi del corso › Esercizio, quelli personali Gradient › Esercizi personali › Esercizio;
+- i segmenti intermedi sono cliccabili e si accorciano con «…» sugli schermi stretti, con il nome completo al passaggio del mouse. Il corso compare con nome, corso di laurea (dal 27 dicembre 2026, se indicato) e anno accademico. Dal 25 dicembre 2026 il compito segue la sua prova: per esempio Gradient › Analisi Matematica · Matematica · 2026/27 › Prova parziale n. 1 › Compito; nella pagina di una scansione la prova non compare: Gradient › Corso › Compito › scansione.pdf. Gli esercizi del corso sono Gradient › Corso › Esercizi del corso › Esercizio, quelli personali Gradient › Esercizi personali › Esercizio;
 - in una tabella condivisa il corso non è cliccabile, perché chi riceve la condivisione non vede la pagina del corso;
 - gli esercizi personali sono raggiungibili anche dal menu utente, insieme ai token API;
 - con modifiche non salvate (editor degli esercizi) i segmenti chiedono conferma prima di lasciare la pagina.
@@ -171,7 +171,7 @@ Il portale elenca senza login i corsi pubblicati. Ogni voce è spenta finché un
 
 | Livello | Voci |
 |---|---|
-| Corso | nome e anno accademico; docenti (soltanto i nomi, senza email) |
+| Corso | nome, corso di laurea e anno accademico; docenti (soltanto i nomi, senza email) |
 | Prova | nome e data; luogo; risultati personali, con login (non ancora implementati) |
 | Compito | testo; soluzioni; risposte giuste per codice |
 

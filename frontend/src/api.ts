@@ -1,6 +1,6 @@
 export type Course = { id: string; name: string; academicYear: string; degreeProgram: string | null; published: boolean; teachersPublished: boolean };
 /** Portale pubblico: ciò che si vede anche senza accesso. */
-export type PublicCourseSummary = { id: string; name: string; academicYear: string };
+export type PublicCourseSummary = { id: string; name: string; academicYear: string; degreeProgram: string | null };
 export type PublicExam = { id: string; title: string; textUrl: string | null; solutionsUrl: string | null; answersUrl: string | null };
 export type PublicTable = { name: string; date: string | null; location: string | null; exams: PublicExam[] };
 export type PublicExamPage = { course: PublicCourseSummary; tableName: string; date: string | null; exam: PublicExam };
@@ -124,9 +124,9 @@ const REVISION = 'id parentId author createdAt title kind points variants { text
 const EXAM = 'id courseId title pointsCorrect pointsWrong pointsBlank header date durationMinutes complementCorrection template answersToken answersEnabled textPublished solutionsPublished tableId createdAt updatedAt exercises { id sourceId courseSourceId revisionId newerCount title kind points fixedOptions variants { text options correct solution } } variants { id code personal matricola firstName lastName rowId key layout { exerciseId variant options } printedAt inUse } submissions { id variantId code personal student { rowId matricola lastName firstName } studentMatch newStudent { matricola lastName firstName } studentUpdate { matricola lastName firstName } answers key score points { exerciseId value } hasData sheetId scanId page createdAt updatedAt }';
 
 export const operations = {
-  publicCourses: 'query PublicCourses { public { courses { id name academicYear } } }',
-  publicExam: 'query PublicExam($id: ID!) { public { exam(id: $id) { course { id name academicYear } tableName date exam { id title textUrl solutionsUrl answersUrl } } } }',
-  publicCourse: 'query PublicCourse($id: ID!) { public { course(id: $id) { id name academicYear teachers tables { name date location exams { id title textUrl solutionsUrl answersUrl } } } } }',
+  publicCourses: 'query PublicCourses { public { courses { id name academicYear degreeProgram } } }',
+  publicExam: 'query PublicExam($id: ID!) { public { exam(id: $id) { course { id name academicYear degreeProgram } tableName date exam { id title textUrl solutionsUrl answersUrl } } } }',
+  publicCourse: 'query PublicCourse($id: ID!) { public { course(id: $id) { id name academicYear degreeProgram teachers tables { name date location exams { id title textUrl solutionsUrl answersUrl } } } } }',
   courses: 'query Courses { courses { id name academicYear degreeProgram published teachersPublished } }',
   tables: 'query Tables($courseId: ID!) { courseTables(courseId: $courseId) { id courseId name date location published locationPublished } }',
   tableLive: `query TableLive($tableId: ID!) { tableColumns(tableId: $tableId) { ${COLUMN} } studentRows(tableId: $tableId) { ${ROW} } tableViews(tableId: $tableId) { ${VIEW} } }`,

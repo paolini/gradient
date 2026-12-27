@@ -65,7 +65,7 @@ def exam_page(client, exam_id):
 
 
 def prepare(client):
-    course_id = create_course(client, "Analisi <b>")
+    course_id = create_course(client, "Analisi <b>", "Matematica")
     table_id = create_table(client, course_id, [("100", "Rossi")])
     exam_id = create_exam(client, course_id, "Parte A", table_id=table_id)["exam"]["id"]
     add_exercises(client, exam_id, [save_exercise(client, "Titolo interno", [variant("Quanto fa $1+1$?", ["due", "tre"], 0)])])
@@ -90,7 +90,7 @@ def test_nothing_is_public_until_published(users):
     assert exam_page(client, exam_id) is None and exam_page(client, "x") is None
 
     assert publish_course(client, course_id, published=True)["course"] == {"published": True, "teachersPublished": False}
-    summary = {"id": course_id, "name": "Analisi <b>", "academicYear": listed()[0]["academicYear"]}
+    summary = {"id": course_id, "name": "Analisi <b>", "academicYear": "2026/2027", "degreeProgram": "Matematica"}
     assert listed() == [summary]
     # Confronto completo: non compare nulla che non sia stato pubblicato, come luogo, docenti e soluzioni.
     exam = {"id": exam_id, "title": "Parte A", "textUrl": text, "solutionsUrl": None, "answersUrl": None}

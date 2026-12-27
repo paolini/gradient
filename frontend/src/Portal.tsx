@@ -3,7 +3,7 @@ import type { SyntheticEvent } from 'react';
 import { graphql, operations } from './api';
 import type { Course, PublicCourse, PublicCourseSummary, PublicExamPage } from './api';
 import { LOADING, useBreadcrumbs } from './breadcrumbs';
-import { LoadError, courseHref, examHref, formatDate, message } from './common';
+import { LoadError, courseCrumb, courseHref, examHref, formatDate, message } from './common';
 
 /*
  * Portale pubblico, visibile anche senza accesso: /corsi, /corsi/{id}, /compiti/{id}/testo e /compiti/{id}/soluzioni. Usa soltanto il campo GraphQL public.
@@ -94,7 +94,7 @@ function CoursePage({ courseId, signedIn }: { courseId: string; signedIn: boolea
   const { data, error, retry } = usePublic<{ course: PublicCourse | null }>(operations.publicCourse, courseId);
   const course = data?.course;
   useBreadcrumbs([{ label: 'Corsi', href: '/corsi' },
-    course ? { label: course.name, detail: course.academicYear } : { label: data ? 'Pagina non trovata' : LOADING }]);
+    course ? courseCrumb(course) : { label: data ? 'Pagina non trovata' : LOADING }]);
   if (error) return <LoadError text={error} onRetry={retry} />;
   if (!data) return <p role="status">Caricamento…</p>;
   if (!course) return <div className="empty-state"><p>Il corso non esiste oppure i docenti non l'hanno pubblicato.</p><a href="/corsi">{TITLE}</a></div>;
@@ -148,7 +148,7 @@ function ExamPage({ examId, document, signedIn }: { examId: string; document: Ex
   const pdf = found && (solutions ? found.exam.solutionsUrl : found.exam.textUrl);
   const label = solutions ? 'Soluzioni' : 'Testo';
   // Percorso breve, leggibile anche sul cellulare: il titolo del compito è nella pagina.
-  useBreadcrumbs([found ? { label: found.course.name, href: portalHref(found.course.id) } : { label: 'Corsi', href: '/corsi' },
+  useBreadcrumbs([found ? { ...courseCrumb(found.course), href: portalHref(found.course.id) } : { label: 'Corsi', href: '/corsi' },
     { label: pdf ? label : data ? 'Pagina non trovata' : LOADING }]);
   useEffect(() => {
     if (!pdf) return;

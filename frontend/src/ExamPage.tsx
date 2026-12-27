@@ -6,7 +6,7 @@ import type { Course, CourseTable, Exam, ExamExercise, ExamVariant, ExamScan, Ex
 import Dialog from './Dialog';
 import { KIND_NAMES, KindSelect, OpenVariantEditor, Preview, RevisionList, VariantEditor, emptyVariant, exerciseHref, exercisesHref, withoutErrors } from './Exercises';
 import { LOADING, useBreadcrumbs } from './breadcrumbs';
-import { LoadError, NotFound, courseHref, courseLabel, downloadFile, formatDate, formatDateTime, message, scanHref, tableHref, useList, Required, RequiredLegend } from './common';
+import { LoadError, NotFound, courseHref, courseCrumb, downloadFile, formatDate, formatDateTime, message, scanHref, tableHref, useList, Required, RequiredLegend } from './common';
 import SubmissionList from './SubmissionList';
 import { ExamPublication, publishExam } from './Publication';
 import { stableRead, useLiveUpdates } from './live';
@@ -795,7 +795,7 @@ export default function ExamPage({ courseId, examId }: { courseId: string; examI
 
   const course = courses.items.find(item => item.id === courseId);
   const table = tables.items.find(item => item.id === exam?.tableId);
-  useBreadcrumbs([{ label: course ? courseLabel(course) : LOADING, href: courseHref(courseId) },
+  useBreadcrumbs([{ ...courseCrumb(course), href: courseHref(courseId) },
     { label: table?.name ?? LOADING, href: table && tableHref(courseId, table.id) }, exam ? { label: exam.title, detail: [TEMPLATE_NAMES[exam.template],
     exam.date && formatDate(exam.date), `${exam.exercises.length} esercizi`, variantsText(exam.variants.length),
     exam.submissions.length === 1 ? '1 elaborato' : `${exam.submissions.length} elaborati`].filter(Boolean).join(' · ') } : { label: LOADING }]);

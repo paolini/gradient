@@ -4,7 +4,7 @@ import { graphql, operations, requireSuccess } from './api';
 import type { Course, Exercise, ExerciseKind, ExerciseRevision, ExerciseSummary, ExerciseVariant, MutationResult, TypstIssue, TypstPreview } from './api';
 import Dialog from './Dialog';
 import { LOADING, useBreadcrumbs, useLeaveGuard } from './breadcrumbs';
-import { LoadError, NotFound, courseDetails, courseHref, courseLabel, examHref, formatDateTime, message, Required, RequiredLegend, useList } from './common';
+import { LoadError, NotFound, courseDetails, courseHref, courseCrumb, examHref, formatDateTime, message, Required, RequiredLegend, useList } from './common';
 
 const LETTERS = 'ABCDEFGHIJ';
 const MAX_OPTIONS = 10;
@@ -41,7 +41,7 @@ export function ExercisesPage({ courseId = null }: { courseId?: string | null })
   const filtered = Boolean(query || kind);
   const courses = useList<Course>(operations.courses, 'courses', null, 0);
   const course = courseId ? courses.items.find(item => item.id === courseId) : undefined;
-  useBreadcrumbs(courseId ? [{ label: course ? courseLabel(course) : LOADING, href: courseHref(courseId) }, { label: 'Esercizi del corso' }] : [{ label: 'Esercizi personali' }]);
+  useBreadcrumbs(courseId ? [{ ...courseCrumb(course), href: courseHref(courseId) }, { label: 'Esercizi del corso' }] : [{ label: 'Esercizi personali' }]);
   if (courseId && !courses.loading && !courses.error && !course) return <NotFound text="Corso non trovato." />;
   const base = exercisesHref(courseId);
 
@@ -386,7 +386,7 @@ export function ExerciseEditor({ exerciseId, newKind = 'CHOICE', courseId = null
   const course = container ? courses.items.find(item => item.id === container) : undefined;
   const heading = exerciseId ? loaded?.title || LOADING : `Nuovo esercizio a ${kind === 'OPEN' ? 'risposta aperta' : 'risposta multipla'}`;
   useBreadcrumbs([
-    ...(container ? [{ label: course ? courseLabel(course) : LOADING, href: courseHref(container) }, { label: 'Esercizi del corso', href: listHref }]
+    ...(container ? [{ ...courseCrumb(course), href: courseHref(container) }, { label: 'Esercizi del corso', href: listHref }]
       : [{ label: 'Esercizi personali', href: listHref }]),
     { label: heading, detail: `${KIND_NAMES[kind]}${container ? ' · esercizio del corso' : ' · archivio personale'}` },
   ]);

@@ -49,7 +49,7 @@ export function CoursePublication({ course: initial }: { course: Course }) {
   return <section className="course-section">
     <h2>Portale pubblico</h2>
     <p className="hint">Il portale si vede senza login. Prove e compiti si pubblicano dalle loro pagine e compaiono soltanto se il corso è pubblicato.</p>
-    <Choice checked={course.published} onChange={published => save({ published })}>Pubblica nome e anno del corso</Choice>
+    <Choice checked={course.published} onChange={published => save({ published })}>Pubblica nome, corso di laurea e anno</Choice>
     <Choice checked={course.teachersPublished} onChange={teachers => save({ teachers })}>Pubblica i nomi dei docenti</Choice>
     {course.published && <p><a href={portalHref(course.id)} target="_blank" rel="noreferrer">Vedi la pagina pubblica ›</a></p>}
   </section>;

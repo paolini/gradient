@@ -40,10 +40,12 @@ export default function TopBar({ user, pending = false, onLogout }: { user: User
           <li><a className="topbar-brand" href="/#/" onClick={guarded} aria-current={crumbs.length ? undefined : 'page'}><svg className="topbar-logo" viewBox="0 0 20 18" aria-hidden="true"><path d="M2 2h16L10 16z" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinejoin="round" /></svg><span className="topbar-name">gradient</span><span className="topbar-version">v{__APP_VERSION__}</span></a></li>
           {crumbs.map((crumb, index) => {
             const last = index === crumbs.length - 1;
-            return <li key={index} className={last ? 'crumb-last' : undefined}>
+            const title = crumb.detail ? `${crumb.label} · ${crumb.detail}` : crumb.label;
+            const text = <>{crumb.label}{crumb.detail && <small className="crumb-detail"> · {crumb.detail}</small>}</>;
+            return <li key={index} className={last ? 'crumb-last' : crumb.detail ? 'crumb-detailed' : undefined}>
               {crumb.href && !last
-                ? <a href={crumb.href} title={crumb.label} onClick={guarded}>{crumb.label}</a>
-                : <span title={crumb.detail ? `${crumb.label} · ${crumb.detail}` : crumb.label} aria-current={last ? 'page' : undefined}>{crumb.label}{crumb.detail && <small className="crumb-detail"> · {crumb.detail}</small>}</span>}
+                ? <a href={crumb.href} title={title} onClick={guarded}>{text}</a>
+                : <span title={title} aria-current={last ? 'page' : undefined}>{text}</span>}
             </li>;
           })}
         </ol>

@@ -443,6 +443,7 @@ td.token-actions { text-align: right; }
 .breadcrumbs li { display: flex; align-items: center; min-width: 0; flex: 0 1 auto; max-width: 18em; }
 .breadcrumbs li:first-child { flex: none; max-width: none; }
 .breadcrumbs li + li::before { content: "›"; color: rgba(255,255,255,.5); padding: 0 8px; flex: none; }
+.breadcrumbs li.crumb-detailed { max-width: 30em; }
 .breadcrumbs li.crumb-last { flex: 0 1 auto; max-width: none; }
 .breadcrumbs a, .breadcrumbs span[title] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 600; }
 .breadcrumbs a { color: rgba(255,255,255,.78); text-decoration: none; border-radius: 6px; }
@@ -452,7 +453,7 @@ td.token-actions { text-align: right; }
 .breadcrumbs .topbar-brand:hover { text-decoration: none; }
 .page-details { color: #586a70; font-size: 14px; }
 .page-details-title { font-weight: 600; }
-@media (max-width: 780px) { .breadcrumbs li { max-width: 8em; } .topbar-version { display: none; } }
+@media (max-width: 780px) { .breadcrumbs li, .breadcrumbs li.crumb-detailed { max-width: 8em; } .breadcrumbs li.crumb-detailed { flex-shrink: 9999; min-width: 4em; } .breadcrumbs .crumb-detailed .crumb-detail { display: none; } .topbar-version { display: none; } }
 .login-buttons { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 20px; }
 .login-buttons .button { min-width: 12em; text-align: center; }
 .login > section { margin-top: 32px; }
