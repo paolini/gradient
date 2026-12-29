@@ -1,8 +1,9 @@
+from datetime import date
 from decimal import Decimal
 
 import pytest
 
-from gradient.cells import CellError, GradeScale, format_grade, grade_violation, parse_flag, parse_grade, parse_text
+from gradient.cells import CellError, GradeScale, format_date, format_grade, grade_violation, parse_date, parse_flag, parse_grade, parse_text
 
 ALL = GradeScale(modifiers=["+", "-", "L"])
 
@@ -108,3 +109,20 @@ def test_text_blank_is_missing():
     assert parse_text("  nota ") == "nota"
     with pytest.raises(CellError):
         parse_text("x" * 1001)
+
+
+@pytest.mark.parametrize("value", ["16.7.2026", "16/07/2026", "16-7-26", " 16. 7. 2026 ", "2026-07-16"])
+def test_parse_date(value):
+    assert parse_date(value) == date(2026, 7, 16)
+    assert format_date(parse_date(value)) == "16.7.2026"
+
+
+def test_dates_put_the_day_first_and_empty_is_missing():
+    assert parse_date("3/4/2026") == date(2026, 4, 3)
+    assert parse_date("  ") is None
+
+
+@pytest.mark.parametrize("value", ["7/16/2026", "31.2.2026", "16.7", "16.7/2026", "luglio", "16.7.0206", "20260716", "16.7.2026 10:00"])
+def test_rejected_dates(value):
+    with pytest.raises(CellError):
+        parse_date(value)

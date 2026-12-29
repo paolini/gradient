@@ -14,7 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import defer
 
 from gradient.cells import (
-    format_date,
+    format_date, parse_date,
     BUILTIN_KINDS, BUILTIN_NAMES, CUSTOM_KINDS, GRADE_DECIMALS, GRADE_PATTERN, MODIFIERS, NUMBER_KINDS, STATE_ABBREVIATION_MAX, STATE_WORD_MAX,
     TEXT_KINDS, TEXT_MAX, CellError, GradeScale,
     format_grade, grade_violation, parse_decimal, parse_flag, parse_grade, parse_number, parse_text,
@@ -261,9 +261,9 @@ class View:
 
 @dataclass
 class ComputedCell:
-    """Valore di una colonna calcolata in una riga, non memorizzato."""
+    """Valore di una colonna calcolata in una riga, non memorizzato, o data di una colonna data."""
     column_id: str
-    value: object  # Fraction
+    value: object  # Fraction, bool, str o date
 
 
 # Campi anagrafici della riga per ciascun tipo di colonna.
@@ -425,14 +425,18 @@ class Store:
             return access.rows(await self.with_computed(session, table_id, [(row, by_row.get(row.id, [])) for row in rows]))
 
     async def with_computed(self, session, table_id: str, pairs: list) -> list:
-        """Aggiunge alle celle di ogni riga i valori delle colonne calcolate, che non si memorizzano."""
+        """Aggiunge alle celle di ogni riga i valori delle colonne calcolate, che non si memorizzano, e
+        interpreta le celle delle colonne data, memorizzate come testo ISO."""
         columns = await self.load_columns(session, table_id)
-        if not any(formula_of(column) for column in columns):
+        dates = {column.id: column for column in columns if column.kind == "date"}
+        if not dates and not any(formula_of(column) for column in columns):
             return pairs
         result = []
         for row, cells in pairs:
             values = formulas.row_values(columns, cells, row)
-            result.append((row, list(cells) + [ComputedCell(column_id, value) for column_id, value in values.items()]))
+            shown = [ComputedCell(cell.column_id, formulas.cell_value(dates[cell.column_id], cell, row)) if cell.column_id in dates else cell
+                     for cell in cells]
+            result.append((row, shown + [ComputedCell(column_id, value) for column_id, value in values.items()]))
         return result
 
     async def formula_preview(self, table_id: str, column_id: str | None, formula: dict, row_ids: list[str],
@@ -959,8 +963,15 @@ class Store:
         elif kind in NUMBER_KINDS and column.kind in TEXT_KINDS:
             fixed = await self.fix_text_results(session, column)
             losses = fixed + await self.text_to_number(session, column, kind)
+        elif kind == "date" and column.kind in TEXT_KINDS:
+            fixed = await self.fix_text_results(session, column)
+            losses = fixed + await self.text_to_date(session, column)
+        elif kind in TEXT_KINDS and column.kind == "date":
+            for cell in await session.scalars(select(Cell).where(Cell.column_id == column.id)):
+                cell.text_value = format_date(DateValue.fromisoformat(cell.text_value))
+            losses = []
         else:
-            raise InputError("kind", "Il tipo di una colonna si cambia soltanto fra testo, codice, voto e numero.")
+            raise InputError("kind", "Il tipo di una colonna si cambia soltanto fra testo, codice, voto e numero, o fra testo, codice e data.")
         column.kind = kind
         columns = await self.load_columns(session, column.table_id)
         for user in formulas.dependents(column.id, columns):
@@ -1059,6 +1070,32 @@ class Store:
         if changed:
             losses.append(f"{len(changed)} valori cambiano scrittura (per esempio «{changed[0][0]}» diventa «{changed[0][1]}»)")
         column.config = GradeScale(allow_negative=negative, modifiers=[item for item in MODIFIERS if item in used]).to_json() if kind == "grade" else None
+        return losses
+
+    @staticmethod
+    async def text_to_date(session, column: TableColumn) -> list[str]:
+        """Riscrive come date le celle di una colonna testo o codice; le altre si svuotano. Restituisce
+        ciò che si perde."""
+        invalid, changed = [], []
+        for cell in list(await session.scalars(select(Cell).where(Cell.column_id == column.id))):
+            text = cell.text_value or ""
+            try:
+                value = parse_date(text)
+            except CellError:
+                value = None
+            if value is None:
+                invalid.append(text)
+                await session.delete(cell)
+                continue
+            if format_date(value) != text:
+                changed.append((text, format_date(value)))
+            cell.text_value = value.isoformat()
+        losses = []
+        if invalid:
+            losses.append(f"{len(invalid)} valori non sono date valide e si cancellano (per esempio «{invalid[0]}»)")
+        if changed:
+            losses.append(f"{len(changed)} valori cambiano scrittura (per esempio «{changed[0][0]}» diventa «{changed[0][1]}»)")
+        column.config = None
         return losses
 
     async def delete_column(self, column_id: str):
@@ -1221,6 +1258,10 @@ class Store:
         elif column.kind == "number":
             values["grade_base"] = parse_number(value)
             empty = values["grade_base"] is None
+        elif column.kind == "date":
+            day = parse_date(value)
+            values["text_value"] = day.isoformat() if day else None
+            empty = day is None
         else:
             values["text_value"] = parse_text(value)
             empty = values["text_value"] is None

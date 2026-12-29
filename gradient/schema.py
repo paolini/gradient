@@ -107,6 +107,7 @@ class ColumnKind(Enum):
     TEXT = "text"
     CODE = "code"
     NUMBER = "number"
+    DATE = "date"
 
 
 @strawberry.type
@@ -217,7 +218,7 @@ class Cell:
     flag: bool | None
     grade_base: str | None
     grade_modifier: str
-    text: str | None
+    text: str | None = strawberry.field(description="Testo della cella; nelle colonne data il giorno in formato ISO (2026-07-16).")
 
 
 @strawberry.type(description="Riga di uno studente. Per chi riceve una condivisione i campi anagrafici delle colonne non condivise "
@@ -264,6 +265,9 @@ def table_type(row):
 
 def cell_type(cell):
     if isinstance(cell, ComputedCell):
+        if isinstance(cell.value, Date):
+            return Cell(column_id=strawberry.ID(cell.column_id), display=formulas.display_text(cell.value), flag=None,
+                        grade_base=None, grade_modifier="", text=cell.value.isoformat())
         boolean, text = isinstance(cell.value, bool), isinstance(cell.value, str)
         return Cell(column_id=strawberry.ID(cell.column_id), display=formulas.display_text(cell.value), flag=cell.value if boolean else None,
                     grade_base=None if boolean or text else formulas.value_text(cell.value), grade_modifier="", text=cell.value if text else None)

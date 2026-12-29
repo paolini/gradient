@@ -13,6 +13,7 @@ const FORMULA_TYPES: Partial<Record<ColumnKind, ValueType>> = { GRADE: 'NUMBER',
 
 const CODE_LABEL = 'Codice: risposte, codici, sigle (spaziatura fissa)';
 const GRADE_LABEL = 'Voto (anche punteggio di un esercizio)';
+const DATE_LABEL = 'Data: giorno, mese e anno';
 const NUMBER_LABEL = 'Numero: conteggi e altre quantità che non sono voti';
 
 const MODIFIERS: [string, string][] = [['+', '+ (più)'], ['-', '− (meno)'], ['L', 'L (lode)'], ['R', 'R (rifiutato)'], ['C', 'C (congelato)']];
@@ -87,8 +88,11 @@ export default function ColumnDialog({ tableId, column, columns, rows, onSaved, 
   const toggle = (modifier: string) => setModifiers(current => current.includes(modifier) ? current.filter(item => item !== modifier) : [...current, modifier]);
   const formulaType = FORMULA_TYPES[kind];
   const calculated = computed && Boolean(formulaType);
-  const convertible = Boolean(column && (isNumberKind(column.kind) || isTextKind(column.kind)));
-  const crossing = Boolean(column && convertible && isNumberKind(column.kind) !== isNumberKind(kind));
+  const convertible = Boolean(column && (isNumberKind(column.kind) || isTextKind(column.kind) || column.kind === 'DATE'));
+  // Una data si converte soltanto da e verso testo e codice.
+  const toDate = Boolean(column && kind === 'DATE' && column.kind !== 'DATE');
+  const fromDate = Boolean(column && column.kind === 'DATE' && kind !== 'DATE');
+  const crossing = Boolean(column && convertible && !toDate && !fromDate && isNumberKind(column.kind) !== isNumberKind(kind));
   return <Dialog title={column ? `Colonna «${column.name}»` : 'Nuova colonna'} wide={calculated} onClose={onClose}>
     <form onSubmit={submit}>{error && <p role="alert" className="error">{error}</p>}
       <fieldset disabled={pending}>
@@ -105,13 +109,17 @@ export default function ColumnDialog({ tableId, column, columns, rows, onSaved, 
           <option value="FLAG">Flag: sì, no o vuoto (presente, consegna…)</option>
           <option value="TEXT">Testo</option>
           <option value="CODE">{CODE_LABEL}</option>
+          <option value="DATE">{DATE_LABEL}</option>
         </select></label>}
         {convertible && <label>Tipo<select value={kind} onChange={event => setKind(event.target.value as ColumnKind)}>
-          <option value="GRADE">{GRADE_LABEL}</option>
-          <option value="NUMBER">{NUMBER_LABEL}</option>
+          {column!.kind !== 'DATE' && <><option value="GRADE">{GRADE_LABEL}</option>
+          <option value="NUMBER">{NUMBER_LABEL}</option></>}
           <option value="TEXT">Testo</option>
           <option value="CODE">{CODE_LABEL}</option>
+          {!isNumberKind(column!.kind) && <option value="DATE">{DATE_LABEL}</option>}
         </select></label>}
+        {toDate && <p className="hint">{column?.formula ? 'La formula si elimina e si fissano i valori calcolati ora. ' : ''}I testi che si leggono come date (16.7.2026, 16/7/2026, con il giorno prima del mese) si convertono, gli altri si cancellano. Se si perde qualcosa viene chiesta conferma.</p>}
+        {fromDate && <p className="hint">Le date diventano testo, scritte come nella griglia (16.7.2026).</p>}
         {crossing && <p className="hint">{isTextKind(kind)
           ? `I valori diventano testo, con il punto come separatore decimale (7.5, 28+).${column?.formula ? ' La formula si elimina: restano i valori calcolati ora.' : ''}`
           : `${column?.formula ? 'La formula si elimina e si fissano i valori calcolati ora. ' : ''}I testi che si leggono come ${kind === 'GRADE' ? 'voti' : 'numeri'} si convertono, gli altri si cancellano.${kind === 'GRADE' ? ' Massimo e sufficienza si impostano dopo la conversione.' : ''}`}

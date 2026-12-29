@@ -705,7 +705,7 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
                 {label}{position >= 0 && <SortMark descending={view.rowSort[position].descending} position={view.rowSort.length > 1 ? position + 1 : undefined} />}
               </button>
               <Menu floating label="⋮" title={`Opzioni della colonna ${column.name}`}>{close => <>
-                {!shared && <button type="button" role="menuitem" onClick={() => { close(); setDialog({ type: 'edit-column', column }); }}>{isNumberKind(column.kind) || isTextKind(column.kind) || column.formula ? 'Rinomina e configura…' : 'Rinomina…'}</button>}
+                {!shared && <button type="button" role="menuitem" onClick={() => { close(); setDialog({ type: 'edit-column', column }); }}>{isNumberKind(column.kind) || isTextKind(column.kind) || column.kind === 'DATE' || column.formula ? 'Rinomina e configura…' : 'Rinomina…'}</button>}
                 <button type="button" role="menuitem" onClick={() => { close(); moveColumn(column, -1); }}>Sposta a sinistra</button>
                 <button type="button" role="menuitem" onClick={() => { close(); moveColumn(column, 1); }}>Sposta a destra</button>
                 <button type="button" role="menuitem" onClick={() => { close(); updateView({ hiddenColumns: [...view.hiddenColumns, column.id] }); }}>Nascondi</button>

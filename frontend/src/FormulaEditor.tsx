@@ -14,23 +14,24 @@ export type FormulaTree =
   | { t: 'text'; text: string }
   | { t: 'fn'; key: string; args: FormulaTree[] };
 
-/** Tipo del risultato di una formula: numero, sì/no o testo. */
-export type ValueType = 'NUMBER' | 'BOOLEAN' | 'TEXT';
+/** Tipo di un elemento della formula: numero, sì/no, testo o data (soltanto colonne; nessuna formula dà una data). */
+export type ValueType = 'NUMBER' | 'BOOLEAN' | 'TEXT' | 'DATE';
 type Wanted = ValueType | 'ANY';
 
 export const EMPTY: FormulaTree = { t: 'empty' };
 const NUMBER = /^-?\d+([.,]\d+)?$/;
 /** Che cosa scegliere in una casella vuota, secondo il tipo richiesto. */
-const CHOICES: Record<ValueType, string> = { NUMBER: 'Scegli un numero', BOOLEAN: 'Scegli una condizione', TEXT: 'Scegli un testo' };
+const CHOICES: Record<ValueType, string> = { NUMBER: 'Scegli un numero', BOOLEAN: 'Scegli una condizione', TEXT: 'Scegli un testo', DATE: 'Scegli una data' };
 const CHOICE_HINTS: Record<ValueType, string> = {
   NUMBER: 'Una colonna voto o numero, un numero fisso o una funzione che dà un numero',
   BOOLEAN: 'Un confronto, una colonna sì/no o una funzione che dà sì o no',
   TEXT: 'Una colonna di testo, un testo fisso o una funzione che dà un testo',
+  DATE: 'Una colonna data',
 };
 
 export const COLUMN_TYPES: Partial<Record<ColumnKind, ValueType>> = {
   GRADE: 'NUMBER', NUMBER: 'NUMBER', FLAG: 'BOOLEAN', DSA: 'BOOLEAN', DIS: 'BOOLEAN',
-  TEXT: 'TEXT', CODE: 'TEXT', MATRICOLA: 'TEXT', LAST_NAME: 'TEXT', FIRST_NAME: 'TEXT', EMAIL: 'TEXT',
+  TEXT: 'TEXT', CODE: 'TEXT', MATRICOLA: 'TEXT', LAST_NAME: 'TEXT', FIRST_NAME: 'TEXT', EMAIL: 'TEXT', DATE: 'DATE',
 };
 
 export function treeFromFormula(formula: Formula | null): FormulaTree {
@@ -94,7 +95,7 @@ function argType(fn: FormulaFunction, index: number, node: FormulaTree & { t: 'f
   return type as Wanted;
 }
 
-function fits(type: FormulaValueType, wanted: Wanted): boolean {
+function fits(type: FormulaValueType | ValueType, wanted: Wanted): boolean {
   return wanted === 'ANY' || type === 'SAME' || type === wanted;
 }
 
@@ -198,7 +199,7 @@ function Actions({ node, context, wanted, onChange }: { node: FormulaTree; conte
   const own = typeOf(node, context, wanted);
   // Funzioni che danno il tipo richiesto e accettano l'elemento come primo argomento.
   const wrappers = context.functions.filter(fn => fits(fn.resultType, wanted) && fn.argTypes[0] !== undefined
-    && (fn.argTypes[0] === 'ANY' || fn.argTypes[0] === own || own === 'ANY' || (fn.argTypes[0] === 'SAME' && fits(own as FormulaValueType, wanted))));
+    && (fn.argTypes[0] === 'ANY' || fn.argTypes[0] === own || own === 'ANY' || (fn.argTypes[0] === 'SAME' && fits(own, wanted))));
   const current = node.t === 'fn' ? context.byKey.get(node.key) : undefined;
   const changes = context.functions.filter(fn => fn.key !== current?.key && fits(fn.resultType, wanted)
     && (!current || JSON.stringify(fn.argTypes) === JSON.stringify(current.argTypes)));

@@ -10,13 +10,15 @@ BUILTIN_NAMES = {
     "matricola": "Matricola", "last_name": "Cognome", "first_name": "Nome",
     "email": "Email", "dsa": "DSA", "dis": "DIS",
 }
-CUSTOM_KINDS = ("flag", "grade", "number", "text", "code")
+CUSTOM_KINDS = ("flag", "grade", "number", "text", "code", "date")
 # Tipi con celle numeriche: il numero (conteggi e altre quantità che non sono voti) è un decimale
 # senza modificatori né scala. Fra questi due tipi una colonna può cambiare tipo.
 NUMBER_KINDS = ("grade", "number")
 # Tipi con celle di testo: il codice (risposte, codici, sigle) si confronta carattere per carattere
 # e si mostra a spaziatura fissa. Fra questi due tipi una colonna può cambiare tipo.
 TEXT_KINDS = ("text", "code")
+# Il tipo data (29 dicembre 2026) memorizza nel testo della cella il giorno in formato ISO (2026-07-16),
+# senza orario; si mostra come 16.7.2026.
 MODIFIERS = ("+", "-", "L", "R", "C")
 # Voto rifiutato (22R) o congelato (17C), dal 29 dicembre 2026: la cella conserva il voto, ma nei
 # calcoli vale come vuota. Diverso da uno stato, che sta al posto del voto.
@@ -167,6 +169,32 @@ def format_decimal(number: Decimal) -> str:
     if "." in text:
         text = text.rstrip("0").rstrip(".")
     return text.replace(".", ",")
+
+
+DATE_PATTERN = re.compile(r"([0-9]{1,2})\s*([./-])\s*([0-9]{1,2})\s*\2\s*([0-9]{4}|[0-9]{2})")
+ISO_DATE_PATTERN = re.compile(r"([0-9]{4})-([0-9]{1,2})-([0-9]{1,2})")
+DATE_YEARS = range(1900, 2200)
+
+
+def parse_date(value: str) -> date | None:
+    """Data scritta giorno.mese.anno, anche con / o - e con l'anno di due cifre (2000-2099), oppure in
+    formato ISO; None per la cella vuota. Il giorno viene sempre prima del mese."""
+    value = value.strip()
+    if not value:
+        return None
+    if match := ISO_DATE_PATTERN.fullmatch(value):
+        year, month, day = (int(part) for part in match.groups())
+    elif match := DATE_PATTERN.fullmatch(value):
+        day, month, year = int(match[1]), int(match[3]), int(match[4]) + (2000 if len(match[4]) == 2 else 0)
+    else:
+        raise CellError("Data non valida. Scrivere giorno.mese.anno, per esempio 16.7.2026.")
+    try:
+        result = date(year, month, day)
+    except ValueError:
+        raise CellError("Data inesistente. Scrivere giorno.mese.anno, per esempio 16.7.2026.") from None
+    if year not in DATE_YEARS:
+        raise CellError(f"L'anno deve essere fra {DATE_YEARS.start} e {DATE_YEARS.stop - 1}.")
+    return result
 
 
 def format_date(value: date) -> str:

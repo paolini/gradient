@@ -780,6 +780,41 @@ def test_refused_and_frozen_grades_are_kept_but_count_as_empty(users):
     assert gql(client, update, input={"columnId": oral["id"], "grade": {"modifiers": ["L"]}})["updateColumn"]["errors"]
 
 
+def test_date_columns_and_conversion_from_and_to_text(users):
+    client, owner, _ = users
+    client.cookies.set(COOKIE, owner)
+    _, table_id = setup_table(client)
+    day = add_column(client, table_id, "DATE", "Data orale")["column"]
+    first, second = add_student(client, table_id, "001"), add_student(client, table_id, "002")
+    expected = {"columnId": day["id"], "display": "16.7.2026", "flag": None, "gradeBase": None, "gradeModifier": "", "text": "2026-07-16"}
+    assert set_cell(client, first["id"], day["id"], "16/7/26")["row"]["cells"] == [expected]
+    assert set_cell(client, second["id"], day["id"], "31.2.2026")["errors"][0]["field"] == "value"
+    rows = gql(client, f"query($id: ID!) {{ studentRows(tableId: $id) {{ {ROW} }} }}", id=table_id)["studentRows"]
+    assert [row["cells"] for row in rows if row["matricola"] == "001"] == [[expected]]
+    filtered = gql(client, "query($t: ID!, $f: FormulaInput!) { tableFilterRows(tableId: $t, filter: $f) }", t=table_id,
+                   f={"root": 0, "nodes": [{"function": "text_eq", "args": [1, 3]}, {"function": "text", "args": [2]}, {"column": day["id"]}, {"text": "16.7.2026"}]})
+    assert filtered["tableFilterRows"] == [first["id"]]
+
+    update = "mutation($input: UpdateColumnInput!) { updateColumn(input: $input) { column { kind } errors { field code message } } }"
+    def convert(kind, **extra):
+        return gql(client, update, input={"columnId": day["id"], "kind": kind, **extra})["updateColumn"]
+    def shown():
+        rows = gql(client, f"query($id: ID!) {{ studentRows(tableId: $id) {{ {ROW} }} }}", id=table_id)["studentRows"]
+        return {row["matricola"]: [(cell["display"], cell["text"]) for cell in row["cells"]] for row in rows}
+    assert convert("NUMBER")["errors"][0]["field"] == "kind"
+    assert convert("TEXT")["errors"] == [] and shown()["001"] == [("16.7.2026", "16.7.2026")]
+    # Senza perdite la conversione inversa non chiede conferma.
+    assert convert("DATE")["errors"] == [] and shown()["001"] == [("16.7.2026", "2026-07-16")]
+    convert("TEXT")
+    set_cell(client, second["id"], day["id"], "a luglio")
+    assert convert("DATE")["errors"][0]["code"] == "CONFIRMATION_REQUIRED"
+    assert shown()["002"] == [("a luglio", "a luglio")]
+    assert convert("DATE", confirm=True)["errors"] == []
+    assert shown() == {"001": [("16.7.2026", "2026-07-16")], "002": []}
+    # Svuotare la cella la elimina.
+    assert set_cell(client, first["id"], day["id"], " ")["row"]["cells"] == [] and count_cells(client, day["id"]) == 0
+
+
 def test_grade_states_replace_the_grade_and_count_as_empty(users):
     client, owner, _ = users
     client.cookies.set(COOKIE, owner)

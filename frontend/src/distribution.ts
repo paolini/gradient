@@ -65,6 +65,7 @@ function categoryValue(row: StudentRow, column: TableColumn): string {
     case 'EMAIL': return row.email ?? '';
     case 'DSA': return yesNo(row.dsa ?? false);
     case 'DIS': return yesNo(row.dis ?? false);
+    case 'DATE': return findCell(row, column)?.display ?? '';
     case 'FLAG': return yesNo(findCell(row, column)?.flag);
     default: return findCell(row, column)?.text ?? '';
   }
@@ -91,7 +92,9 @@ export function categories(column: TableColumn, rows: StudentRow[], order: Categ
     label: [...spellings].sort((a, b) => b[1] - a[1])[0]?.[0] ?? key,
     count: [...spellings.values()].reduce((sum, value) => sum + value, 0),
   }));
-  const byLabel = (a: Category, b: Category) => a.label.localeCompare(b.label, 'it', { numeric: true });
+  // 16.7.2026 → 20260716, per l'ordine cronologico.
+  const day = (label: string) => label.split('.').reverse().map(part => part.padStart(2, '0')).join('');
+  const byLabel = (a: Category, b: Category) => column.kind === 'DATE' ? day(a.label).localeCompare(day(b.label)) : a.label.localeCompare(b.label, 'it', { numeric: true });
   if (!flag) all.sort((a, b) => b.count - a.count || byLabel(a, b));
   const shown = all.slice(0, MAX_CATEGORIES);
   const rest = all.slice(MAX_CATEGORIES);

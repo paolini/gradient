@@ -68,6 +68,10 @@ type Cell {
   flag: Boolean
   gradeBase: String
   gradeModifier: String!
+
+  """
+  Testo della cella; nelle colonne data il giorno in formato ISO (2026-07-16).
+  """
   text: String
 }
 
@@ -92,6 +96,7 @@ enum ColumnKind {
   TEXT
   CODE
   NUMBER
+  DATE
 }
 
 type ColumnResult {

@@ -9,26 +9,28 @@ filtro di una vista (`table_views.row_filter`), con questi nodi:
     {"text": "B"}                  testo
     {"fn": chiave, "args": [...]}  funzione del catalogo
 
-Ogni nodo ha un tipo: numero (voto, numero), sì/no (flag, DSA, DIS) o testo (testo, codice,
-anagrafica). Il catalogo dichiara il tipo degli argomenti e del risultato, e la validazione li
+Ogni nodo ha un tipo: numero (voto, numero), sì/no (flag, DSA, DIS), testo (testo, codice,
+anagrafica) o data (soltanto colonne, per «È vuoto», «Testo» e «Concatena»). Il catalogo dichiara il tipo degli argomenti e del risultato, e la validazione li
 controlla. I riferimenti alle colonne sono identificativi, così rinominare una colonna non cambia le
 formule. Il calcolo avviene sul server a ogni lettura, con frazioni esatte (7+ vale esattamente 22/3),
 e i risultati non si memorizzano. Un valore vuoto rende vuoto il risultato di qualunque funzione che
 lo riceve, salvo «È vuoto» e «Testo», che ne fa il testo vuoto, e «Se» valuta soltanto il ramo scelto; anche la divisione per zero dà un risultato vuoto (in futuro potrebbe
 diventare un valore «errore» distinto). Un filtro mostra una riga soltanto se la formula dà sì."""
 from dataclasses import dataclass
+from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from fractions import Fraction
 
-from gradient.cells import BUILTIN_KINDS, GRADE_DECIMALS, VOID_MODIFIERS, CellError, parse_decimal
+from gradient.cells import BUILTIN_KINDS, GRADE_DECIMALS, VOID_MODIFIERS, CellError, format_date, parse_decimal
 
-NUMBER, BOOLEAN, TEXT = "number", "boolean", "text"
+NUMBER, BOOLEAN, TEXT, DATE = "number", "boolean", "text", "date"
 ANY, SAME = "any", "same"  # nei parametri: qualunque tipo; lo stesso tipo del risultato
-TYPES = (NUMBER, BOOLEAN, TEXT)
+TYPES = (NUMBER, BOOLEAN, TEXT, DATE)
 COLUMN_TYPES = {
     "grade": NUMBER, "number": NUMBER,
     "flag": BOOLEAN, "dsa": BOOLEAN, "dis": BOOLEAN,
     "text": TEXT, "code": TEXT, "matricola": TEXT, "last_name": TEXT, "first_name": TEXT, "email": TEXT,
+    "date": DATE,
 }
 # Tipi di colonna che possono essere calcolati, con il tipo della formula.
 COMPUTED_KINDS = {"grade": NUMBER, "number": NUMBER, "flag": BOOLEAN, "text": TEXT, "code": TEXT}
@@ -178,7 +180,7 @@ def formula_of(column) -> dict | None:
     return (column.config or {}).get("formula") if column.config else None
 
 
-TYPE_NAMES = {NUMBER: "un numero", BOOLEAN: "un sì/no", TEXT: "un testo"}
+TYPE_NAMES = {NUMBER: "un numero", BOOLEAN: "un sì/no", TEXT: "un testo", DATE: "una data"}
 
 
 def validate(tree: dict, column_id: str | None, columns: list, expected: str) -> dict:
@@ -294,6 +296,8 @@ def cell_value(column, cell, row):
         return cell.flag
     if column.kind in ("text", "code"):
         return cell.text_value or None
+    if column.kind == "date":
+        return date.fromisoformat(cell.text_value) if cell.text_value else None
     if cell.grade_base is None or cell.grade_modifier in VOID_MODIFIERS:
         return None  # vuoto, stato, voto rifiutato o congelato
     return Fraction(cell.grade_base) + MODIFIER_VALUES.get(cell.grade_modifier or "", Fraction(0))
@@ -313,18 +317,20 @@ def fold(text: str) -> str:
 
 
 def to_text(value) -> str | None:
-    """Testo di un valore calcolato: sì/no, numero con il punto e al massimo quattro decimali."""
+    """Testo di un valore calcolato: sì/no, data (16.7.2026), numero con il punto e al massimo quattro decimali."""
     if value is None or isinstance(value, str):
         return value
     if isinstance(value, bool):
         return "sì" if value else "no"
+    if isinstance(value, date):
+        return format_date(value)
     return plain(to_decimal(value, GRADE_DECIMALS))
 
 
 def cell_text(column, cell, row) -> str | None:
     """Testo di una colonna non calcolata come appare nella tabella, ma con il punto decimale:
     28+, 30L, 22R, uno stato con la parola, sì/no (DSA e DIS vuoti valgono no); None se vuota."""
-    if column.kind in BUILTIN_KINDS or cell is None:
+    if column.kind in BUILTIN_KINDS or column.kind == "date" or cell is None:
         return to_text(cell_value(column, cell, row))
     if cell.grade_base is not None:
         return plain(cell.grade_base) + (cell.grade_modifier or "")
@@ -481,4 +487,6 @@ def display_text(value) -> str:
         return "sì" if value else "no"
     if isinstance(value, str):
         return value
+    if isinstance(value, date):
+        return format_date(value)
     return plain(to_decimal(value, DISPLAY_DECIMALS)).replace(".", ",")

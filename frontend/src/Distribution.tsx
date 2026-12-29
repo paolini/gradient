@@ -208,7 +208,7 @@ function CategoryDistribution({ column, used }: { column: TableColumn; used: Stu
   return <>
     {!flag && <div className="segmented" role="group" aria-label="Ordine dei valori">
       <button type="button" className={order === 'count' ? 'small' : 'secondary small'} aria-pressed={order === 'count'} onClick={() => setOrder('count')}>Per frequenza</button>
-      <button type="button" className={order === 'label' ? 'small' : 'secondary small'} aria-pressed={order === 'label'} onClick={() => setOrder('label')}>In ordine alfabetico</button>
+      <button type="button" className={order === 'label' ? 'small' : 'secondary small'} aria-pressed={order === 'label'} onClick={() => setOrder('label')}>{column.kind === 'DATE' ? 'In ordine di data' : 'In ordine alfabetico'}</button>
     </div>}
     <CategoryChart items={result.shown} total={result.count} column={column} />
     <p className="distribution-summary">

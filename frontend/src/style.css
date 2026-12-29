@@ -147,8 +147,8 @@ body.wide .app > .grid-scroll { flex: 0 1 auto; min-height: 120px; max-height: n
 .grid td.saving { color: #71817d; }
 .grid td.error { background: #fff0ec; box-shadow: inset 0 0 0 2px #c4502e; }
 .grid td.below { color: #a33a1f; }
-.grid td.kind-grade, .grid td.kind-number, .grid td.kind-flag, .grid td.kind-dsa, .grid td.kind-dis, .grid td.kind-code, .grid td.kind-matricola { text-align: center; }
-.grid :is(th.kind-grade, th.kind-number, th.kind-flag, th.kind-dsa, th.kind-dis, th.kind-code, th.kind-matricola) .sort-button { text-align: center; }
+.grid td.kind-grade, .grid td.kind-number, .grid td.kind-flag, .grid td.kind-dsa, .grid td.kind-dis, .grid td.kind-code, .grid td.kind-date, .grid td.kind-matricola { text-align: center; }
+.grid :is(th.kind-grade, th.kind-number, th.kind-flag, th.kind-dsa, th.kind-dis, th.kind-code, th.kind-date, th.kind-matricola) .sort-button { text-align: center; }
 .grid td.kind-email { color: #536770; }
 .grid td.kind-code, .grid td.kind-code .cell-editor, .grid td.kind-matricola, .grid td.kind-matricola .cell-editor { font-family: "DejaVu Sans Mono", ui-monospace, monospace; font-size: 13px; letter-spacing: 1px; }
 .cell-editor { padding: 2px 4px; margin: -3px -5px; border-radius: 3px; border-color: #21634f; min-width: 4em; width: calc(100% + 10px); text-align: inherit; }

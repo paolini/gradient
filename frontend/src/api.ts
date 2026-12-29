@@ -11,7 +11,7 @@ export type CourseTable = { id: string; courseId: string; name: string; date: st
 export type Cell = { columnId: string; display: string; flag: boolean | null; gradeBase: string | null; gradeModifier: string; text: string | null };
 /** Per chi riceve una condivisione i campi anagrafici delle colonne non condivise sono null. */
 export type StudentRow = { id: string; tableId: string; matricola: string | null; firstName: string | null; lastName: string | null; email: string | null; dsa: boolean | null; dis: boolean | null; cells: Cell[] };
-export type ColumnKind = 'MATRICOLA' | 'LAST_NAME' | 'FIRST_NAME' | 'EMAIL' | 'DSA' | 'DIS' | 'FLAG' | 'GRADE' | 'NUMBER' | 'TEXT' | 'CODE';
+export type ColumnKind = 'MATRICOLA' | 'LAST_NAME' | 'FIRST_NAME' | 'EMAIL' | 'DSA' | 'DIS' | 'FLAG' | 'GRADE' | 'NUMBER' | 'TEXT' | 'CODE' | 'DATE';
 export type GradeScale = { maximum: string | null; allowAboveMaximum: boolean; allowNegative: boolean; passThreshold: string | null; modifiers: string[]; states: GradeState[] };
 /** Stato di una colonna voto (ritirato, respinto…): la cella ne contiene la parola nel testo e vale come vuota. */
 export type GradeState = { word: string; abbreviation: string };

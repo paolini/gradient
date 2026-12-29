@@ -78,6 +78,19 @@ def test_refused_and_frozen_grades_count_as_empty(modifier):
     assert values([Cell("a", Decimal(22), modifier)], total, empty, text) == {"e": True, "x": f"22{modifier}"}
 
 
+def test_date_columns_in_formulas():
+    day = Column("k", "date", "Data")
+    empty = Column("e", "flag", "Vuoto", {"formula": fn("is_empty", col("k"))})
+    label = Column("x", "text", "Etichetta", {"formula": fn("concat", col("t"), {"text": " "}, col("k"))})
+    cells = [Cell("k", text_value="2026-07-16"), Cell("t", text_value="orale")]
+    assert formulas.row_values(COLUMNS + [day, empty, label], cells) == {"e": False, "x": "orale 16.7.2026"}
+    assert formulas.matches(fn("text_eq", fn("text", col("k")), {"text": "16.7.2026"}), COLUMNS + [day], cells, None)
+    # Una data non è un testo né un numero.
+    for tree, wanted in ((fn("text_eq", col("k"), {"text": "x"}), "boolean"), (fn("sum", col("k"), num("1")), "number")):
+        with pytest.raises(FormulaError, match="una data"):
+            formulas.validate(tree, None, COLUMNS + [day], wanted)
+
+
 def test_missing_values_and_division_by_zero_give_empty():
     total = Column("s", "grade", "Totale", {"formula": fn("sum", col("a"), col("b"), col("c"))})
     assert values([Cell("a", Decimal(3)), Cell("b", Decimal(4))], total) == {}

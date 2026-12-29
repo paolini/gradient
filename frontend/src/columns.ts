@@ -2,10 +2,10 @@ import type { Cell, ColumnKind, GradeState, RowSort, StudentRow, TableColumn } f
 
 export const KIND_LABELS: Record<ColumnKind, string> = {
   MATRICOLA: 'Matricola', LAST_NAME: 'Cognome', FIRST_NAME: 'Nome', EMAIL: 'Email', DSA: 'DSA', DIS: 'DIS',
-  FLAG: 'Flag', GRADE: 'Voto', NUMBER: 'Numero', TEXT: 'Testo', CODE: 'Codice',
+  FLAG: 'Flag', GRADE: 'Voto', NUMBER: 'Numero', TEXT: 'Testo', CODE: 'Codice', DATE: 'Data',
 };
 
-export const isBuiltin = (column: TableColumn) => !['FLAG', 'GRADE', 'NUMBER', 'TEXT', 'CODE'].includes(column.kind);
+export const isBuiltin = (column: TableColumn) => !['FLAG', 'GRADE', 'NUMBER', 'TEXT', 'CODE', 'DATE'].includes(column.kind);
 
 /** Tipi con celle di testo, fra i quali una colonna può cambiare tipo. */
 export const isTextKind = (kind: ColumnKind) => kind === 'TEXT' || kind === 'CODE';
@@ -124,7 +124,8 @@ function sortKey(row: StudentRow, column: TableColumn): SortKey {
   if (column.kind === 'FLAG') return { missing: false, number: cell.flag ? 1 : 0 };
   if (column.kind === 'GRADE') return cell.text ? { missing: false, state: cell.text } : { missing: false, number: Number(cell.gradeBase), rank: MODIFIER_RANK[cell.gradeModifier] ?? 1 };
   if (column.kind === 'NUMBER') return { missing: false, number: Number(cell.gradeBase) };
-  if (column.kind === 'CODE') return cell.text ? { missing: false, text: cell.text, exact: true } : { missing: true };
+  // Le date in formato ISO si ordinano carattere per carattere, come i codici.
+  if (column.kind === 'CODE' || column.kind === 'DATE') return cell.text ? { missing: false, text: cell.text, exact: true } : { missing: true };
   return textKey(cell.text);
 }
 
