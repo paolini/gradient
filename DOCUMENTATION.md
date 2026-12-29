@@ -134,7 +134,7 @@ Decisa e implementata il 18 dicembre 2026. La barra in alto contiene le breadcru
 
 Non sono previste tabelle con righe arbitrarie: una riga rappresenta sempre uno studente. Fino al 25 dicembre 2026 erano ammesse anche tabelle non corrispondenti a prove d'esame.
 
-Ogni tabella può avere una data facoltativa (senza orario) e un luogo facoltativo. I moduli di creazione permettono di inserirli e l'interfaccia li mostra per la tabella selezionata. I campi testuali aggiuntivi ammettono fino a 200 caratteri; vuoti o composti da soli spazi vengono memorizzati come mancanti.
+Ogni tabella può avere una data facoltativa (senza orario) e un luogo facoltativo. I moduli di creazione permettono di inserirli e l'interfaccia li mostra per la tabella selezionata. I campi testuali aggiuntivi ammettono fino a 200 caratteri; vuoti o composti da soli spazi vengono memorizzati come mancanti. Nella pagina del corso le prove sono in ordine di data, dalla più vecchia; quelle senza data sono in fondo, per nome (29 dicembre 2026). Per una prova orale, che si svolge in più giorni, la data può essere quella del primo orale svolto.
 
 La rappresentazione dei dati descritta in questo file è logica e non impone tipi o strutture specifici del database.
 

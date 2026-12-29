@@ -146,6 +146,16 @@ def test_course_and_table_details_survive_reload(database):
         }
 
 
+def test_tables_are_listed_by_date_with_undated_last(database):
+    client, _ = database
+    created = course(database, "Matematica")
+    names = {"Riepilogo": None, "Elenco": None, "Orale": "2026-07-08", "Scritto": "2026-07-03", "Compitino": "2025-12-10"}
+    for name, date in names.items():
+        table(client, created["id"], name, **({"date": date} if date else {}))
+    tables = query(client, "query($id: ID!) { courseTables(courseId: $id) { name } }", id=created["id"])["courseTables"]
+    assert [item["name"] for item in tables] == ["Compitino", "Scritto", "Orale", "Elenco", "Riepilogo"]
+
+
 IMPORT = '''mutation($input: ImportCsvInput!) {
   importCsvTable(input: $input) { table { id } importedCount errors { row field message } }
 }'''

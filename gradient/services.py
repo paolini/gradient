@@ -38,6 +38,8 @@ from gradient.revisions import (
 )
 from gradient.exams import CHOICE, FIRST_CODE, LETTERS, MAX_CODES_PER_EXAM, OPEN, ExerciseCopy, answer_key, choice_items, copy_of, generate_layouts
 
+# Prove in ordine di data; in fondo, per nome, quelle senza data.
+BY_DATE = (CourseTable.date.is_(None), CourseTable.date, CourseTable.name, CourseTable.id)
 DEFAULT_SORT = [{"column": "last_name", "descending": False}, {"column": "first_name", "descending": False}]
 
 
@@ -411,7 +413,7 @@ class Store:
         course_id = identifier(course_id, "courseId")
         async with self.sessions() as session:
             await self.require(session, Course, course_id, "courseId")
-            return list(await session.scalars(select(CourseTable).where(CourseTable.course_id == course_id).order_by(CourseTable.name, CourseTable.id)))
+            return list(await session.scalars(select(CourseTable).where(CourseTable.course_id == course_id).order_by(*BY_DATE)))
 
     async def rows(self, table_id: str):
         table_id = identifier(table_id, "tableId")
@@ -483,7 +485,7 @@ class Store:
         async with self.sessions() as session:
             table = await self.require(session, CourseTable, table_id, "tableId")
             others = list(await session.scalars(select(CourseTable).where(CourseTable.course_id == table.course_id, CourseTable.id != table_id)
-                                                .order_by(CourseTable.name, CourseTable.id)))
+                                                .order_by(*BY_DATE)))
             columns = await self.course_columns(session, table_id)
             await self.describe(session, table_id, columns)
             return [(other, [column for column in columns if column.table_id == other.id]) for other in others]
@@ -2664,7 +2666,7 @@ class Store:
                 if item.text or item.solutions or item.answers_token:
                     exams.setdefault(exam.table_id, []).append(item)
             tables = await session.scalars(select(CourseTable).where(CourseTable.course_id == course.id, CourseTable.published.is_(True))
-                                           .order_by(CourseTable.date.is_(None), CourseTable.date, CourseTable.name, CourseTable.id))
+                                           .order_by(*BY_DATE))
             return PortalCourse(course, teachers, [
                 PortalTable(table.name, table.date, table.location if table.location_published else None, exams.get(table.id, [])) for table in tables])
 
