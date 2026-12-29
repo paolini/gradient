@@ -70,6 +70,14 @@ def test_exact_arithmetic_with_modifiers():
     assert values([Cell("a", Decimal(30), "L")], total) == {"s": Fraction(30)}
 
 
+@pytest.mark.parametrize("modifier", ["R", "C"])
+def test_refused_and_frozen_grades_count_as_empty(modifier):
+    total = Column("s", "grade", "Totale", {"formula": fn("sum", col("a"), num("1"))})
+    empty = Column("e", "flag", "Vuoto", {"formula": fn("is_empty", col("a"))})
+    text = Column("x", "text", "Testo", {"formula": fn("text", col("a"))})
+    assert values([Cell("a", Decimal(22), modifier)], total, empty, text) == {"e": True, "x": f"22{modifier}"}
+
+
 def test_missing_values_and_division_by_zero_give_empty():
     total = Column("s", "grade", "Totale", {"formula": fn("sum", col("a"), col("b"), col("c"))})
     assert values([Cell("a", Decimal(3)), Cell("b", Decimal(4))], total) == {}

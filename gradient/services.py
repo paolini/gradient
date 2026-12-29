@@ -832,8 +832,8 @@ class Store:
         if maximum is not None and maximum <= 0:
             raise InputError("grade", "Il massimo deve essere maggiore di zero.")
         modifiers = data.get("modifiers") or []
-        if any(modifier not in ("+", "-", "L") for modifier in modifiers):
-            raise InputError("grade", "Sono ammessi soltanto i modificatori +, - e L.")
+        if any(modifier not in MODIFIERS for modifier in modifiers):
+            raise InputError("grade", "Sono ammessi soltanto i modificatori +, -, L, R e C.")
         return GradeScale(maximum, bool(data.get("allow_above_maximum")), bool(data.get("allow_negative")), threshold, list(modifiers),
                           self.grade_states(data.get("states") or []))
 

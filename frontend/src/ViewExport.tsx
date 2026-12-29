@@ -76,7 +76,7 @@ export function CsvDialog({ fileName, columns, rows, selected, onClose }: Export
       {modifiers && <label>Voti con modificatore
         <select value={options.grades} onChange={event => set({ grades: event.target.value as CsvOptions['grades'] })}>
           <option value="text">Come nella griglia (27+, 30L)</option>
-          <option value="number">Numero: + e − valgono 1/3, la lode 0 (27+ → {options.decimal === '.' ? '27.33' : '27,33'})</option>
+          <option value="number">Numero: + e − valgono 1/3, la lode 0, rifiutati e congelati vuoti (27+ → {options.decimal === '.' ? '27.33' : '27,33'})</option>
           <option value="split">Voto e modificatore in due colonne (27 | +)</option>
         </select></label>}
       {options.delimiter === options.decimal && <p className="hint">I valori con la virgola decimale saranno racchiusi tra virgolette.</p>}

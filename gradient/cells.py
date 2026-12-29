@@ -17,7 +17,10 @@ NUMBER_KINDS = ("grade", "number")
 # Tipi con celle di testo: il codice (risposte, codici, sigle) si confronta carattere per carattere
 # e si mostra a spaziatura fissa. Fra questi due tipi una colonna può cambiare tipo.
 TEXT_KINDS = ("text", "code")
-MODIFIERS = ("+", "-", "L")
+MODIFIERS = ("+", "-", "L", "R", "C")
+# Voto rifiutato (22R) o congelato (17C), dal 29 dicembre 2026: la cella conserva il voto, ma nei
+# calcoli vale come vuota. Diverso da uno stato, che sta al posto del voto.
+VOID_MODIFIERS = ("R", "C")
 # Stati di una colonna voto (18 dicembre 2026): parole che sostituiscono il voto, come «ritirato»,
 # memorizzate per intero nel testo della cella e mostrate con l'abbreviazione; nei calcoli valgono
 # come il vuoto. Proposte nell'interfaccia, ciascuna colonna ha i propri.
@@ -97,7 +100,7 @@ def parse_decimal(value: str, what: str = "Il valore") -> Decimal:
     return number
 
 
-GRADE_PATTERN = re.compile(r"(-?[0-9]+(?:[.,][0-9]+)?)\s*(\+|-|l|e\s+lode)?", re.IGNORECASE)
+GRADE_PATTERN = re.compile(r"(-?[0-9]+(?:[.,][0-9]+)?)\s*(\+|-|l|r|c|e\s+lode)?", re.IGNORECASE)
 
 
 def parse_grade(value: str, scale: GradeScale) -> tuple[Decimal, str] | None:
@@ -111,12 +114,12 @@ def parse_grade(value: str, scale: GradeScale) -> tuple[Decimal, str] | None:
         raise CellError(f"Voto non valido. Esempi: 7, 7,5, 7+, 8-, 30L{states}.")
     base = parse_decimal(match[1], "Il voto")
     raw_modifier = (match[2] or "").lower()
-    modifier = "L" if raw_modifier in ("l",) or raw_modifier.startswith("e") else raw_modifier
+    modifier = "L" if raw_modifier.startswith("e") else raw_modifier.upper()
     if modifier:
         if modifier not in scale.modifiers:
             raise CellError(f"Il modificatore «{modifier}» non è ammesso in questa colonna.")
-        if base != base.to_integral_value():
-            raise CellError("Un modificatore non può seguire un voto decimale.")
+        if modifier not in VOID_MODIFIERS and base != base.to_integral_value():
+            raise CellError(f"Il modificatore «{modifier}» non può seguire un voto decimale.")
     if base < 0 and not scale.allow_negative:
         raise CellError("I valori negativi non sono ammessi in questa colonna.")
     if scale.maximum is not None and base > scale.maximum and not scale.allow_above_maximum:

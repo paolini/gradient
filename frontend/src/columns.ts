@@ -23,6 +23,14 @@ export function gradeState(cell: Cell | undefined, column: TableColumn): GradeSt
   return column.grade?.states.find(state => state.word === cell.text) ?? { word: cell.text, abbreviation: cell.text };
 }
 
+/** Modificatori che conservano il voto ma nei calcoli lo rendono vuoto: rifiutato (22R) e congelato (17C). */
+export const VOID_MODIFIERS: Record<string, string> = { R: 'rifiutato', C: 'congelato' };
+
+/** Parola del modificatore di un voto che non conta, altrimenti null. */
+export function voidGrade(cell: Cell | undefined, column: TableColumn): string | null {
+  return column.kind === 'GRADE' && cell?.gradeModifier ? VOID_MODIFIERS[cell.gradeModifier] ?? null : null;
+}
+
 /** Nome dello studente per etichette e messaggi; i campi non condivisi sono null. */
 export const studentName = (row: StudentRow) => [row.lastName, row.firstName].filter(Boolean).join(' ');
 
@@ -74,6 +82,7 @@ export function exportValues(row: StudentRow, column: TableColumn, options: CsvO
   if (hasModifiers(column) && options.grades !== 'text') {
     if (!cell?.gradeBase) return options.grades === 'split' ? ['', ''] : [''];
     if (options.grades === 'split') return [decimal(cell.gradeBase), cell.gradeModifier];
+    if (voidGrade(cell, column)) return [''];
     const value = Math.round((Number(cell.gradeBase) + (MODIFIER_VALUE[cell.gradeModifier] ?? 0)) * 100) / 100;
     return [decimal(String(value))];
   }
@@ -98,7 +107,7 @@ export function csvContent(columns: TableColumn[], rows: StudentRow[], options: 
 
 type SortKey = { missing: true } | { missing: false; text?: string; exact?: boolean; number?: number; rank?: number; state?: string };
 
-const MODIFIER_RANK: Record<string, number> = { '-': 0, '': 1, '+': 2, L: 3 };
+const MODIFIER_RANK: Record<string, number> = { R: -2, C: -1, '-': 0, '': 1, '+': 2, L: 3 };
 
 function sortKey(row: StudentRow, column: TableColumn): SortKey {
   const textKey = (value: string | null) => value && value.trim() ? { missing: false as const, text: value } : { missing: true as const };
@@ -155,7 +164,7 @@ export function sortRows(rows: StudentRow[], sort: RowSort[], columns: TableColu
 
 export function belowThreshold(cell: Cell | undefined, column: TableColumn): boolean {
   const threshold = column.grade?.passThreshold;
-  if (!cell || cell.gradeBase === null || !threshold) return false;
+  if (!cell || cell.gradeBase === null || !threshold || voidGrade(cell, column)) return false;
   return Number(cell.gradeBase) < Number(threshold.replace(',', '.'));
 }
 
@@ -204,10 +213,11 @@ const clamp = (value: number) => Math.min(1, Math.max(0, value));
 /**
  * Sfondo di un voto secondo la configurazione della colonna: verde dalla sufficienza (tenue) al
  * massimo (pieno), giallo appena sotto la sufficienza fino al rosso a zero. Senza sufficienza
- * nessun colore; senza massimo i voti sufficienti hanno un verde intermedio.
+ * nessun colore; senza massimo i voti sufficienti hanno un verde intermedio. Un voto rifiutato o
+ * congelato non ha colore.
  */
 export function gradeColor(cell: Cell | undefined, column: TableColumn): string | undefined {
-  return !cell || cell.gradeBase === null ? undefined : scaleColor(Number(cell.gradeBase), column);
+  return !cell || cell.gradeBase === null || voidGrade(cell, column) ? undefined : scaleColor(Number(cell.gradeBase), column);
 }
 
 /** Colore di un valore secondo la sufficienza e il massimo della colonna, come in gradeColor. */

@@ -168,7 +168,7 @@ function NumericDistribution({ column, columns, used }: { column: TableColumn; c
           ? 'La colonna è una somma: ogni barra è divisa negli addendi del primo livello.'
           : 'Le barre sono divise negli addendi soltanto quando la colonna è calcolata come somma di colonne.'} Passa sopra una barra per vedere studente e valori; la linea tratteggiata è la sufficienza.</p>
         : <p className="hint">Valori arrotondati all'intero, a metà per eccesso{column.kind === 'GRADE' && (column.grade?.modifiers.length ?? 0) > 0
-          ? ': 18− e 18+ stanno nel 18, le lodi hanno barre a parte; in media e mediana + e − valgono 1/3, la lode 0' : ''}.
+          ? ': 18− e 18+ stanno nel 18, le lodi hanno barre a parte; in media e mediana + e − valgono 1/3, la lode 0; i voti rifiutati (R) e congelati (C) non contano' : ''}.
           Le righe senza valore non sono contate come zero.</p>}
       </>
       : <NoValues column={column} used={used} />)}

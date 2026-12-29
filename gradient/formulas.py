@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from fractions import Fraction
 
-from gradient.cells import BUILTIN_KINDS, GRADE_DECIMALS, CellError, parse_decimal
+from gradient.cells import BUILTIN_KINDS, GRADE_DECIMALS, VOID_MODIFIERS, CellError, parse_decimal
 
 NUMBER, BOOLEAN, TEXT = "number", "boolean", "text"
 ANY, SAME = "any", "same"  # nei parametri: qualunque tipo; lo stesso tipo del risultato
@@ -294,8 +294,8 @@ def cell_value(column, cell, row):
         return cell.flag
     if column.kind in ("text", "code"):
         return cell.text_value or None
-    if cell.grade_base is None:
-        return None
+    if cell.grade_base is None or cell.grade_modifier in VOID_MODIFIERS:
+        return None  # vuoto, stato, voto rifiutato o congelato
     return Fraction(cell.grade_base) + MODIFIER_VALUES.get(cell.grade_modifier or "", Fraction(0))
 
 
@@ -323,7 +323,7 @@ def to_text(value) -> str | None:
 
 def cell_text(column, cell, row) -> str | None:
     """Testo di una colonna non calcolata come appare nella tabella, ma con il punto decimale:
-    28+, 30L, uno stato con la parola, sì/no (DSA e DIS vuoti valgono no); None se vuota."""
+    28+, 30L, 22R, uno stato con la parola, sì/no (DSA e DIS vuoti valgono no); None se vuota."""
     if column.kind in BUILTIN_KINDS or cell is None:
         return to_text(cell_value(column, cell, row))
     if cell.grade_base is not None:

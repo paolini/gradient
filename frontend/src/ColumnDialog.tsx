@@ -15,7 +15,7 @@ const CODE_LABEL = 'Codice: risposte, codici, sigle (spaziatura fissa)';
 const GRADE_LABEL = 'Voto (anche punteggio di un esercizio)';
 const NUMBER_LABEL = 'Numero: conteggi e altre quantità che non sono voti';
 
-const MODIFIERS: [string, string][] = [['+', '+ (più)'], ['-', '− (meno)'], ['L', 'L (lode)']];
+const MODIFIERS: [string, string][] = [['+', '+ (più)'], ['-', '− (meno)'], ['L', 'L (lode)'], ['R', 'R (rifiutato)'], ['C', 'C (congelato)']];
 
 /** Stati proposti per le colonne voto, da aggiungere con un clic. */
 const SUGGESTED_STATES: GradeState[] = [{ abbreviation: 'R', word: 'ritirato' }, { abbreviation: 'X', word: 'respinto' }, { abbreviation: 'A', word: 'assente' }];
@@ -130,6 +130,7 @@ export default function ColumnDialog({ tableId, column, columns, rows, onSaved, 
           </div>
           <fieldset className="checks"><legend>Modificatori ammessi</legend>
             {MODIFIERS.map(([value, label]) => <label key={value} className="check"><input type="checkbox" checked={modifiers.includes(value)} onChange={() => toggle(value)} /> {label}</label>)}
+            <p className="hint">Un voto rifiutato (22R) o congelato (17C) resta nella cella, ma nei calcoli vale come una cella vuota.</p>
           </fieldset>
           <fieldset className="grade-states"><legend>Stati al posto del voto</legend>
             {states.map((state, index) => <div key={index} className="field-row">

@@ -44,6 +44,21 @@ def test_modifiers_follow_column_configuration():
         parse_grade("30L", GradeScale(modifiers=["+", "-"]))
 
 
+def test_void_modifiers_keep_the_grade():
+    scale = GradeScale(maximum=Decimal("30"), modifiers=["L", "R", "C"], states=[("ritirato", "R")])
+    assert parse_grade("22R", scale) == (Decimal("22"), "R")
+    assert parse_grade("17,5 c", scale) == (Decimal("17.5"), "C")
+    assert format_grade(Decimal("17.5"), "C") == "17,5C"
+    assert grade_violation(Decimal("17.5"), "C", scale) is None
+    # «R» da solo resta lo stato, che sta al posto del voto.
+    assert scale.state("R") == "ritirato"
+    for value in ("30LR", "22RC", "31R", "22+"):
+        with pytest.raises(CellError):
+            parse_grade(value, scale)
+    with pytest.raises(CellError, match="non è ammesso"):
+        parse_grade("22R", ALL)
+
+
 def test_scale_limits():
     scale = GradeScale(maximum=Decimal("10"))
     assert parse_grade("10", scale)

@@ -1,5 +1,5 @@
 import type { StudentRow, TableColumn } from './api';
-import { findCell, gradeState, isBuiltin, isNumberKind } from './columns';
+import { findCell, gradeState, isBuiltin, isNumberKind, voidGrade } from './columns';
 
 /** Classe dell'istogramma: valori interi da low a high compresi, oppure lode di un voto base. */
 export type Bin = { label: string; low: number; high: number; lode: boolean; count: number };
@@ -9,7 +9,7 @@ export type Distribution = {
   /** Valori presenti e righe senza valore (contate a parte, non come zero). */
   count: number;
   missing: number;
-  /** Righe senza valore per stato della colonna voto (ritirato, respinto…), nell'ordine della colonna. */
+  /** Righe senza valore per stato della colonna voto (ritirato, respinto…), nell'ordine della colonna, e voti rifiutati o congelati. */
   states: { word: string; count: number }[];
   mean: number | null;
   median: number | null;
@@ -120,9 +120,10 @@ export function distribution(column: TableColumn, rows: StudentRow[]): Distribut
   for (const row of rows) {
     const cell = findCell(row, column);
     const base = parse(cell?.gradeBase);
-    const state = gradeState(cell, column);
-    if (state) states.set(state.word, (states.get(state.word) ?? 0) + 1);
-    if (!cell || base === null || Number.isNaN(base)) { missing += 1; continue; }
+    const excluded = voidGrade(cell, column);
+    const word = gradeState(cell, column)?.word ?? excluded;
+    if (word) states.set(word, (states.get(word) ?? 0) + 1);
+    if (!cell || excluded || base === null || Number.isNaN(base)) { missing += 1; continue; }
     const modifier = column.kind === 'GRADE' ? cell.gradeModifier : '';
     values.push(base + (MODIFIER_VALUE[modifier] ?? 0));
     // La sufficienza guarda il voto base, come i colori della griglia.
@@ -162,11 +163,11 @@ export function distribution(column: TableColumn, rows: StudentRow[]): Distribut
   return result;
 }
 
-/** Valore di una cella voto o numero, con + e - che valgono 1/3 e la lode 0; null se vuota. */
+/** Valore di una cella voto o numero, con + e - che valgono 1/3 e la lode 0; null se vuota, o se il voto è rifiutato o congelato. */
 export function numericValue(row: StudentRow, column: TableColumn): number | null {
   const cell = findCell(row, column);
   const base = parse(cell?.gradeBase);
-  if (!cell || base === null || Number.isNaN(base)) return null;
+  if (!cell || voidGrade(cell, column) || base === null || Number.isNaN(base)) return null;
   return base + (column.kind === 'GRADE' ? MODIFIER_VALUE[cell.gradeModifier] ?? 0 : 0);
 }
 

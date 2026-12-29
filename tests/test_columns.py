@@ -755,6 +755,31 @@ def test_history_records_previous_values_of_changes_and_deletions(users):
     assert table_entry["name"] == "Compitino" and table_entry["course_id"] == course_id
 
 
+def test_refused_and_frozen_grades_are_kept_but_count_as_empty(users):
+    client, owner, _ = users
+    client.cookies.set(COOKIE, owner)
+    _, table_id = setup_table(client)
+    oral = add_column(client, table_id, "GRADE", "Orale", {"maximum": "30", "modifiers": ["L", "R", "C"]})["column"]
+    assert oral["grade"]["modifiers"] == ["L", "R", "C"]
+    plain = add_column(client, table_id, "GRADE", "Scritto", {"modifiers": ["L"]})["column"]
+    total = gql(client, "mutation($input: AddColumnInput!) { addColumn(input: $input) { column { id } errors { message } } }",
+                input={"tableId": table_id, "kind": "GRADE", "name": "Totale",
+                       "formula": {"root": 0, "nodes": [{"function": "sum", "args": [1, 2]}, {"column": oral["id"]}, {"number": "1"}]}})["addColumn"]["column"]
+    student = add_student(client, table_id, "001")
+    for value, base, modifier in (("22r", "22", "R"), ("17,5C", "17.5", "C")):
+        cells = {cell["columnId"]: cell for cell in set_cell(client, student["id"], oral["id"], value)["row"]["cells"]}
+        assert cells[oral["id"]] == {"columnId": oral["id"], "display": base.replace(".", ",") + modifier, "flag": None,
+                                     "gradeBase": base, "gradeModifier": modifier, "text": None}
+        assert total["id"] not in cells
+    cells = {cell["columnId"]: cell for cell in set_cell(client, student["id"], oral["id"], "22")["row"]["cells"]}
+    assert cells[total["id"]]["display"] == "23"
+    assert set_cell(client, student["id"], plain["id"], "22R")["errors"]
+    # Un modificatore usato non si toglie dalla colonna.
+    set_cell(client, student["id"], oral["id"], "22R")
+    update = "mutation($input: UpdateColumnInput!) { updateColumn(input: $input) { column { id } errors { code } } }"
+    assert gql(client, update, input={"columnId": oral["id"], "grade": {"modifiers": ["L"]}})["updateColumn"]["errors"]
+
+
 def test_grade_states_replace_the_grade_and_count_as_empty(users):
     client, owner, _ = users
     client.cookies.set(COOKIE, owner)
