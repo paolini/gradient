@@ -23,6 +23,8 @@ export type FormulaFunction = {
   argTypes: FormulaValueType[]; resultType: FormulaValueType;
 };
 export type FormulaPreview = { values: { rowId: string; display: string | null }[]; error: string | null; matchCount: number | null };
+/** Un'altra prova del corso con le colonne che le formule possono usare. */
+export type LinkableTable = { table: CourseTable; columns: TableColumn[] };
 /** formula: soltanto per i docenti; computed: colonna calcolata; access: WRITE se l'utente può modificarne le celle. */
 export type TableColumn = { id: string; tableId: string; kind: ColumnKind; name: string; grade: GradeScale | null; formula: Formula | null; computed: boolean; access: 'READ' | 'WRITE' };
 export type ShareMember = { userId: string; name: string; email: string; since: string };
@@ -130,7 +132,6 @@ export const operations = {
   courses: 'query Courses { courses { id name academicYear degreeProgram published teachersPublished } }',
   tables: 'query Tables($courseId: ID!) { courseTables(courseId: $courseId) { id courseId name date location published locationPublished } }',
   tableLive: `query TableLive($tableId: ID!) { tableColumns(tableId: $tableId) { ${COLUMN} } studentRows(tableId: $tableId) { ${ROW} } tableViews(tableId: $tableId) { ${VIEW} } }`,
-  tableRows: `query TableRows($tableId: ID!) { studentRows(tableId: $tableId) { ${ROW} } }`,
   tableData: `query TableData($tableId: ID!) { tableColumns(tableId: $tableId) { ${COLUMN} } studentRows(tableId: $tableId) { ${ROW} } tableViews(tableId: $tableId) { ${VIEW} } }`,
   createCourse: 'mutation CreateCourse($input: CreateCourseInput!) { createCourse(input: $input) { course { id name academicYear degreeProgram published teachersPublished } errors { field code message } } }',
   updateTable: 'mutation UpdateTable($input: UpdateTableInput!) { updateTable(input: $input) { table { id courseId name date location published locationPublished } errors { field code message } } }',
@@ -209,6 +210,7 @@ export const operations = {
   scanSheetHeaderImage: 'query ScanSheetHeaderImage($id: ID!) { scanSheetHeaderImage(id: $id) }',
   examRecordPreview: 'query ExamRecordPreview($examId: ID!, $columns: [RecordColumnInput!]) { examRecordPreview(examId: $examId, columns: $columns) { tableId columns { field label kind columnId newName } entries { submissionId code rowId matricola lastName firstName studentChanges { field current value } values { field value current status } } skipped { submissionId code reason } } }',
   recordColumns: 'query RecordColumns($tableId: ID!) { tableColumns(tableId: $tableId) { id name kind formula { root } } }',
+  linkableTables: `query LinkableTables($tableId: ID!) { linkableTables(tableId: $tableId) { table { id courseId name date location published locationPublished } columns { ${COLUMN} } } }`,
   formulaFunctions: '{ formulaFunctions { key label description minArgs maxArgs argLabels argTypes resultType } }',
   formulaPreview: 'query FormulaPreview($tableId: ID!, $formula: FormulaInput!, $rowIds: [ID!]!, $columnId: ID, $type: FormulaValueType!) { formulaPreview(tableId: $tableId, formula: $formula, rowIds: $rowIds, columnId: $columnId, type: $type) { values { rowId display } error matchCount } }',
   recordExamResults: 'mutation RecordExamResults($input: RecordExamResultsInput!) { recordExamResults(input: $input) { summary { written overwritten kept addedStudents createdColumns skipped updatedStudents } errors { field code message } } }',

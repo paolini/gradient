@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { graphql, operations } from './api';
-import type { ColumnKind, Formula, FormulaFunction, FormulaPreview, FormulaValueType, StudentRow, TableColumn } from './api';
+import type { ColumnKind, Formula, FormulaFunction, FormulaPreview, FormulaValueType, LinkableTable, StudentRow, TableColumn } from './api';
 import { message } from './common';
 import { studentName } from './columns';
 
@@ -84,7 +84,7 @@ function typeOf(node: FormulaTree, context: Context, wanted: Wanted): Wanted {
   if (!fn) return wanted;
   if (fn.resultType !== 'SAME') return fn.resultType as ValueType;
   if (wanted !== 'ANY') return wanted;
-  const branch = node.args.slice(1).map(arg => typeOf(arg, context, 'ANY')).find(type => type !== 'ANY');
+  const branch = node.args.slice(node.key === 'if' ? 1 : 0).map(arg => typeOf(arg, context, 'ANY')).find(type => type !== 'ANY');
   return branch ?? 'ANY';
 }
 
@@ -119,12 +119,17 @@ function usableColumns(columns: TableColumn[], columnId: string | undefined): Ta
   return columns.filter(column => COLUMN_TYPES[column.kind] && !blocked.has(column.id));
 }
 
+function columnNames(columns: TableColumn[], linked: LinkableTable[]): Map<string, string> {
+  return new Map([...columns.map(column => [column.id, column.name] as const),
+    ...linked.flatMap(table => table.columns.map(column => [column.id, linkedName(table, column)] as const))]);
+}
+
 const INFIX: Record<string, string> = { eq: '=', ne: '≠', lt: '<', le: '≤', gt: '>', ge: '≥', text_eq: '=', contains: 'contiene' };
 
 /** Testo leggibile: Somma con Opposto si legge come sottrazione, Prodotto con Reciproco come divisione,
  * confronti ed E/O fra gli argomenti. */
-export function formulaText(tree: FormulaTree, functions: FormulaFunction[], columns: TableColumn[]): string {
-  const names = new Map(columns.map(column => [column.id, column.name]));
+export function formulaText(tree: FormulaTree, functions: FormulaFunction[], columns: TableColumn[], linked: LinkableTable[] = NO_TABLES): string {
+  const names = columnNames(columns, linked);
   const labels = new Map(functions.map(item => [item.key, item.label.toUpperCase()]));
   // Precedenza: -2 O, -1 E, 0 confronto, 1 somma, 2 prodotto, 3 elementi semplici e funzioni.
   const render = (node: FormulaTree): [string, number] => {
@@ -157,7 +162,27 @@ export function formulaText(tree: FormulaTree, functions: FormulaFunction[], col
   return render(tree)[0];
 }
 
-type Context = { functions: FormulaFunction[]; byKey: Map<string, FormulaFunction>; columns: TableColumn[]; names: Map<string, string>; kinds: Map<string, ColumnKind> };
+/** Nome di una colonna di un'altra prova nelle formule. */
+const linkedName = (table: LinkableTable, column: TableColumn) => `${table.table.name} › ${column.name}`;
+
+const NO_TABLES: LinkableTable[] = [];
+
+/** Altre prove del corso con le loro colonne, rilette ogni volta che servono; nessuna se enabled è falso
+ *  (chi riceve una condivisione non le vede). */
+export function useLinkableTables(tableId: string, enabled: boolean): { tables: LinkableTable[]; error: string } {
+  const [state, setState] = useState({ tables: NO_TABLES, error: '' });
+  useEffect(() => {
+    if (!enabled) { setState({ tables: NO_TABLES, error: '' }); return; }
+    let active = true;
+    graphql<{ linkableTables: LinkableTable[] }>(operations.linkableTables, { tableId }).then(
+      data => { if (active) setState({ tables: data.linkableTables, error: '' }); },
+      failure => { if (active) setState({ tables: NO_TABLES, error: message(failure, 'Colonne delle altre prove non disponibili.') }); });
+    return () => { active = false; };
+  }, [tableId, enabled]);
+  return state;
+}
+
+type Context = { functions: FormulaFunction[]; byKey: Map<string, FormulaFunction>; columns: TableColumn[]; linked: LinkableTable[]; names: Map<string, string>; kinds: Map<string, ColumnKind> };
 
 function fitArgs(args: FormulaTree[], fn: FormulaFunction): FormulaTree[] {
   const kept = fn.maxArgs === null ? args : args.slice(0, fn.maxArgs);
@@ -171,7 +196,9 @@ function newFunction(fn: FormulaFunction, first?: FormulaTree): FormulaTree {
 /** Scelta del contenuto di una casella vuota: colonna, valore o funzione, soltanto del tipo richiesto. Senza
  *  constants non propone valori fissi: un filtro sempre sì o sempre no non serve. */
 function Chooser({ context, wanted, constants, onChange }: { context: Context; wanted: Wanted; constants: boolean; onChange: (node: FormulaTree) => void }) {
-  const columns = context.columns.filter(column => fits(COLUMN_TYPES[column.kind]!, wanted));
+  const fitting = (columns: TableColumn[]) => columns.filter(column => fits(COLUMN_TYPES[column.kind]!, wanted));
+  const columns = fitting(context.columns);
+  const linked = context.linked.map(table => ({ ...table, columns: fitting(table.columns) })).filter(table => table.columns.length);
   const functions = context.functions.filter(fn => fits(fn.resultType, wanted));
   const can = (type: ValueType) => wanted === 'ANY' || wanted === type;
   return <select className="formula-choose" value="" aria-label={wanted === 'ANY' ? 'Scegli colonna, valore o funzione' : CHOICES[wanted]}
@@ -185,6 +212,8 @@ function Chooser({ context, wanted, constants, onChange }: { context: Context; w
     }}>
     <option value="">{wanted === 'ANY' ? 'Scegli…' : `${CHOICES[wanted]}…`}</option>
     {columns.length > 0 && <optgroup label="Colonne">{columns.map(column => <option key={column.id} value={`col:${column.id}`}>{column.name}</option>)}</optgroup>}
+    {linked.map(table => <optgroup key={table.table.id} label={`Prova «${table.table.name}» (stessa matricola)`}>
+      {table.columns.map(column => <option key={column.id} value={`col:${column.id}`}>{linkedName(table, column)}</option>)}</optgroup>)}
     {constants && <optgroup label="Valore">
       {can('NUMBER') && <option value="num:">Numero</option>}
       {can('BOOLEAN') && <><option value="bool:yes">Sì</option><option value="bool:no">No</option></>}
@@ -311,10 +340,11 @@ export function useFormulaFunctions(): { functions: FormulaFunction[]; error: st
 
 /** Editor della formula di una colonna calcolata o del filtro di una vista, con testo leggibile e anteprima
  * sulle prime righe; per le formule sì/no anche il numero di righe in cui dà sì. */
-export default function FormulaEditor({ tableId, columnId, columns, rows, tree, type, filter = false, onChange }: {
-  tableId: string; columnId?: string; columns: TableColumn[]; rows: StudentRow[]; tree: FormulaTree; type: ValueType; filter?: boolean; onChange: (tree: FormulaTree) => void;
+export default function FormulaEditor({ tableId, columnId, columns, rows, tree, type, filter = false, shared = false, onChange }: {
+  tableId: string; columnId?: string; columns: TableColumn[]; rows: StudentRow[]; tree: FormulaTree; type: ValueType; filter?: boolean; shared?: boolean; onChange: (tree: FormulaTree) => void;
 }) {
   const { functions, error } = useFormulaFunctions();
+  const { tables: linked, error: linkedError } = useLinkableTables(tableId, !shared);
   const [preview, setPreview] = useState<FormulaPreview | null>(null);
   const complete = isComplete(tree);
   const sample = rows.slice(0, 5);
@@ -332,17 +362,22 @@ export default function FormulaEditor({ tableId, columnId, columns, rows, tree, 
 
   if (error) return <p role="alert" className="error">{error}</p>;
   if (!functions.length) return <p role="status">Caricamento delle funzioni…</p>;
-  const usable = usableColumns(columns, columnId);
+  // Anche le colonne di altre prove che dipendono da questa formerebbero un ciclo.
+  const everything = [...columns, ...linked.flatMap(table => table.columns)];
+  const usable = new Set(usableColumns(everything, columnId).map(column => column.id));
+  const offered = (items: TableColumn[]) => items.filter(column => usable.has(column.id));
   const context: Context = {
-    functions, byKey: new Map(functions.map(fn => [fn.key, fn])), columns: usable,
-    names: new Map(columns.map(column => [column.id, column.name])), kinds: new Map(columns.map(column => [column.id, column.kind])),
+    functions, byKey: new Map(functions.map(fn => [fn.key, fn])), columns: offered(columns),
+    linked: linked.map(table => ({ ...table, columns: offered(table.columns) })), names: columnNames(columns, linked), kinds: new Map(everything.map(column => [column.id, column.kind])),
   };
   const values = new Map(preview?.values.map(item => [item.rowId, item.display]) ?? []);
   return <div className="formula-editor">
     <NodeView node={tree} context={context} wanted={type} constants={!filter} onChange={onChange} />
-    <p className="formula-text"><span className="muted">{filter ? 'Condizione' : 'Formula'}:</span> {formulaText(tree, functions, columns)}</p>
-    <p className="hint">Un valore vuoto rende vuoto il risultato, anche nei confronti e in E/O, come la divisione per zero; fanno eccezione «È vuoto» e
-      «Se», che valuta soltanto il ramo scelto.{filter && ' Gli studenti con risultato vuoto non si mostrano.'}</p>
+    <p className="formula-text"><span className="muted">{filter ? 'Condizione' : 'Formula'}:</span> {formulaText(tree, functions, columns, linked)}</p>
+    {linkedError && <p role="alert" className="error">{linkedError}</p>}
+    <p className="hint">Un valore vuoto rende vuoto il risultato, anche nei confronti e in E/O, come la divisione per zero; fanno eccezione «È vuoto»,
+      «Se», che valuta soltanto il ramo scelto, e «Primo non vuoto». Un voto copiato o scelto resta intero (30L, 7+). Le colonne delle altre prove valgono
+      per la riga con la stessa matricola, e sono vuote se non c'è.{filter && ' Gli studenti con risultato vuoto non si mostrano.'}</p>
     {complete && preview?.matchCount != null && <p className="formula-count">{filter
       ? `La condizione vale per ${preview.matchCount} di ${rows.length} ${rows.length === 1 ? 'studente' : 'studenti'}.`
       : `Risultato sì in ${preview.matchCount} di ${rows.length} ${rows.length === 1 ? 'riga' : 'righe'}.`}</p>}

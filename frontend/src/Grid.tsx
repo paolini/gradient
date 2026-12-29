@@ -238,7 +238,7 @@ export default function Grid({ columns, rows, header, footer, onCommit, selected
           return <td key={column.id} data-cell={`${rowIndex}:${columnIndex}`} tabIndex={isActive ? 0 : -1} className={classes.join(' ')}
             style={background ? { background } : undefined}
             title={state?.status === 'error' ? state.message : column.formula ? 'Colonna calcolata: si modifica la formula, dal menu della colonna'
-              : column.computed ? 'Colonna calcolata' : column.access !== 'WRITE' ? 'Colonna in sola lettura' : gradeState(findCell(row, column), column)?.word ?? voidGrade(findCell(row, column), column) ?? undefined}
+              : column.computed ? (gradeState(findCell(row, column), column)?.word ?? voidGrade(findCell(row, column), column) ?? 'Colonna calcolata') : column.access !== 'WRITE' ? 'Colonna in sola lettura' : gradeState(findCell(row, column), column)?.word ?? voidGrade(findCell(row, column), column) ?? undefined}
             onClick={() => { if (!isActive) setActive({ row: rowIndex, column: columnIndex }); }}
             onDoubleClick={() => { setActive({ row: rowIndex, column: columnIndex }); startEdit(); }}>
             {isActive && editing

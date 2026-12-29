@@ -124,7 +124,7 @@ def test_validation():
         (fn("neg", col("a"), col("b")), N, "numero di argomenti"),
         (fn("pow", col("a"), col("b")), N, "sconosciuta"),
         (fn("sum", col("a"), col("t")), N, "«Note» contiene un testo: qui serve un numero"),
-        (fn("sum", col("a"), col("zzz")), N, "non appartiene"),
+        (fn("sum", col("a"), col("zzz")), N, "non esiste o non è accessibile"),
         (fn("sum", col("a"), num("abc")), N, "numero valido"),
         (fn("round", col("a"), num("1.5")), N, "intero"),
         (fn("round", col("a"), col("b")), N, "intero"),
@@ -218,3 +218,77 @@ def test_text_and_concat():
         formulas.validate(fn("concat", col("a"), text("")), None, COLUMNS, formulas.TEXT)
     with pytest.raises(FormulaError):
         formulas.validate(fn("text", col("a")), None, COLUMNS, formulas.NUMBER)
+
+
+def grade_column(column_id, name, tree):
+    return Column(column_id, "grade", name, {"formula": tree})
+
+
+@pytest.mark.parametrize("cell, display", [
+    (Cell("a", Decimal(30), "L"), "30L"), (Cell("a", Decimal(7), "+"), "7+"), (Cell("a", Decimal(22), "R"), "22R"),
+    (Cell("a", text_value="ritirato"), "ritirato"), (Cell("a", Decimal(25)), "25"),
+])
+def test_copied_grades_stay_whole(cell, display):
+    copy = grade_column("x", "Copia", col("a"))
+    chosen = grade_column("y", "Scelta", fn("if", {"bool": True}, col("x"), num("1")))
+    result = values([cell], copy, chosen)
+    assert formulas.display_text(result["x"]) == formulas.display_text(result["y"]) == display
+    # Nei calcoli la copia vale quanto il voto di partenza; una colonna numero non riporta il modificatore.
+    double = Column("z", "number", "Doppio", {"formula": fn("product", col("x"), num("2"))})
+    direct = Column("w", "number", "Diretto", {"formula": fn("product", col("a"), num("2"))})
+    number = Column("n", "number", "Numero", {"formula": col("a")})
+    result = values([cell], copy, double, direct, number)
+    assert result.get("z") == result.get("w") and not isinstance(result.get("n"), formulas.Grade)
+
+
+def test_first_not_empty_skips_states_and_void_grades():
+    first = grade_column("x", "Finale", fn("first", col("a"), col("c")))
+    empty = Column("e", "flag", "Vuoto", {"formula": fn("is_empty", col("a"))})
+    later = Cell("c", Decimal(30), "L")
+    for cell in (Cell("a", Decimal(22), "R"), Cell("a", Decimal(17), "C"), Cell("a", text_value="ritirato")):
+        result = values([cell, later], first, empty)
+        assert formulas.display_text(result["x"]) == "30L" and result["e"] is True
+        assert values([cell], first).get("x") is None
+    assert formulas.display_text(values([Cell("a", Decimal(24)), later], first)["x"]) == "24"
+    assert formulas.validate(fn("first", col("t"), col("g")), None, COLUMNS, formulas.TEXT)
+    with pytest.raises(FormulaError):
+        formulas.validate(fn("first", col("a"), col("t")), None, COLUMNS, formulas.NUMBER)
+
+
+def test_passed_scale_follows_copies_but_not_calculations():
+    a = Column("a", "grade", "A", {"modifiers": ["+", "L"], "states": [{"word": "ritirato", "abbreviation": "R"}]})
+    c = Column("c", "grade", "C", {"modifiers": ["R"]})
+    copy = grade_column("x", "Copia", col("a"))
+    columns = {column.id: column for column in (a, c, copy)}
+    modifiers, states = formulas.passed_scale(fn("first", col("x"), col("c")), columns)
+    assert modifiers == ["+", "L", "R"] and [tuple(state) for state in states] == [("ritirato", "R")]
+    assert formulas.passed_scale(fn("mean", col("a"), col("c")), columns) == ([], [])
+
+
+def test_links_between_tables():
+    # Prova 1: voto «p»; prova 2: voto «q» e «r», copia di «p»; prova 3: «s», il primo non vuoto fra «r» e «q».
+    p, q = Column("p", "grade", "Voto"), Column("q", "grade", "Voto")
+    r, s = grade_column("r", "Copia", col("p")), grade_column("s", "Finale", fn("first", col("r"), col("q")))
+    for table_id, column in (("1", p), ("2", q), ("2", r), ("3", s)):
+        column.table_id = table_id
+    assert formulas.linked_tables([s], [p, q, r, s], []) == {"1", "2"}
+    assert formulas.linked_tables([p], [p, q, r, s], []) == set()
+    assert formulas.linked_tables([p], [p, q, r, s], [fn("is_empty", col("q"))]) == {"2"}
+    links = formulas.Links({
+        "1": ([p], [(Row("001"), [Cell("p", Decimal(30), "L")]), (Row(None), [Cell("p", Decimal(18))])]),
+        "2": ([q, r], [(Row("001"), []), (Row("002"), [Cell("q", Decimal(21))])]),
+    })
+
+    def final(matricola):
+        value = formulas.row_values([s], [], Row(matricola), links=links).get("s")
+        return None if value is None else formulas.display_text(value)
+
+    # Senza la riga nell'altra prova, o senza matricola, il valore è vuoto.
+    assert [final(item) for item in ("001", "002", "003", None)] == ["30L", "21", None, None]
+    assert formulas.matches(fn("is_empty", col("q")), [s], [], Row("001"), links)
+    # Un ciclo che passa da un'altra prova si riconosce alla validazione, e nel calcolo si ferma.
+    with pytest.raises(FormulaError, match="ciclo"):
+        formulas.validate(col("s"), "r", [p, q, r, s], formulas.NUMBER)
+    r.config = {"formula": col("s")}
+    loop = formulas.Links({"2": ([q, r], [(Row("001"), [])]), "3": ([s], [(Row("001"), [])])})
+    assert formulas.row_values([s], [], Row("001"), links=loop).get("s") is None

@@ -64,8 +64,8 @@ export const DEFAULT_CSV_OPTIONS: CsvOptions = { delimiter: ',', decimal: '.', g
 /** Valore dei modificatori nei calcoli, come nelle formule: + e - valgono 1/3, la lode 0. */
 const MODIFIER_VALUE: Record<string, number> = { '+': 1 / 3, '-': -1 / 3, L: 0 };
 
-/** Colonne voto i cui valori possono avere un modificatore. */
-const hasModifiers = (column: TableColumn) => column.kind === 'GRADE' && !column.computed && (column.grade?.modifiers.length ?? 0) > 0;
+/** Colonne voto i cui valori possono avere un modificatore, anche calcolate se riportano voti interi. */
+export const hasModifiers = (column: TableColumn) => column.kind === 'GRADE' && (column.grade?.modifiers.length ?? 0) > 0;
 
 /** Valori di una cella per l'esportazione: due per i voti con modificatore separato. */
 export function exportValues(row: StudentRow, column: TableColumn, options: CsvOptions): string[] {

@@ -3,15 +3,17 @@
 
 Gli argomenti (`table:{id}`, `exam:{id}`) si raccolgono prima di ogni flush dagli oggetti ORM
 nuovi, modificati o eliminati nella sessione e si pubblicano soltanto al commit; le modifiche in
-blocco li segnano con touch. Il distributore è in memoria: basta con un solo processo Uvicorn;
+blocco li segnano con touch. Prima del commit si aggiungono le tabelle dello stesso corso le cui colonne
+calcolate usano, anche indirettamente, una tabella modificata. Il distributore è in memoria: basta con un solo processo Uvicorn;
 con più processi servirebbe un canale comune (per esempio Redis)."""
 import asyncio
 import re
 from contextlib import contextmanager
 
-from sqlalchemy import event
+from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
+from gradient.formulas import formula_of, references
 from gradient.history import HistorySession
 from gradient.models import (Cell, CourseTable, Exam, ExamExercise, ExamScan, ExamScanSheet, ExamSubmission, ExamVariant, StudentRow,
                              TableColumn, TableShare, TableShareColumn, TableShareMember, TableView)
@@ -108,6 +110,28 @@ def collect_topics(session: Session, flush_context, instances):
             topic = topic_of(session, record, rows)
             if topic is not None:
                 topics.add(topic)
+
+
+def dependent_tables(session: Session, changed: set[str]) -> set[str]:
+    """Tabelle le cui formule usano, anche attraverso altre tabelle, quelle modificate."""
+    courses = select(CourseTable.course_id).where(CourseTable.id.in_(changed))
+    columns = session.execute(select(TableColumn.id, TableColumn.table_id, TableColumn.config)
+                              .join(CourseTable, CourseTable.id == TableColumn.table_id).where(CourseTable.course_id.in_(courses))).all()
+    owner = {column.id: column.table_id for column in columns}
+    uses = {(column.table_id, owner.get(used)) for column in columns if (formula := formula_of(column)) for used in references(formula)}
+    found = set(changed)
+    while more := {table_id for table_id, used in uses if used in found} - found:
+        found |= more
+    return found - changed
+
+
+@event.listens_for(HistorySession, "before_commit")
+def add_dependents(session: Session):
+    session.flush()  # gli argomenti dell'ultimo flush si raccolgono prima di cercare chi ne dipende
+    topics = session.info.get("events")
+    changed = {topic.removeprefix("table:") for topic in topics or () if topic.startswith("table:")}
+    if changed:
+        topics.update(f"table:{table_id}" for table_id in dependent_tables(session, changed))
 
 
 @event.listens_for(HistorySession, "after_commit")

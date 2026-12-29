@@ -891,6 +891,14 @@ input LinkExerciseInput {
   courseId: ID = null
 }
 
+"""
+Un'altra prova del corso con le colonne che le formule possono usare: vale la riga con la stessa matricola.
+"""
+type LinkableTable {
+  table: CourseTable!
+  columns: [TableColumn!]!
+}
+
 type Mutation {
   previewCsv(input: PreviewCsvInput!): CsvPreview!
 
@@ -1206,6 +1214,11 @@ type Query {
   courseTables(courseId: ID!): [CourseTable!]!
   studentRows(tableId: ID!): [StudentRow!]!
   tableColumns(tableId: ID!): [TableColumn!]!
+
+  """
+  Altre prove dello stesso corso, con le colonne che formule e filtri della tabella possono usare; soltanto per i docenti.
+  """
+  linkableTables(tableId: ID!): [LinkableTable!]!
 
   """Condivisioni della tabella; soltanto per i docenti del corso."""
   tableShares(tableId: ID!): [TableShare!]!

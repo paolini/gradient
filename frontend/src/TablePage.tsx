@@ -3,7 +3,7 @@ import type { FormEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode } from '
 import { graphql, operations, requireSuccess } from './api';
 import type { Course, CourseTable, ExamSummary, Formula, MutationResult, RowSort, SharedTable, StudentRow, TableColumn, TableView } from './api';
 import ColumnDialog from './ColumnDialog';
-import FormulaEditor, { formulaInput, formulaText, isComplete, treeFromFormula, useFormulaFunctions } from './FormulaEditor';
+import FormulaEditor, { formulaInput, formulaText, isComplete, treeFromFormula, useFormulaFunctions, useLinkableTables } from './FormulaEditor';
 import type { FormulaTree } from './FormulaEditor';
 import CsvImport from './CsvImport';
 import { KIND_LABELS, isBuiltin, isNumberKind, isTextKind, sortRows, studentName } from './columns';
@@ -77,8 +77,8 @@ function showInHash(viewId: string | null) {
 }
 
 /** Filtro delle righe della vista: una formula sì/no, scelta con lo stesso editor delle colonne calcolate. */
-function FilterDialog({ tableId, columns, rows, filter, onApply, onClose }: {
-  tableId: string; columns: TableColumn[]; rows: StudentRow[]; filter: Formula | null; onApply: (filter: Formula | null) => void; onClose: () => void;
+function FilterDialog({ tableId, columns, rows, filter, shared, onApply, onClose }: {
+  tableId: string; columns: TableColumn[]; rows: StudentRow[]; filter: Formula | null; shared: boolean; onApply: (filter: Formula | null) => void; onClose: () => void;
 }) {
   const [tree, setTree] = useState<FormulaTree>(() => treeFromFormula(filter));
   const [error, setError] = useState('');
@@ -90,7 +90,7 @@ function FilterDialog({ tableId, columns, rows, filter, onApply, onClose }: {
   return <Dialog title="Filtro delle righe" wide onClose={onClose}>
     <form onSubmit={submit}>{error && <p role="alert" className="error">{error}</p>}
       <p className="hint">Mostra soltanto gli studenti che soddisfano la condizione, per esempio «Voto maggiore o uguale a 18» o «Gruppo uguale a B». I dati non cambiano.</p>
-      <FormulaEditor tableId={tableId} columns={columns} rows={rows} tree={tree} type="BOOLEAN" filter onChange={setTree} />
+      <FormulaEditor tableId={tableId} columns={columns} rows={rows} tree={tree} type="BOOLEAN" filter shared={shared} onChange={setTree} />
       <div className="dialog-actions">
         {filter && <button type="button" className="secondary danger" onClick={() => onApply(null)}>Togli il filtro</button>}
         <span className="spacer" />
@@ -137,11 +137,14 @@ function Menu({ label, title, className = '', role = 'menu', floating = false, c
 }
 
 /** Pulsante della vista con un filtro attivo: conteggio delle righe, formula e comandi del filtro nel menu. */
-function FilterMenu({ filter, columns, shown, total, onEdit, onReapply, onRemove }: {
-  filter: Formula; columns: TableColumn[]; shown: number; total: number; onEdit: () => void; onReapply: () => void; onRemove: () => void;
+function FilterMenu({ tableId, shared, filter, columns, shown, total, onEdit, onReapply, onRemove }: {
+  tableId: string; shared: boolean; filter: Formula; columns: TableColumn[]; shown: number; total: number; onEdit: () => void; onReapply: () => void; onRemove: () => void;
 }) {
   const { functions } = useFormulaFunctions();
-  const formula = functions.length ? formulaText(treeFromFormula(filter), functions, columns) : '…';
+  // Le colonne delle altre prove si leggono soltanto se il filtro ne usa.
+  const known = new Set(columns.map(column => column.id));
+  const { tables } = useLinkableTables(tableId, !shared && filter.nodes.some(node => node.column && !known.has(node.column)));
+  const formula = functions.length ? formulaText(treeFromFormula(filter), functions, columns, tables) : '…';
   return <Menu className="filter-menu" label={`Filtro: ${shown} di ${total} ▾`} title={`Filtro: ${formula} (${shown} di ${total} studenti)`}>{close => <>
     <p className="filter-text">{formula}</p>
     <hr className="menu-separator" />
@@ -597,10 +600,11 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
       return { ...current, tableColumns, ...fitViews(current, tableColumns) };
     });
     setDialog(null);
-    // I valori calcolati arrivano con le righe: si ricaricano quando la formula è nuova o cambiata.
-    if (column.formula) {
-      graphql<{ studentRows: StudentRow[] }>(operations.tableRows, { tableId }).then(
-        result => setData(current => current && { ...current, studentRows: result.studentRows }),
+    // I valori calcolati arrivano con le righe: si ricaricano quando la formula è nuova o cambiata. Le
+    // colonne calcolate riportano inoltre modificatori e stati delle colonne che copiano.
+    if (data?.tableColumns.some(item => item.computed) || column.computed) {
+      graphql<FreshData>(operations.tableLive, { tableId }).then(
+        fresh => setData(current => current && mergeFresh(current.view, fresh)),
         failure => setError(message(failure, 'Impossibile aggiornare i valori calcolati.')));
     }
   }
@@ -655,7 +659,7 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
         </>}</Menu>
         <button type="button" className="secondary" onClick={() => setDialog({ type: 'columns' })}>Colonne{view.hiddenColumns.length ? ` (${view.hiddenColumns.length} nascoste)` : ''}</button>
         {view.filter
-          ? <FilterMenu filter={view.filter} columns={data.tableColumns} shown={shownRows.length} total={data.studentRows.length}
+          ? <FilterMenu tableId={tableId} shared={shared} filter={view.filter} columns={data.tableColumns} shown={shownRows.length} total={data.studentRows.length}
               onEdit={() => setDialog({ type: 'filter' })} onReapply={() => { if (view.filter) void applyFilter(view.filter, false); }}
               onRemove={() => updateView({ filter: null, matchingRows: null })} />
           : <button type="button" className="secondary" onClick={() => setDialog({ type: 'filter' })}>Filtro</button>}
@@ -744,7 +748,7 @@ export default function TablePage({ courseId, tableId }: { courseId: string | nu
         setRevision(value => value + 1);
       }} />
     </Dialog>}
-    {dialog?.type === 'filter' && data && view && <FilterDialog tableId={tableId} columns={data.tableColumns} rows={orderedRows} filter={view.filter}
+    {dialog?.type === 'filter' && data && view && <FilterDialog tableId={tableId} shared={shared} columns={data.tableColumns} rows={orderedRows} filter={view.filter}
       onApply={filter => { setDialog(null); if (filter) void applyFilter(filter, true); else updateView({ filter: null, matchingRows: null }); }} onClose={() => setDialog(null)} />}
     {dialog?.type === 'fill' && data && view && <FillDialog count={selected.size}
       columns={view.columnOrder.map(id => data.tableColumns.find(column => column.id === id)).filter(Boolean) as TableColumn[]}

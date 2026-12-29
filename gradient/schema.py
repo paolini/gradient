@@ -268,6 +268,10 @@ def cell_type(cell):
         if isinstance(cell.value, Date):
             return Cell(column_id=strawberry.ID(cell.column_id), display=formulas.display_text(cell.value), flag=None,
                         grade_base=None, grade_modifier="", text=cell.value.isoformat())
+        if isinstance(cell.value, formulas.Grade):  # voto riportato intero: stesso contratto di una cella inserita
+            grade = cell.value
+            return Cell(column_id=strawberry.ID(cell.column_id), display=formulas.display_text(grade), flag=None,
+                        grade_base=None if grade.base is None else formulas.plain(grade.base), grade_modifier=grade.modifier, text=grade.state)
         boolean, text = isinstance(cell.value, bool), isinstance(cell.value, str)
         return Cell(column_id=strawberry.ID(cell.column_id), display=formulas.display_text(cell.value), flag=cell.value if boolean else None,
                     grade_base=None if boolean or text else formulas.value_text(cell.value), grade_modifier="", text=cell.value if text else None)
@@ -298,11 +302,13 @@ def column_type(column, access=None):
     grade = None
     if column.kind == "grade":
         scale = GradeScaleData.from_json(column.config)
+        # Una colonna calcolata non ha modificatori e stati propri, ma riporta quelli dei voti che copia.
+        modifiers, states = column.passed_scale if formulas.formula_of(column) else (scale.modifiers, scale.states)
         grade = GradeScale(
             maximum=None if scale.maximum is None else format_decimal(scale.maximum),
             allow_above_maximum=scale.allow_above_maximum, allow_negative=scale.allow_negative,
             pass_threshold=None if scale.pass_threshold is None else format_decimal(scale.pass_threshold),
-            modifiers=scale.modifiers, states=[GradeState(word=word, abbreviation=abbreviation) for word, abbreviation in scale.states],
+            modifiers=modifiers, states=[GradeState(word=word, abbreviation=abbreviation) for word, abbreviation in states],
         )
     tree = formulas.formula_of(column)
     teacher = access is None or access.teacher
@@ -351,6 +357,12 @@ def formula_data(formula: "FormulaInput | None") -> dict | None:
         return formulas.from_flat(formula.root, nodes)
     except formulas.FormulaError as error:
         raise InputError("formula", str(error)) from None
+
+
+@strawberry.type(description="Un'altra prova del corso con le colonne che le formule possono usare: vale la riga con la stessa matricola.")
+class LinkableTable:
+    table: CourseTable
+    columns: list[TableColumn]
 
 
 def view_type(view):
@@ -1789,6 +1801,11 @@ class Query:
     async def table_columns(self, info: Info, table_id: strawberry.ID) -> list[TableColumn]:
         columns, access = await execute(info.context["store"].columns(str(table_id)))
         return [column_type(column, access) for column in columns]
+
+    @strawberry.field(description="Altre prove dello stesso corso, con le colonne che formule e filtri della tabella possono usare; soltanto per i docenti.")
+    async def linkable_tables(self, info: Info, table_id: strawberry.ID) -> list[LinkableTable]:
+        return [LinkableTable(table=table_type(table), columns=[column_type(column) for column in columns])
+                for table, columns in await execute(info.context["store"].linkable_columns(str(table_id)))]
 
     @strawberry.field(description="Condivisioni della tabella; soltanto per i docenti del corso.")
     async def table_shares(self, info: Info, table_id: strawberry.ID) -> list[TableShare]:

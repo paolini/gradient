@@ -431,9 +431,10 @@ class Store:
         dates = {column.id: column for column in columns if column.kind == "date"}
         if not dates and not any(formula_of(column) for column in columns):
             return pairs
+        links = await self.links(session, table_id, columns)
         result = []
         for row, cells in pairs:
-            values = formulas.row_values(columns, cells, row)
+            values = formulas.row_values(columns, cells, row, links=links)
             shown = [ComputedCell(cell.column_id, formulas.cell_value(dates[cell.column_id], cell, row)) if cell.column_id in dates else cell
                      for cell in cells]
             result.append((row, shown + [ComputedCell(column_id, value) for column_id, value in values.items()]))
@@ -452,10 +453,11 @@ class Store:
             # Chi riceve una condivisione non modifica colonne: soltanto il filtro, con le colonne che vede.
             if column_id is not None and (not access.teacher or column_id not in {column.id for column in columns}):
                 raise InputError("columnId", "La colonna non appartiene alla tabella.", "NOT_FOUND")
-            tree = self.checked_formula(formula, column_id, access.visible(), expected)
+            tree = self.checked_formula(formula, column_id, await self.usable_columns(session, access), expected)
             rows, cells = await self.table_rows(session, table_id)
+            links = await self.links(session, table_id, columns, [tree])
         target = column_id or "anteprima"
-        values = {row.id: formulas.row_values(columns, cells.get(row.id, []), row, {target: tree}).get(target) for row in rows}
+        values = {row.id: formulas.row_values(columns, cells.get(row.id, []), row, {target: tree}, links).get(target) for row in rows}
         count = sum(1 for value in values.values() if value is True) if expected == formulas.BOOLEAN else None
         return [(row_id, values[row_id]) for row_id in ids if row_id in values], count
 
@@ -471,7 +473,63 @@ class Store:
         table_id = identifier(table_id, "tableId")
         async with self.sessions() as session:
             access = await self.table_access(session, table_id, "tableId")
+            await self.describe(session, table_id, access.visible())
             return access.visible(), access
+
+    async def linkable_columns(self, table_id: str) -> list[tuple[CourseTable, list[TableColumn]]]:
+        """Le altre prove del corso con le loro colonne, che le formule della prova possono usare; soltanto
+        per i docenti."""
+        table_id = identifier(table_id, "tableId")
+        async with self.sessions() as session:
+            table = await self.require(session, CourseTable, table_id, "tableId")
+            others = list(await session.scalars(select(CourseTable).where(CourseTable.course_id == table.course_id, CourseTable.id != table_id)
+                                                .order_by(CourseTable.name, CourseTable.id)))
+            columns = await self.course_columns(session, table_id)
+            await self.describe(session, table_id, columns)
+            return [(other, [column for column in columns if column.table_id == other.id]) for other in others]
+
+    @staticmethod
+    async def course_columns(session, table_id: str) -> list[TableColumn]:
+        """Colonne di tutte le prove del corso della tabella, per le formule che ne usano più di una."""
+        course = select(CourseTable.course_id).where(CourseTable.id == table_id).scalar_subquery()
+        return list(await session.scalars(select(TableColumn).join(CourseTable, CourseTable.id == TableColumn.table_id)
+                                          .where(CourseTable.course_id == course).order_by(TableColumn.table_id, TableColumn.position, TableColumn.id)))
+
+    async def usable_columns(self, session, access: TableAccess) -> list[TableColumn]:
+        """Colonne ammesse in una nuova formula: per i docenti anche quelle delle altre prove del corso,
+        per chi riceve una condivisione soltanto quelle che vede."""
+        return await self.course_columns(session, access.table.id) if access.teacher else access.visible()
+
+    async def links(self, session, table_id: str, columns: list[TableColumn], trees: list[dict] | None = None) -> formulas.Links | None:
+        """Dati delle altre prove che servono alle formule della tabella e a trees; None se non ne usano."""
+        own = {column.id for column in columns}
+        used = [formula for column in columns if (formula := formula_of(column))] + (trees or [])
+        if all(formulas.references(tree) <= own for tree in used):
+            return None
+        course_columns = await self.course_columns(session, table_id)
+        tables = {}
+        for other_id in formulas.linked_tables(columns, course_columns, trees or []):
+            rows, cells = await self.table_rows(session, other_id)
+            tables[other_id] = ([column for column in course_columns if column.table_id == other_id], [(row, cells.get(row.id, [])) for row in rows])
+        return formulas.Links(tables)
+
+    async def describe(self, session, table_id: str, columns: list[TableColumn]):
+        """Indica nelle colonne voto calcolate i modificatori e gli stati che la formula può riportare."""
+        computed = [column for column in columns if column.kind == "grade" and formula_of(column)]
+        if computed:
+            by_id = {column.id: column for column in await self.course_columns(session, table_id)}
+            for column in computed:
+                column.passed_scale = formulas.passed_scale(formula_of(column), by_id)
+
+    async def users_of(self, session, table_id: str, column_ids: set[str]) -> list[str]:
+        """Colonne calcolate di altre prove che usano direttamente le colonne, come «Prova › Colonna»."""
+        return [await self.full_name(session, column) for column in await self.course_columns(session, table_id)
+                if column.table_id != table_id and (formula := formula_of(column)) and formulas.references(formula) & column_ids]
+
+    @staticmethod
+    async def full_name(session, column: TableColumn) -> str:
+        table = await session.get(CourseTable, column.table_id)
+        return f"«{table.name} › {column.name}»"
 
     async def load_columns(self, session, table_id: str) -> list[TableColumn]:
         return list(await session.scalars(select(TableColumn).where(TableColumn.table_id == table_id).order_by(TableColumn.position, TableColumn.id)))
@@ -871,16 +929,18 @@ class Store:
         name = text(name, "name", 100)
         config = self.grade_scale(grade).to_json() if kind == "grade" else None
         if formula is not None and config and config.get("states"):
-            raise InputError("grade", "Una colonna calcolata non ha stati: il risultato è un numero o vuoto.")
+            raise InputError("grade", "Una colonna calcolata non ha stati propri: riporta quelli delle colonne che copia.")
         try:
             async with self.sessions.begin() as session:
                 await self.require(session, CourseTable, table_id, "tableId")
                 if formula is not None:
-                    tree = self.checked_formula(formula, None, await self.load_columns(session, table_id), formulas.COMPUTED_KINDS[kind])
+                    tree = self.checked_formula(formula, None, await self.course_columns(session, table_id), formulas.COMPUTED_KINDS[kind])
                     config = {**(config or {}), "formula": tree}
                 last = await session.scalar(select(func.max(TableColumn.position)).where(TableColumn.table_id == table_id))
                 column = TableColumn(id=new_id(), table_id=table_id, position=(last if last is not None else -1) + 1, kind=kind, name=name, config=config)
                 session.add(column)
+                await session.flush()
+                await self.describe(session, table_id, [column])
         except IntegrityError as error:
             if duplicate_key(error):
                 raise InputError("name", "Esiste già una colonna con questo nome.", "DUPLICATE_NAME") from None
@@ -909,7 +969,7 @@ class Store:
                         raise InputError("grade", "La scala si configura soltanto nelle colonne voto.")
                     scale = self.grade_scale(grade)
                     if scale.states and formula_of(column):
-                        raise InputError("grade", "Una colonna calcolata non ha stati: il risultato è un numero o vuoto.")
+                        raise InputError("grade", "Una colonna calcolata non ha stati propri: riporta quelli delle colonne che copia.")
                     cells = list(await session.scalars(select(Cell).where(Cell.column_id == column_id)))
                     invalid = [cell for cell in cells if cell.grade_base is not None and grade_violation(cell.grade_base, cell.grade_modifier, scale)]
                     if invalid:
@@ -921,8 +981,10 @@ class Store:
                 if formula is not None:
                     if not formula_of(column):
                         raise InputError("formula", "Una colonna diventa calcolata soltanto alla creazione.")
-                    tree = self.checked_formula(formula, column.id, await self.load_columns(session, column.table_id), formulas.COMPUTED_KINDS[column.kind])
+                    tree = self.checked_formula(formula, column.id, await self.course_columns(session, column.table_id), formulas.COMPUTED_KINDS[column.kind])
                     column.config = with_formula(column.config, tree)
+                await session.flush()
+                await self.describe(session, column.table_id, [column])
         except IntegrityError as error:
             if duplicate_key(error):
                 raise InputError("name", "Esiste già una colonna con questo nome.", "DUPLICATE_NAME") from None
@@ -973,12 +1035,13 @@ class Store:
         else:
             raise InputError("kind", "Il tipo di una colonna si cambia soltanto fra testo, codice, voto e numero, o fra testo, codice e data.")
         column.kind = kind
-        columns = await self.load_columns(session, column.table_id)
+        columns = await self.course_columns(session, column.table_id)
         for user in formulas.dependents(column.id, columns):
             try:
                 formulas.validate(formula_of(user), user.id, columns, formulas.COMPUTED_KINDS[user.kind])
             except FormulaError as error:
-                raise InputError("kind", f"La colonna calcolata «{user.name}» non accetterebbe più la colonna: {error}", "IN_USE") from None
+                name = f"«{user.name}»" if user.table_id == column.table_id else await self.full_name(session, user)
+                raise InputError("kind", f"La colonna calcolata {name} non accetterebbe più la colonna: {error}", "IN_USE") from None
         if losses and not confirm:
             raise InputError("kind", "La conversione non si può annullare: " + "; ".join(losses) + ".", "CONFIRMATION_REQUIRED")
 
@@ -990,14 +1053,15 @@ class Store:
         if formula:
             rows, cells = await self.table_rows(session, column.table_id)
             columns = await self.load_columns(session, column.table_id)
+            links = await self.links(session, column.table_id, columns)
             rounded = 0
             for row in rows:
-                value = formulas.row_values(columns, cells.get(row.id, []), row).get(column.id)
+                value = formulas.row_values(columns, cells.get(row.id, []), row, links=links).get(column.id)
                 if value is None:
                     continue
-                decimal = formulas.to_decimal(value, GRADE_DECIMALS)
-                rounded += Fraction(decimal) != value
-                session.add(Cell(row_id=row.id, column_id=column.id, text_value=formulas.plain(decimal)))
+                if isinstance(value, Fraction):
+                    rounded += Fraction(formulas.to_decimal(value, GRADE_DECIMALS)) != value
+                session.add(Cell(row_id=row.id, column_id=column.id, text_value=formulas.to_text(value)))
             losses.append("la formula si elimina e restano i valori calcolati ora")
             if rounded:
                 losses.append(f"{rounded} valori sono arrotondati a {GRADE_DECIMALS} decimali")
@@ -1030,8 +1094,9 @@ class Store:
             return []
         rows, cells = await self.table_rows(session, column.table_id)
         columns = await self.load_columns(session, column.table_id)
+        links = await self.links(session, column.table_id, columns)
         for row in rows:
-            value = formulas.row_values(columns, cells.get(row.id, []), row).get(column.id)
+            value = formulas.row_values(columns, cells.get(row.id, []), row, links=links).get(column.id)
             if value is not None:
                 session.add(Cell(row_id=row.id, column_id=column.id, text_value=value[:TEXT_MAX]))
         column.config = None
@@ -1104,9 +1169,10 @@ class Store:
             column = await self.require(session, TableColumn, column_id, "columnId")
             if column.kind in BUILTIN_KINDS:
                 raise InputError("columnId", "Le colonne anagrafiche non possono essere eliminate; è possibile nasconderle.")
-            users = formulas.dependents(column.id, await self.load_columns(session, column.table_id))
+            users = [f"«{item.name}»" for item in formulas.dependents(column.id, await self.load_columns(session, column.table_id))]
+            users += await self.users_of(session, column.table_id, {column.id})
             if users:
-                names = ", ".join(f"«{item.name}»" for item in users)
+                names = ", ".join(users)
                 raise InputError("columnId", f"La colonna è usata dalle colonne calcolate {names}: modificarne prima la formula.", "IN_USE")
             # Righe già in memoria: lo storico vi trova la tabella di ogni cella senza altre letture.
             rows = list(await session.scalars(select(StudentRow).where(StudentRow.table_id == column.table_id)))
@@ -1124,6 +1190,9 @@ class Store:
             await session.execute(select(CourseTable.id).where(CourseTable.id == table_id).with_for_update())
             if await session.scalar(select(func.count()).select_from(Exam).where(Exam.table_id == table_id)):
                 raise InputError("id", "La prova ha dei compiti: eliminarli prima di eliminare la prova.", "TABLE_HAS_EXAMS")
+            users = await self.users_of(session, table_id, {column.id for column in await self.load_columns(session, table_id)})
+            if users:
+                raise InputError("id", f"La prova è usata dalle colonne calcolate {', '.join(users)}: modificarne prima la formula.", "IN_USE")
             await self.delete_table_records(session, table)
         return table
 
@@ -1289,25 +1358,28 @@ class Store:
 
     async def all_views(self, session, table_id: str, access: TableAccess, saved: list[TableView]) -> list[View]:
         columns = access.visible()
-        return await self.with_matches(session, table_id, access.columns, [self.effective_view(columns, view) for view in (None, *saved)])
+        usable = await self.usable_columns(session, access) if any(view.row_filter for view in saved) else columns
+        return await self.with_matches(session, table_id, access.columns, [self.effective_view(columns, view, usable) for view in (None, *saved)])
 
     async def filter_rows(self, table_id: str, row_filter: dict) -> list[str]:
         """Righe che soddisfano un filtro non salvato; il filtro usa soltanto le colonne che l'utente vede."""
         table_id = identifier(table_id, "tableId")
         async with self.sessions() as session:
             access = await self.table_access(session, table_id, "tableId")
-            tree = self.checked_formula(row_filter, None, access.visible(), formulas.BOOLEAN)
+            tree = self.checked_formula(row_filter, None, await self.usable_columns(session, access), formulas.BOOLEAN)
             rows, cells = await self.table_rows(session, table_id)
-            return [row.id for row in rows if formulas.matches(tree, access.columns, cells.get(row.id, []), row)]
+            links = await self.links(session, table_id, access.columns, [tree])
+            return [row.id for row in rows if formulas.matches(tree, access.columns, cells.get(row.id, []), row, links)]
 
     async def with_matches(self, session, table_id: str, columns: list[TableColumn], views: list[View]) -> list[View]:
         """Calcola sul server le righe che soddisfano il filtro di ogni vista. columns sono tutte le
         colonne della tabella, anche quelle che l'utente non vede, per le colonne calcolate."""
         if any(view.row_filter for view in views):
             rows, cells = await self.table_rows(session, table_id)
+            links = await self.links(session, table_id, columns, [view.row_filter for view in views if view.row_filter])
             for view in views:
                 if view.row_filter:
-                    view.matching_rows = [row.id for row in rows if formulas.matches(view.row_filter, columns, cells.get(row.id, []), row)]
+                    view.matching_rows = [row.id for row in rows if formulas.matches(view.row_filter, columns, cells.get(row.id, []), row, links)]
         return views
 
     @staticmethod
@@ -1315,8 +1387,9 @@ class Store:
         return list(await session.scalars(select(TableView).where(TableView.table_id == table_id).order_by(TableView.name, TableView.id)))
 
     @staticmethod
-    def effective_view(columns: list[TableColumn], saved: TableView | None) -> View:
-        """Unisce la vista salvata con le colonne attuali: le nuove colonne vanno in fondo."""
+    def effective_view(columns: list[TableColumn], saved: TableView | None, usable: list[TableColumn] | None = None) -> View:
+        """Unisce la vista salvata con le colonne attuali: le nuove colonne vanno in fondo. usable sono le
+        colonne che il filtro può usare, anche di altre prove."""
         ids = [column.id for column in columns]
         known = set(ids)
         order = [column_id for column_id in (saved.column_order if saved else []) if column_id in known]
@@ -1332,7 +1405,7 @@ class Store:
         if saved and saved.row_filter:
             # Un filtro che non vale più, per esempio perché usa una colonna eliminata, si ignora.
             try:
-                row_filter = formulas.validate(saved.row_filter, None, columns, formulas.BOOLEAN)
+                row_filter = formulas.validate(saved.row_filter, None, usable or columns, formulas.BOOLEAN)
             except FormulaError:
                 row_filter = None
         return View(saved.id if saved else None, saved.name if saved else "", order, hidden, sort, uncolored, row_filter)
@@ -1366,9 +1439,10 @@ class Store:
                         raise InputError("viewId", "Vista non trovata.", "NOT_FOUND")
                 view.name, view.column_order, view.hidden_columns, view.row_sort = name, column_order, sorted(set(hidden_columns)), row_sort
                 view.uncolored_columns = sorted(set(uncolored_columns))
-                view.row_filter = None if row_filter is None else self.checked_formula(row_filter, None, columns, formulas.BOOLEAN)
+                usable = columns if row_filter is None else await self.course_columns(session, table_id)
+                view.row_filter = None if row_filter is None else self.checked_formula(row_filter, None, usable, formulas.BOOLEAN)
                 await session.flush()
-                [result] = await self.with_matches(session, table_id, columns, [self.effective_view(columns, view)])
+                [result] = await self.with_matches(session, table_id, columns, [self.effective_view(columns, view, usable)])
                 return result
         except IntegrityError as error:
             if duplicate_key(error):

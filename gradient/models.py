@@ -1,5 +1,6 @@
 from datetime import date as DateValue, datetime
 from decimal import Decimal
+from typing import ClassVar
 from uuid import uuid4
 
 from sqlalchemy import JSON, BigInteger, Boolean, CheckConstraint, Date, DateTime, Float, ForeignKey, Integer, LargeBinary, MetaData, Numeric, String, Text, UniqueConstraint
@@ -148,6 +149,8 @@ class TableColumn(Base):
     kind: Mapped[str] = mapped_column(String(16))
     name: Mapped[str] = mapped_column(String(100))
     config: Mapped[dict | None] = mapped_column(JSON)
+    # Non memorizzato: modificatori e stati dei voti che la formula riporta interi (Store.describe).
+    passed_scale: ClassVar[tuple[list, list]] = ([], [])
 
 
 class Cell(Base):

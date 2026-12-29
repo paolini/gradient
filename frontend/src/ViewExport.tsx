@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import type { StudentRow, TableColumn } from './api';
-import { DEFAULT_CSV_OPTIONS, csvContent, isNumberKind } from './columns';
+import { DEFAULT_CSV_OPTIONS, csvContent, hasModifiers, isNumberKind } from './columns';
 import type { CsvOptions } from './columns';
 import { Required, downloadFile, message, saveBlob } from './common';
 import Dialog from './Dialog';
@@ -51,7 +51,7 @@ function savedCsvOptions(): CsvOptions {
 export function CsvDialog({ fileName, columns, rows, selected, onClose }: ExportedView) {
   const [options, setOptions] = useState(savedCsvOptions);
   const choice = useRowChoice(rows, selected);
-  const modifiers = columns.some(column => column.kind === 'GRADE' && !column.computed && (column.grade?.modifiers.length ?? 0) > 0);
+  const modifiers = columns.some(hasModifiers);
   const set = (change: Partial<CsvOptions>) => setOptions(current => ({ ...current, ...change }));
   function submit(event: FormEvent) {
     event.preventDefault();
