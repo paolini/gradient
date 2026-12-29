@@ -199,7 +199,6 @@ class PortalTable:
 @dataclass
 class PortalCourse:
     course: Course
-    teachers: list[str]
     tables: list[PortalTable]
 
 
@@ -584,7 +583,9 @@ class Store:
             raise InputError("columnId", "La colonna è condivisa soltanto in lettura.", "READ_ONLY")
         return column
 
-    async def create_course(self, name: str, academic_year: str, degree_program: str | None = None):
+    @staticmethod
+    def course_values(name: str, academic_year: str, degree_program: str | None, teacher_names: str | None) -> dict:
+        """Proprietà del corso controllate, con i testi facoltativi vuoti come mancanti."""
         name = text(name, "name")
         year = academic_year.strip()
         match = re.fullmatch(r"([0-9]{4})/([0-9]{2}|[0-9]{4})", year)
@@ -593,16 +594,29 @@ class Store:
         start = int(match[1])
         if start < 1000 or start >= 9999 or match[2] not in (str(start + 1), str(start + 1)[-2:]):
             raise InputError("academicYear", "L'anno accademico deve comprendere due anni consecutivi.")
+        return {"name": name, "academic_year": f"{start}/{start + 1}",
+                "degree_program": text(degree_program or "", "degreeProgram", required=False) or None,
+                "teacher_names": text(teacher_names or "", "teacherNames", 500, required=False) or None}
+
+    async def create_course(self, name: str, academic_year: str, degree_program: str | None = None, teacher_names: str | None = None):
+        values = self.course_values(name, academic_year, degree_program, teacher_names)
         self.require_user()
-        course = Course(
-            id=new_id(), name=name, academic_year=f"{start}/{start + 1}",
-            degree_program=text(degree_program or "", "degreeProgram", required=False) or None,
-        )
+        course = Course(id=new_id(), **values)
         async with self.sessions.begin() as session:
             session.add(course)
             await session.flush()
             # Chi crea il corso ne è il primo docente.
             session.add(CourseTeacher(course_id=course.id, user_id=self.user_id, created_at=now()))
+        return course
+
+    async def update_course(self, course_id: str, name: str, academic_year: str, degree_program: str | None, teacher_names: str | None) -> Course:
+        """Sostituisce tutte le proprietà del corso."""
+        course_id = identifier(course_id, "id")
+        values = self.course_values(name, academic_year, degree_program, teacher_names)
+        async with self.sessions.begin() as session:
+            course = await self.require(session, Course, course_id, "id")
+            for key, value in values.items():
+                setattr(course, key, value)
         return course
 
     async def course_notes(self, course_id: str) -> str:
@@ -2610,13 +2624,10 @@ class Store:
         reason = ("La prova non ha una data" if date is None else f"La prova è in data {format_date(date)}")
         raise InputError("confirm", f"{reason}: potrebbe non essere ancora conclusa. Pubblicare lo stesso?", "CONFIRMATION_REQUIRED")
 
-    async def set_course_publication(self, course_id: str, published: bool | None, teachers: bool | None) -> Course:
+    async def set_course_publication(self, course_id: str, published: bool) -> Course:
         async with self.sessions.begin() as session:
             course = await self.require(session, Course, identifier(course_id, "courseId"), "courseId")
-            if published is not None:
-                course.published = published
-            if teachers is not None:
-                course.teachers_published = teachers
+            course.published = published
         return course
 
     async def set_table_publication(self, table_id: str, published: bool | None, location: bool | None) -> CourseTable:
@@ -2651,12 +2662,6 @@ class Store:
             course = await session.get(Course, course_id)
             if course is None or not course.published:
                 return None
-            teachers = []
-            if course.teachers_published:
-                names = await session.scalars(select(User.name).join(CourseTeacher, CourseTeacher.user_id == User.id)
-                                              .where(CourseTeacher.course_id == course.id).order_by(CourseTeacher.created_at, User.name, User.id))
-                # Senza un nome dal provider, User.name è l'email, che non si pubblica.
-                teachers = [name for name in names if "@" not in name]
             exams: dict[str, list[PortalExam]] = {}
             for exam, exercises in await session.execute(
                     select(Exam, select(func.count()).where(ExamExercise.exam_id == Exam.id).correlate(Exam).scalar_subquery())
@@ -2667,7 +2672,7 @@ class Store:
                     exams.setdefault(exam.table_id, []).append(item)
             tables = await session.scalars(select(CourseTable).where(CourseTable.course_id == course.id, CourseTable.published.is_(True))
                                            .order_by(*BY_DATE))
-            return PortalCourse(course, teachers, [
+            return PortalCourse(course, [
                 PortalTable(table.name, table.date, table.location if table.location_published else None, exams.get(table.id, [])) for table in tables])
 
     async def portal_exam_page(self, exam_id: str) -> tuple[PortalCourse, PortalTable, PortalExam] | None:

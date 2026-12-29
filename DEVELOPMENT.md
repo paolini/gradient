@@ -146,6 +146,7 @@ Gli errori operativi riconosciuti sono intercettati e producono un solo messaggi
   ```
 
 - `0031`: portale pubblico, sei flag spenti in partenza: `courses.published` e `teachers_published`, `course_tables.published` e `location_published`, `exams.text_published` e `solutions_published`. Solo aggiunte, nessuna conversione.
+- `0032`: `courses.teacher_names`, testo mostrato nel portale al posto dei nomi degli utenti, sostituisce `teachers_published`, che viene eliminata; dove era attiva, i nomi degli utenti diventano il testo iniziale. Il downgrade riattiva l'opzione dove il testo c'è, ma perde il testo.
 
 `gradient/portal.py` genera le pagine del portale con `Store.portal_courses`, `portal_course` e `portal_exam`, le sole letture senza utente oltre a `public_answers`: applicano i flag di corso, prova e compito, e ciò che non è pubblicato risponde 404. I PDF si compilano uno alla volta e restano in memoria (gli ultimi 32, per impronta del contenuto), perché chiunque può richiederli. Si pubblica con `setCoursePublication`, `setTablePublication` e `setExamPublication`; quest'ultima e `setExamAnswersLink` rispondono `CONFIRMATION_REQUIRED` finché manca `confirm`, se la data della prova non è precedente a oggi (in UTC).
 

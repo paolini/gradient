@@ -36,7 +36,7 @@ def test_graphql_database_errors(operation, error, code, expected_message, caplo
         async def courses(self):
             raise error
 
-        async def create_course(self, name, academic_year, degree_program=None):
+        async def create_course(self, name, academic_year, degree_program=None, teacher_names=None):
             raise error
 
     result = asyncio.run(schema.execute(operation, context_value={"store": UnavailableStore()}))

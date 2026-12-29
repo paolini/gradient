@@ -60,20 +60,25 @@ function defaultYear() {
   return `${year}/${year + 1}`;
 }
 
-function CourseForm({ onCreated }: { onCreated: (course: Course) => void }) {
-  const [name, setName] = useState('');
-  const [degreeProgram, setDegreeProgram] = useState('');
-  const [year, setYear] = useState(defaultYear);
+/** Proprietà del corso, per crearlo o modificarlo. */
+function CourseForm({ course, onSaved }: { course?: Course; onSaved: (course: Course) => void }) {
+  const [name, setName] = useState(course?.name ?? '');
+  const [degreeProgram, setDegreeProgram] = useState(course?.degreeProgram ?? '');
+  const [teacherNames, setTeacherNames] = useState(course?.teacherNames ?? '');
+  const [year, setYear] = useState(course?.academicYear ?? defaultYear());
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   async function submit(event: FormEvent) {
     event.preventDefault();
     setPending(true); setError('');
     try {
-      const data = await graphql<{ createCourse: MutationResult<{ course: Course | null }> }>(operations.createCourse, { input: { name, academicYear: year, degreeProgram: degreeProgram || null } });
-      const result = requireSuccess(data.createCourse);
+      type Result = MutationResult<{ course: Course | null }>;
+      const values = { name, academicYear: year, degreeProgram: degreeProgram || null, teacherNames: teacherNames || null };
+      const result = requireSuccess(course
+        ? (await graphql<{ updateCourse: Result }>(operations.updateCourse, { input: { id: course.id, ...values } })).updateCourse
+        : (await graphql<{ createCourse: Result }>(operations.createCourse, { input: values })).createCourse);
       if (!result.course) throw new Error('Corso non restituito dal server.');
-      onCreated(result.course);
+      onSaved(result.course);
     } catch (failure) { setError(message(failure, 'Salvataggio non riuscito.')); }
     finally { setPending(false); }
   }
@@ -83,7 +88,8 @@ function CourseForm({ onCreated }: { onCreated: (course: Course) => void }) {
       <label><span>Nome del corso<Required /></span><input value={name} onChange={event => setName(event.target.value)} maxLength={200} required autoFocus /></label>
       <label>Corso di laurea<input value={degreeProgram} onChange={event => setDegreeProgram(event.target.value)} maxLength={200} /></label>
       <label><span>Anno accademico<Required /> <small>(nella forma 2026/2027)</small></span><input value={year} onChange={event => setYear(event.target.value)} required /></label>
-      <div className="dialog-actions"><button>Crea corso</button></div>
+      <label><span>Docenti <small>(per la pagina pubblica del corso; non dà accesso a Gradient)</small></span><input value={teacherNames} onChange={event => setTeacherNames(event.target.value)} maxLength={500} /></label>
+      <div className="dialog-actions"><button>{course ? 'Salva' : 'Crea corso'}</button></div>
     </fieldset>
   </form>;
 }
@@ -121,14 +127,14 @@ function HomePage() {
     </section>
     <PublishedCourses />
     {creating && <Dialog title="Nuovo corso" onClose={() => setCreating(false)}>
-      <CourseForm onCreated={course => { window.location.hash = courseHref(course.id); }} />
+      <CourseForm onSaved={course => { window.location.hash = courseHref(course.id); }} />
     </Dialog>}
   </>;
 }
 
 function CoursePage({ courseId }: { courseId: string }) {
   const [revision, setRevision] = useState(0);
-  const [dialog, setDialog] = useState<'' | 'table' | 'csv' | 'exam'>('');
+  const [dialog, setDialog] = useState<'' | 'course' | 'table' | 'csv' | 'exam'>('');
   // Prova in cui si crea il nuovo compito.
   const [examTable, setExamTable] = useState<CourseTable | null>(null);
   const [busy, setBusy] = useState(false);
@@ -144,7 +150,8 @@ function CoursePage({ courseId }: { courseId: string }) {
   if (!course) return <NotFound text="Corso non trovato." />;
   return <>
     <div className="page-heading"><div />
-      <div className="actions"><button type="button" className="secondary" onClick={() => setDialog('csv')}>Importa da CSV</button>
+      <div className="actions"><button type="button" className="secondary" onClick={() => setDialog('course')}>Modifica corso</button>
+        <button type="button" className="secondary" onClick={() => setDialog('csv')}>Importa da CSV</button>
         <button type="button" onClick={() => setDialog('table')}>+ Nuova prova</button></div></div>
     <section>
       <h2>Prove</h2>
@@ -172,6 +179,9 @@ function CoursePage({ courseId }: { courseId: string }) {
     <CoursePublication key={revision} course={course} />
     <NotesSection courseId={courseId} />
     <TeachersSection course={course} />
+    {dialog === 'course' && <Dialog title="Modifica corso" onClose={() => setDialog('')}>
+      <CourseForm course={course} onSaved={() => { setDialog(''); setRevision(value => value + 1); }} />
+    </Dialog>}
     {dialog === 'table' && <Dialog title="Nuova prova" onClose={() => setDialog('')}>
       <TableForm courseId={courseId} onSaved={table => { window.location.hash = tableHref(courseId, table.id); }} />
     </Dialog>}

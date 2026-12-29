@@ -126,12 +126,14 @@ type Course {
   degreeProgram: String
 
   """
-  Nome e anno accademico nel portale pubblico; senza, non si vede nulla del corso.
+  Docenti dell'insegnamento, testo libero indipendente dagli utenti che gestiscono il corso, mostrato nel portale pubblico; assente per chi vede soltanto una prova condivisa.
+  """
+  teacherNames: String
+
+  """
+  Nome, corso di laurea, anno accademico e docenti nel portale pubblico; senza, non si vede nulla del corso.
   """
   published: Boolean!
-
-  """Nomi dei docenti nel portale pubblico."""
-  teachersPublished: Boolean!
 }
 
 """
@@ -203,6 +205,7 @@ input CreateCourseInput {
   name: String!
   academicYear: String!
   degreeProgram: String = null
+  teacherNames: String = null
 }
 
 input CreateExamInput {
@@ -915,6 +918,11 @@ type Mutation {
   createCourse(input: CreateCourseInput!): CourseResult!
 
   """
+  Modifica nome, anno accademico, corso di laurea ed elenco dei docenti; non cambia chi gestisce il corso.
+  """
+  updateCourse(input: UpdateCourseInput!): CourseResult!
+
+  """
   Crea un invito monouso, valido 7 giorni, a diventare docente del corso; il segreto è restituito una sola volta.
   """
   createCourseInvitation(courseId: ID!): CreatedCourseInvitation!
@@ -1040,7 +1048,7 @@ type Mutation {
   """
   Che cosa del corso compare nel portale pubblico; assente per lasciarlo invariato.
   """
-  setCoursePublication(courseId: ID!, published: Boolean = null, teachers: Boolean = null): CourseResult!
+  setCoursePublication(courseId: ID!, published: Boolean!): CourseResult!
 
   """
   Che cosa della prova compare nel portale pubblico; assente per lasciarlo invariato.
@@ -1158,7 +1166,7 @@ type PublicCourse {
   name: String!
   academicYear: String!
   degreeProgram: String
-  teachers: [String!]!
+  teacherNames: String
   tables: [PublicTable!]!
 }
 
@@ -1885,6 +1893,19 @@ input UpdateColumnInput {
   Conferma un cambio di tipo che non si può annullare (valori cancellati o riscritti, formula o scala perse): senza conferma la mutation fallisce con il codice CONFIRMATION_REQUIRED e il messaggio spiega che cosa si perde.
   """
   confirm: Boolean! = false
+}
+
+"""Proprietà del corso; il salvataggio le sostituisce tutte."""
+input UpdateCourseInput {
+  id: ID!
+  name: String!
+  academicYear: String!
+
+  """Assente o vuoto per nessun corso di laurea."""
+  degreeProgram: String = null
+
+  """Assente o vuoto per nessun elenco di docenti."""
+  teacherNames: String = null
 }
 
 input UpdateExamExerciseInput {

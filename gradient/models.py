@@ -28,11 +28,12 @@ class Course(Base):
     name: Mapped[str] = mapped_column(String(200))
     academic_year: Mapped[str] = mapped_column(String(9))
     degree_program: Mapped[str | None] = mapped_column(String(200))
+    # Docenti dell'insegnamento come testo libero, indipendente dagli utenti in course_teachers.
+    teacher_names: Mapped[str | None] = mapped_column(String(500))
     # Testo libero visibile soltanto ai docenti del corso (per ora, per esempio, le email dei tutor).
     notes: Mapped[str | None] = mapped_column(Text)
-    # Portale pubblico: nome e anno del corso; nomi dei docenti. Senza published non si vede nulla del corso.
+    # Portale pubblico: nome e anno del corso, con teacher_names. Senza published non si vede nulla del corso.
     published: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
-    teachers_published: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
 
 
 class CourseTeacher(Base):

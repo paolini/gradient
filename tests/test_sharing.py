@@ -41,6 +41,7 @@ def test_shared_table_shows_and_writes_only_granted_columns(users):
     client, owner, other = users
     client.cookies.set(COOKIE, owner)
     course_id = create_course(client)
+    gql(client, 'mutation($c: ID!) { updateCourse(input: {id: $c, name: "Analisi", academicYear: "2026/27", teacherNames: "Ada Rossi"}) { errors { code } } }', c=course_id)
     table_id = create_table(client, course_id, [("001", "Rossi"), ("002", "Bianchi")])
     columns = {column["kind"]: column["id"] for column in gql(client, COLUMNS, t=table_id)["tableColumns"]}
     exercise = add_column(client, table_id, "NUMBER", "Es1")
@@ -70,7 +71,8 @@ def test_shared_table_shows_and_writes_only_granted_columns(users):
     assert gql(client, ACCEPT, t=token)["acceptShareInvitation"]["errors"] == [{"code": "NOT_FOUND"}]
     assert [item["table"]["id"] for item in gql(client, "{ sharedTables { table { id } course { id } } }")["sharedTables"]] == [table_id]
 
-    # Del corso non si vede nient'altro.
+    # Del corso non si vede nient'altro, nemmeno l'elenco dei docenti.
+    assert gql(client, "{ sharedTables { course { teacherNames } } }")["sharedTables"] == [{"course": {"teacherNames": None}}]
     assert gql(client, "{ courses { id } }")["courses"] == []
     assert call_errors(client, "query($c: ID!) { courseTables(courseId: $c) { id } }", c=course_id) == ["NOT_FOUND"]
     assert call_errors(client, "query($t: ID!) { tableShares(tableId: $t) { id } }", t=table_id) == ["NOT_FOUND"]

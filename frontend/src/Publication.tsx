@@ -41,16 +41,15 @@ function Choice({ checked, disabled = false, onChange, children }: { checked: bo
 /** Che cosa del corso compare nel portale pubblico. */
 export function CoursePublication({ course: initial }: { course: Course }) {
   const [course, setCourse] = useState(initial);
-  const save = async (values: { published?: boolean; teachers?: boolean }) => {
-    const data = await graphql<{ setCoursePublication: MutationResult<{ course: Course | null }> }>(operations.setCoursePublication, { courseId: course.id, ...values });
+  const save = async (published: boolean) => {
+    const data = await graphql<{ setCoursePublication: MutationResult<{ course: Course | null }> }>(operations.setCoursePublication, { courseId: course.id, published });
     const saved = requireSuccess(data.setCoursePublication).course;
     if (saved) setCourse(saved);
   };
   return <section className="course-section">
     <h2>Portale pubblico</h2>
-    <p className="hint">Il portale si vede senza login. Prove e compiti si pubblicano dalle loro pagine e compaiono soltanto se il corso è pubblicato.</p>
-    <Choice checked={course.published} onChange={published => save({ published })}>Pubblica nome, corso di laurea e anno</Choice>
-    <Choice checked={course.teachersPublished} onChange={teachers => save({ teachers })}>Pubblica i nomi dei docenti</Choice>
+    <p className="hint">Il portale si vede senza login. Prove e compiti si pubblicano dalle loro pagine e compaiono soltanto se il corso è pubblicato. L'elenco dei docenti si scrive in «Modifica corso».</p>
+    <Choice checked={course.published} onChange={save}>Pubblica nome, corso di laurea, anno e docenti</Choice>
     {course.published && <p><a href={portalHref(course.id)} target="_blank" rel="noreferrer">Vedi la pagina pubblica ›</a></p>}
   </section>;
 }

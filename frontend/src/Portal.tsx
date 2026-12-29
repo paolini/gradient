@@ -99,8 +99,8 @@ function CoursePage({ courseId, signedIn }: { courseId: string; signedIn: boolea
   if (!data) return <p role="status">Caricamento…</p>;
   if (!course) return <div className="empty-state"><p>Il corso non esiste oppure i docenti non l'hanno pubblicato.</p><a href="/corsi">{TITLE}</a></div>;
   return <>
-    {(course.teachers.length > 0 || own.has(course.id)) && <div className="portal-heading">
-      <p>{course.teachers.length > 0 && `Docenti: ${course.teachers.join(', ')}`}</p>{own.has(course.id) && <ManageLink name={course.name} hash={courseHref(course.id)} />}</div>}
+    {(course.teacherNames || own.has(course.id)) && <div className="portal-heading">
+      <p>{course.teacherNames && `Docenti: ${course.teacherNames}`}</p>{own.has(course.id) && <ManageLink name={course.name} hash={courseHref(course.id)} />}</div>}
     {!course.tables.length && <p>Nessuna prova pubblicata.</p>}
     {course.tables.map((table, index) => {
       const details = [table.date && formatDate(table.date), table.location].filter(Boolean).join(' · ');

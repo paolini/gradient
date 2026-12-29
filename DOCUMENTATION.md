@@ -126,7 +126,7 @@ Decisa e implementata il 18 dicembre 2026. La barra in alto contiene le breadcru
 ## Entità e organizzazione dei dati
 
 - **Utente**: persona che accede all'applicazione.
-- **Corso**: una specifica edizione dell'insegnamento, per esempio Analisi 1 nell'anno accademico 2026/27; raccoglie studenti, tabelle e prove. Comprende il corso di laurea come campo testuale facoltativo e note libere riservate ai docenti.
+- **Corso**: una specifica edizione dell'insegnamento, per esempio Analisi 1 nell'anno accademico 2026/27; raccoglie studenti, tabelle e prove. Comprende come campi testuali facoltativi il corso di laurea e l'elenco dei docenti dell'insegnamento, che serve alla pagina pubblica e non dà accesso al corso, e note libere riservate a chi lo gestisce. Le proprietà si cambiano con «Modifica corso» (29 dicembre 2026).
 - **Docente del corso**: collega un utente a un corso; un solo ruolo, con gli stessi permessi per tutti i docenti (vedi «Docenti del corso»).
 - **Studente**: persona valutata, identificata dalla matricola; non richiede un account utente. Il collegamento a un account è discusso in «Prove e portale pubblico».
 - **Tabella**: appartiene a un corso e contiene colonne configurabili; ogni riga rappresenta uno studente del corso. Tabelle diverse possono includere sottoinsiemi diversi di studenti. I collegamenti tra tabelle usano l'identità dello studente, non la posizione della riga.
@@ -171,7 +171,7 @@ Il portale elenca senza login i corsi pubblicati. Ogni voce è spenta finché un
 
 | Livello | Voci |
 |---|---|
-| Corso | nome, corso di laurea e anno accademico; docenti (soltanto i nomi, senza email) |
+| Corso | nome, corso di laurea, anno accademico e docenti, in un'unica voce |
 | Prova | nome e data; luogo; risultati personali, con login (non ancora implementati) |
 | Compito | testo; soluzioni; risposte giuste per codice |
 
@@ -183,7 +183,7 @@ Il portale elenca senza login i corsi pubblicati. Ogni voce è spenta finché un
 - i dati del portale vengono dal contratto GraphQL, sotto l'unico campo `public`, il solo disponibile senza accesso;
 - testo e soluzioni si leggono nel browser (27 dicembre 2026), nelle pagine `/compiti/{id}/testo` e `/compiti/{id}/soluzioni`, con un pulsante per scaricare il PDF, che resta la versione di riferimento. La pagina ha gli stessi esercizi, con varianti e risposte nello stesso ordine; i testi che la conversione non rende per intero (disegni, colori, alcuni simboli) vi compaiono come immagini, e se la conversione non riesce resta il PDF;
 - i PDF sono gli stessi che scarica il docente, con tutte le varianti e sempre aggiornati alla revisione in uso; le risposte per codice compaiono quando il link `/r/{codice}` è attivo;
-- di un docente senza nome nel provider, per il quale Gradient conosce soltanto l'email, non si mostra nulla;
+- i docenti mostrati sono un testo libero delle proprietà del corso (29 dicembre 2026, migrazione `0032`), indipendente dagli utenti che lo gestiscono; se è vuoto non si mostra nulla. Non c'è una voce a parte per pubblicarlo;
 - ai motori di ricerca si chiede di non indicizzare le pagine;
 - i risultati personali appartengono alla prova, quindi possono comprendere colonne scelte della tabella, come il voto finale, e valgono anche per gli orali. Hanno controlli di accesso propri, distinti da «docente del corso» e dalle condivisioni;
 - i link `/r/{codice}` esistenti restano validi come scorciatoia a un compito;

@@ -1,10 +1,10 @@
-export type Course = { id: string; name: string; academicYear: string; degreeProgram: string | null; published: boolean; teachersPublished: boolean };
+export type Course = { id: string; name: string; academicYear: string; degreeProgram: string | null; teacherNames: string | null; published: boolean };
 /** Portale pubblico: ciò che si vede anche senza accesso. */
 export type PublicCourseSummary = { id: string; name: string; academicYear: string; degreeProgram: string | null };
 export type PublicExam = { id: string; title: string; textUrl: string | null; solutionsUrl: string | null; answersUrl: string | null };
 export type PublicTable = { name: string; date: string | null; location: string | null; exams: PublicExam[] };
 export type PublicExamPage = { course: PublicCourseSummary; tableName: string; date: string | null; exam: PublicExam };
-export type PublicCourse = PublicCourseSummary & { teachers: string[]; tables: PublicTable[] };
+export type PublicCourse = PublicCourseSummary & { teacherNames: string | null; tables: PublicTable[] };
 export type CourseTeacher = { userId: string; name: string; email: string; providers: string[]; me: boolean; since: string };
 export type CourseInvitation = { id: string; createdAt: string; expiresAt: string; createdBy: string | null };
 export type CourseTable = { id: string; courseId: string; name: string; date: string | null; location: string | null; published: boolean; locationPublished: boolean };
@@ -116,7 +116,7 @@ async function request<T>(query: string, variables: Record<string, unknown>): Pr
 const ROW = 'id tableId matricola firstName lastName email dsa dis cells { columnId display flag gradeBase gradeModifier text }';
 const COLUMN = 'id tableId kind name grade { maximum allowAboveMaximum allowNegative passThreshold modifiers states { word abbreviation } } formula { root nodes { column number boolean text function args } } computed access';
 const SHARE = 'id tableId name readColumns writeColumns members { userId name email since } invitations { id createdAt expiresAt createdBy }';
-const SHARED_TABLE = 'table { id courseId name date location published locationPublished } course { id name academicYear degreeProgram published teachersPublished }';
+const SHARED_TABLE = 'table { id courseId name date location published locationPublished } course { id name academicYear degreeProgram teacherNames published }';
 const VIEW = 'id name columnOrder hiddenColumns uncoloredColumns rowSort { columnId descending } filter { root nodes { column number boolean text function args } } matchingRows';
 const API_TOKEN = 'id name readOnly createdAt expiresAt lastUsedAt';
 const SCAN = 'id examId filename status tableId pagesTotal pagesDone error createdAt sheetCount reviewCount errorCount';
@@ -128,18 +128,19 @@ const EXAM = 'id courseId title pointsCorrect pointsWrong pointsBlank header dat
 export const operations = {
   publicCourses: 'query PublicCourses { public { courses { id name academicYear degreeProgram } } }',
   publicExam: 'query PublicExam($id: ID!) { public { exam(id: $id) { course { id name academicYear degreeProgram } tableName date exam { id title textUrl solutionsUrl answersUrl } } } }',
-  publicCourse: 'query PublicCourse($id: ID!) { public { course(id: $id) { id name academicYear degreeProgram teachers tables { name date location exams { id title textUrl solutionsUrl answersUrl } } } } }',
-  courses: 'query Courses { courses { id name academicYear degreeProgram published teachersPublished } }',
+  publicCourse: 'query PublicCourse($id: ID!) { public { course(id: $id) { id name academicYear degreeProgram teacherNames tables { name date location exams { id title textUrl solutionsUrl answersUrl } } } } }',
+  courses: 'query Courses { courses { id name academicYear degreeProgram teacherNames published } }',
   tables: 'query Tables($courseId: ID!) { courseTables(courseId: $courseId) { id courseId name date location published locationPublished } }',
   tableLive: `query TableLive($tableId: ID!) { tableColumns(tableId: $tableId) { ${COLUMN} } studentRows(tableId: $tableId) { ${ROW} } tableViews(tableId: $tableId) { ${VIEW} } }`,
   tableData: `query TableData($tableId: ID!) { tableColumns(tableId: $tableId) { ${COLUMN} } studentRows(tableId: $tableId) { ${ROW} } tableViews(tableId: $tableId) { ${VIEW} } }`,
-  createCourse: 'mutation CreateCourse($input: CreateCourseInput!) { createCourse(input: $input) { course { id name academicYear degreeProgram published teachersPublished } errors { field code message } } }',
+  createCourse: 'mutation CreateCourse($input: CreateCourseInput!) { createCourse(input: $input) { course { id name academicYear degreeProgram teacherNames published } errors { field code message } } }',
+  updateCourse: 'mutation UpdateCourse($input: UpdateCourseInput!) { updateCourse(input: $input) { course { id name academicYear degreeProgram teacherNames published } errors { field code message } } }',
   updateTable: 'mutation UpdateTable($input: UpdateTableInput!) { updateTable(input: $input) { table { id courseId name date location published locationPublished } errors { field code message } } }',
   createTable: 'mutation CreateTable($input: CreateTableInput!) { createTable(input: $input) { table { id courseId name date location published locationPublished } errors { field code message } } }',
   courseNotes: 'query CourseNotes($courseId: ID!) { courseNotes(courseId: $courseId) }',
   updateCourseNotes: 'mutation UpdateCourseNotes($courseId: ID!, $notes: String!) { updateCourseNotes(courseId: $courseId, notes: $notes) { notes errors { field code message } } }',
   courseTeachers: 'query CourseTeachers($courseId: ID!) { courseTeachers(courseId: $courseId) { userId name email providers me since } courseInvitations(courseId: $courseId) { id createdAt expiresAt createdBy } }',
-  invitationPreview: 'query InvitationPreview($token: String!) { invitationPreview(token: $token) { course { id name academicYear degreeProgram published teachersPublished } alreadyTeacher } }',
+  invitationPreview: 'query InvitationPreview($token: String!) { invitationPreview(token: $token) { course { id name academicYear degreeProgram teacherNames published } alreadyTeacher } }',
   createCourseInvitation: 'mutation CreateCourseInvitation($courseId: ID!) { createCourseInvitation(courseId: $courseId) { token invitation { id createdAt expiresAt createdBy } errors { field code message } } }',
   revokeCourseInvitation: 'mutation RevokeCourseInvitation($id: ID!) { revokeCourseInvitation(id: $id) { invitation { id } errors { field code message } } }',
   acceptCourseInvitation: 'mutation AcceptCourseInvitation($token: String!) { acceptCourseInvitation(token: $token) { course { id } errors { field code message } } }',
@@ -199,7 +200,7 @@ export const operations = {
   deleteExamSubmissions: `mutation DeleteExamSubmissions($input: DeleteExamSubmissionsInput!) { deleteExamSubmissions(input: $input) { exam { ${EXAM} } errors { field code message } } }`,
   createExamAnswersLink: `mutation CreateExamAnswersLink($examId: ID!) { createExamAnswersLink(examId: $examId) { exam { ${EXAM} } errors { field code message } } }`,
   deleteExamAnswersLink: `mutation DeleteExamAnswersLink($examId: ID!) { deleteExamAnswersLink(examId: $examId) { exam { ${EXAM} } errors { field code message } } }`,
-  setCoursePublication: 'mutation SetCoursePublication($courseId: ID!, $published: Boolean, $teachers: Boolean) { setCoursePublication(courseId: $courseId, published: $published, teachers: $teachers) { course { id name academicYear degreeProgram published teachersPublished } errors { field code message } } }',
+  setCoursePublication: 'mutation SetCoursePublication($courseId: ID!, $published: Boolean!) { setCoursePublication(courseId: $courseId, published: $published) { course { id name academicYear degreeProgram teacherNames published } errors { field code message } } }',
   setTablePublication: 'mutation SetTablePublication($tableId: ID!, $published: Boolean, $location: Boolean) { setTablePublication(tableId: $tableId, published: $published, location: $location) { table { id courseId name date location published locationPublished } errors { field code message } } }',
   setExamPublication: `mutation SetExamPublication($examId: ID!, $text: Boolean, $solutions: Boolean, $confirm: Boolean!) { setExamPublication(examId: $examId, text: $text, solutions: $solutions, confirm: $confirm) { exam { ${EXAM} } errors { field code message } } }`,
   setExamAnswersLink: `mutation SetExamAnswersLink($examId: ID!, $enabled: Boolean!, $confirm: Boolean!) { setExamAnswersLink(examId: $examId, enabled: $enabled, confirm: $confirm) { exam { ${EXAM} } errors { field code message } } }`,

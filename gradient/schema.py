@@ -79,8 +79,8 @@ class Course:
     name: str
     academic_year: str
     degree_program: str | None
-    published: bool = strawberry.field(description="Nome e anno accademico nel portale pubblico; senza, non si vede nulla del corso.")
-    teachers_published: bool = strawberry.field(description="Nomi dei docenti nel portale pubblico.")
+    teacher_names: str | None = strawberry.field(description="Docenti dell'insegnamento, testo libero indipendente dagli utenti che gestiscono il corso, mostrato nel portale pubblico; assente per chi vede soltanto una prova condivisa.")
+    published: bool = strawberry.field(description="Nome, corso di laurea, anno accademico e docenti nel portale pubblico; senza, non si vede nulla del corso.")
 
 
 @strawberry.type
@@ -253,9 +253,9 @@ class TableView:
     matching_rows: list[strawberry.ID] | None = strawberry.field(description="Righe che soddisfano il filtro, calcolate dal server alla lettura; assente senza filtro.")
 
 
-def course_type(row):
+def course_type(row, shared: bool = False):
     return Course(id=strawberry.ID(row.id), name=row.name, academic_year=row.academic_year, degree_program=row.degree_program,
-                  published=row.published, teachers_published=row.teachers_published)
+                  teacher_names=None if shared else row.teacher_names, published=row.published)
 
 
 def table_type(row):
@@ -532,6 +532,16 @@ class CreateCourseInput:
     name: str
     academic_year: str
     degree_program: str | None = None
+    teacher_names: str | None = None
+
+
+@strawberry.input(description="Proprietà del corso; il salvataggio le sostituisce tutte.")
+class UpdateCourseInput:
+    id: strawberry.ID
+    name: str
+    academic_year: str
+    degree_program: str | None = strawberry.field(default=None, description="Assente o vuoto per nessun corso di laurea.")
+    teacher_names: str | None = strawberry.field(default=None, description="Assente o vuoto per nessun elenco di docenti.")
 
 
 @strawberry.input
@@ -1657,7 +1667,7 @@ def share_type(data) -> TableShare:
 
 def shared_table_type(pair) -> SharedTable:
     table, course = pair
-    return SharedTable(table=table_type(table), course=course_type(course))
+    return SharedTable(table=table_type(table), course=course_type(course, shared=True))
 
 
 SHARES_FROM_BROWSER = "Le condivisioni si gestiscono soltanto dall'interfaccia web."
@@ -1708,7 +1718,7 @@ class PublicCourse:
     name: str
     academic_year: str
     degree_program: str | None
-    teachers: list[str]
+    teacher_names: str | None
     tables: list[PublicTable]
 
 
@@ -1750,7 +1760,7 @@ class Public:
         data = await execute(info.context["store"].portal_course(str(id)))
         if data is None:
             return None
-        return PublicCourse(id=strawberry.ID(data.course.id), name=data.course.name, academic_year=data.course.academic_year, degree_program=data.course.degree_program, teachers=data.teachers,
+        return PublicCourse(id=strawberry.ID(data.course.id), name=data.course.name, academic_year=data.course.academic_year, degree_program=data.course.degree_program, teacher_names=data.course.teacher_names,
                             tables=[PublicTable(name=table.name, date=table.date, location=table.location,
                                                 exams=[public_exam_type(exam) for exam in table.exams]) for table in data.tables])
 
@@ -1813,12 +1823,12 @@ class Query:
 
     @strawberry.field(description="Tabelle condivise con l'utente, di corsi di cui non è docente.")
     async def shared_tables(self, info: Info) -> list[SharedTable]:
-        return [SharedTable(table=table_type(table), course=course_type(course)) for table, course in await execute(info.context["store"].shared_tables())]
+        return [shared_table_type(pair) for pair in await execute(info.context["store"].shared_tables())]
 
     @strawberry.field(description="Tabella a cui invita il link di una condivisione, per mostrarla prima di accettare.")
     async def share_invitation_preview(self, info: Info, token: str) -> ShareInvitationPreview:
         table, course, member, teacher = await execute(info.context["store"].share_invitation_preview(token))
-        return ShareInvitationPreview(table=SharedTable(table=table_type(table), course=course_type(course)), already_member=member, teacher=teacher)
+        return ShareInvitationPreview(table=shared_table_type((table, course)), already_member=member, teacher=teacher)
 
     @strawberry.field(description="Funzioni disponibili nelle colonne calcolate. Un valore vuoto rende vuoto il risultato di ogni funzione.")
     def formula_functions(self) -> list[FormulaFunction]:
@@ -1962,7 +1972,12 @@ class Mutation:
 
     @strawberry.mutation
     async def create_course(self, info: Info, input: CreateCourseInput) -> CourseResult:
-        return await mutate(info.context["store"].create_course(input.name, input.academic_year, input.degree_program), CourseResult, "course", course_type)
+        return await mutate(info.context["store"].create_course(input.name, input.academic_year, input.degree_program, input.teacher_names), CourseResult, "course", course_type)
+
+    @strawberry.mutation(description="Modifica nome, anno accademico, corso di laurea ed elenco dei docenti; non cambia chi gestisce il corso.")
+    async def update_course(self, info: Info, input: UpdateCourseInput) -> CourseResult:
+        return await mutate(info.context["store"].update_course(str(input.id), input.name, input.academic_year, input.degree_program, input.teacher_names),
+                            CourseResult, "course", course_type)
 
     @strawberry.mutation(description="Crea un invito monouso, valido 7 giorni, a diventare docente del corso; il segreto è restituito una sola volta.")
     async def create_course_invitation(self, info: Info, course_id: strawberry.ID) -> CreatedCourseInvitation:
@@ -2145,8 +2160,8 @@ class Mutation:
         return await mutate(info.context["store"].set_exam_answers_link(str(exam_id), enabled, confirm), ExamResult, "exam", exam_type)
 
     @strawberry.mutation(description="Che cosa del corso compare nel portale pubblico; assente per lasciarlo invariato.")
-    async def set_course_publication(self, info: Info, course_id: strawberry.ID, published: bool | None = None, teachers: bool | None = None) -> CourseResult:
-        return await mutate(info.context["store"].set_course_publication(str(course_id), published, teachers), CourseResult, "course", course_type)
+    async def set_course_publication(self, info: Info, course_id: strawberry.ID, published: bool) -> CourseResult:
+        return await mutate(info.context["store"].set_course_publication(str(course_id), published), CourseResult, "course", course_type)
 
     @strawberry.mutation(description="Che cosa della prova compare nel portale pubblico; assente per lasciarlo invariato.")
     async def set_table_publication(self, info: Info, table_id: strawberry.ID, published: bool | None = None, location: bool | None = None) -> TableResult:

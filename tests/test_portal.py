@@ -15,8 +15,8 @@ PUBLISH = ("mutation($id: ID!, $text: Boolean, $solutions: Boolean, $yes: Boolea
 
 
 def publish_course(client, course_id, **values):
-    return gql(client, "mutation($id: ID!, $published: Boolean, $teachers: Boolean) { setCoursePublication(courseId: $id, published: $published, teachers: $teachers)"
-                       " { course { published teachersPublished } errors { code } } }", id=course_id, **values)["setCoursePublication"]
+    return gql(client, "mutation($id: ID!, $published: Boolean!) { setCoursePublication(courseId: $id, published: $published)"
+                       " { course { published } errors { code } } }", id=course_id, **values)["setCoursePublication"]
 
 
 def publish_table(client, table_id, **values):
@@ -89,13 +89,13 @@ def test_nothing_is_public_until_published(users):
     assert [public(client, path).status_code for path in (text, solutions, *pages)] == [404] * 4
     assert exam_page(client, exam_id) is None and exam_page(client, "x") is None
 
-    assert publish_course(client, course_id, published=True)["course"] == {"published": True, "teachersPublished": False}
+    assert publish_course(client, course_id, published=True)["course"] == {"published": True}
     summary = {"id": course_id, "name": "Analisi <b>", "academicYear": "2026/2027", "degreeProgram": "Matematica"}
     assert listed() == [summary]
     # Confronto completo: non compare nulla che non sia stato pubblicato, come luogo, docenti e soluzioni.
     exam = {"id": exam_id, "title": "Parte A", "textUrl": text, "solutionsUrl": None, "answersUrl": None}
     table = {"name": "Primo scritto", "date": "2020-01-20", "location": None, "exams": [exam]}
-    assert portal(client, course_id) == {**summary, "teachers": [], "tables": [table]}
+    assert portal(client, course_id) == {**summary, "teacherNames": None, "tables": [table]}
     assert public(client, text).content.startswith(b"%PDF") and public(client, solutions).status_code == 404
 
     assert exam_page(client, exam_id) == {"course": summary, "tableName": "Primo scritto", "date": "2020-01-20", "exam": exam}
@@ -109,9 +109,16 @@ def test_nothing_is_public_until_published(users):
     assert public(client, pages[1]).text.count('class="correct"') == 1
     assert portal(client, course_id)["tables"] == [{**table, "location": "Aula A", "exams": [{**exam, "solutionsUrl": solutions}]}]
     assert public(client, solutions).content.startswith(b"%PDF")
-    # Senza nome dal provider il nome dell'utente è l'email, che non si pubblica.
-    publish_course(client, course_id, teachers=True)
-    assert not any("@" in name for name in portal(client, course_id)["teachers"])
+    # I docenti mostrati sono il testo scritto nelle proprietà del corso, non gli utenti che lo gestiscono.
+    def rename(names):
+        return gql(client, "mutation($i: UpdateCourseInput!) { updateCourse(input: $i) { course { name academicYear degreeProgram teacherNames } errors { code } } }",
+                   i={"id": course_id, "name": "Analisi <b>", "academicYear": "2026/27", "degreeProgram": "Matematica", "teacherNames": names})["updateCourse"]
+    assert rename(" Ada Rossi, Ugo Bianchi ")["course"] == {"name": "Analisi <b>", "academicYear": "2026/2027", "degreeProgram": "Matematica", "teacherNames": "Ada Rossi, Ugo Bianchi"}
+    assert portal(client, course_id)["teacherNames"] == "Ada Rossi, Ugo Bianchi"
+    client.cookies.set(COOKIE, other)
+    assert rename("Intruso")["errors"] == [{"code": "NOT_FOUND"}]
+    client.cookies.set(COOKIE, owner)
+    assert rename("  ")["course"]["teacherNames"] is None and portal(client, course_id)["teacherNames"] is None
 
     # Nascondere la prova nasconde anche i suoi compiti, senza perdere le scelte.
     publish_table(client, table_id, published=False)
