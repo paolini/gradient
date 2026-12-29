@@ -150,14 +150,17 @@ function CoursePage({ courseId }: { courseId: string }) {
       <h2>Prove</h2>
       {tables.loading || exams.loading ? <p role="status">Caricamento…</p> : !tables.items.length
         ? <p className="muted-text">Nessuna prova. Creane una vuota o importa gli iscritti da un CSV: i compiti si creano dentro la loro prova.</p>
-        : <ul className="link-list">{tables.items.map(table => <li key={table.id}><a href={tableHref(courseId, table.id)}>
-            <strong>{table.name}</strong><span>{tableDetails(table)}</span><span aria-hidden="true">›</span></a>
-            <ul className="link-list nested">
-              {exams.items.filter(exam => exam.tableId === table.id).map(exam => <li key={exam.id}><a href={examHref(courseId, exam.id)}>
+        : <ul className="link-list">{tables.items.map(table => {
+            const own = exams.items.filter(exam => exam.tableId === table.id);
+            return <li key={table.id}>
+              <div className="link-row"><a href={tableHref(courseId, table.id)}>
+                <strong>{table.name}</strong><span>{tableDetails(table)}</span><span aria-hidden="true">›</span></a>
+                <button type="button" className="secondary small" aria-label={`Nuovo compito per ${table.name}`} onClick={() => { setExamTable(table); setDialog('exam'); }}>+ Compito</button></div>
+              {own.length > 0 && <ul className="link-list nested">{own.map(exam => <li key={exam.id}><a href={examHref(courseId, exam.id)}>
                 <span>Compito «{exam.title}»</span>
-                <span>{exam.exerciseCount} esercizi · {exam.variantCount} varianti · {exam.submissionCount} elaborati · {formatDateTime(exam.updatedAt)}</span><span aria-hidden="true">›</span></a></li>)}
-              <li><button type="button" className="secondary small" aria-label={`Nuovo compito per ${table.name}`} onClick={() => { setExamTable(table); setDialog('exam'); }}>+ Compito</button></li>
-            </ul></li>)}</ul>}
+                <span>{exam.exerciseCount} esercizi · {exam.variantCount} varianti · {exam.submissionCount} elaborati · {formatDateTime(exam.updatedAt)}</span><span aria-hidden="true">›</span></a></li>)}</ul>}
+            </li>;
+          })}</ul>}
     </section>
     <section className="course-section">
       <h2>Esercizi del corso</h2>
