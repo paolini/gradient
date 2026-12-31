@@ -14,7 +14,14 @@ import { stableRead, useLiveUpdates } from './live';
 
 const variantsLabel = (count: number) => count === 1 ? '1 variante' : `${count} varianti`;
 const pointsLabel = (points: string) => points === '1' ? '1 punto' : `${points} punti`;
-const TEMPLATE_NAMES: Record<ExamTemplate, string> = { A4: 'A4 risposta multipla', A3: 'A3 due esercizi aperti' };
+const TEMPLATE_NAMES: Record<ExamTemplate, string> = { A4: 'A4 risposta multipla', A3: 'A3 due esercizi aperti', A3_THREE: 'A3 tre esercizi aperti', A4_OPEN: 'A4 due esercizi aperti', A4_LIST: 'A4 elenco di domande aperte' };
+// Disposizione delle pagine dei modelli a esercizi aperti; il modello A4 è a risposta multipla.
+const OPEN_HINTS: Record<Exclude<ExamTemplate, 'A4'>, string> = {
+  A3: "Pagina 1: intestazione e spazio per l'esercizio 2; pagina 2: esercizio 1, che prosegue nella 3; pagina 4: esercizio 2. Servono esattamente due esercizi a risposta aperta.",
+  A3_THREE: 'Pagina 1: intestazione e spazio per continuare gli svolgimenti; pagine 2, 3 e 4: un esercizio ciascuna. Servono esattamente tre esercizi a risposta aperta.',
+  A4_OPEN: 'Fronte: intestazione ed esercizio 1; retro: esercizio 2. Servono esattamente due esercizi a risposta aperta.',
+  A4_LIST: 'Intestazione e domande una di seguito all\'altra, senza spazio per le risposte, da scrivere su altri fogli; se serve si continua sul retro. Serve almeno un esercizio a risposta aperta.',
+};
 type Paper = 'a3' | 'a4';
 const FLIP_BACK_KEY = 'gradient.flipBack';
 
@@ -64,8 +71,11 @@ function SettingsForm({ exam, tables, onSaved }: { exam: Exam; tables: CourseTab
         <label className="template-field">Modello di stampa<select value={template} onChange={event => setTemplate(event.target.value as ExamTemplate)}>
           <option value="A4">{TEMPLATE_NAMES.A4}: un foglio solo fronte per variante, con lettura ottica</option>
           <option value="A3">{TEMPLATE_NAMES.A3}: un A3 fronte-retro piegato a libretto</option>
+          <option value="A3_THREE">{TEMPLATE_NAMES.A3_THREE}: un A3 fronte-retro piegato a libretto</option>
+          <option value="A4_OPEN">{TEMPLATE_NAMES.A4_OPEN}: un foglio fronte-retro, un esercizio per facciata</option>
+          <option value="A4_LIST">{TEMPLATE_NAMES.A4_LIST}: un foglio, senza spazio per le risposte</option>
         </select></label>
-        {template === 'A3' && <p className="hint">Pagina 1: intestazione e spazio per l'esercizio 2; pagina 2: esercizio 1, che prosegue nella 3; pagina 4: esercizio 2. Servono esattamente due esercizi a risposta aperta.</p>}
+        {template !== 'A4' && <p className="hint">{OPEN_HINTS[template]}</p>}
         {template === 'A4' && <><div className="points-row">
           <label><span>Punteggio risposta giusta<Required /></span><input value={correct} onChange={event => setCorrect(event.target.value)} required inputMode="decimal" /></label>
           <label><span>Punteggio risposta sbagliata<Required /></span><input value={wrong} onChange={event => setWrong(event.target.value)} required inputMode="decimal" /></label>
@@ -76,7 +86,7 @@ function SettingsForm({ exam, tables, onSaved }: { exam: Exam; tables: CourseTab
           Correzione con caselle complementari <small>annerire tutte le altre caselle corregge la risposta, annerirle tutte la annulla (da 3 risposte in su); la regola è stampata sul foglio</small></label></>}
         <label className="header-field">Intestazione<textarea className="typst" rows={3} value={header} onChange={event => setHeader(event.target.value)}
           spellCheck={false} /></label>
-        <p className="hint">{template === 'A3'
+        <p className="hint">{template !== 'A4'
           ? 'Testo Typst stampato in testa alla pagina 1, per esempio brevi istruzioni. Corso, data, titolo, nome, matricola, codice e tempo sono già inclusi.'
           : 'Testo Typst stampato in ogni foglio prima delle domande, per esempio le istruzioni. Corso, data, titolo, codice, tempo e punteggi sono già inclusi.'}</p>
         <div className="form-actions"><span role="status" className="notice">{notice}</span>
@@ -92,7 +102,7 @@ function AddExercisesDialog({ exam, onAdded, onClose }: { exam: Exam; onAdded: (
   const [items, setItems] = useState<ExerciseSummary[] | null>(null);
   const [loadError, setLoadError] = useState('');
   const [chosen, setChosen] = useState<string[]>([]);
-  const [kind, setKind] = useState<ExerciseKind | ''>(exam.template === 'A3' ? 'OPEN' : '');
+  const [kind, setKind] = useState<ExerciseKind | ''>(exam.template !== 'A4' ? 'OPEN' : '');
   // Esercizi del corso del compito oppure archivio personale.
   const [source, setSource] = useState<'course' | 'personal'>('course');
   const [pending, setPending] = useState(false);
@@ -426,7 +436,9 @@ function VariantsSection({ exam, tables, onChange }: { exam: Exam; tables: Cours
   const [showList, setShowList] = useState(false);
   // Retro capovolto: dipende dalla stampante, quindi il browser ricorda la scelta per tutti i compiti.
   const [flipBack, setFlipBack] = useState(() => localStorage.getItem(FLIP_BACK_KEY) === 'true');
-  const open = exam.template === 'A3';
+  const open = exam.template !== 'A4';
+  // Libretto A3: si sceglie il formato del PDF.
+  const booklet = exam.template === 'A3' || exam.template === 'A3_THREE';
   const coded = exam.variants.filter(variant => variant.code !== null);
   const single = exam.variants.length === 1 && coded.length === 0 ? exam.variants[0] : null;
   const printable = coded.length > 0 || (open && exam.exercises.length > 0);
@@ -478,7 +490,7 @@ function VariantsSection({ exam, tables, onChange }: { exam: Exam; tables: Cours
     setPrinting(format === 'typst' ? 'typst' : onlyUnprinted ? 'unprinted' : 'all'); setError(''); setNotice([]);
     try {
       const query = new URLSearchParams({ paper });
-      if (open && paper === 'a3' && flipBack) query.set('flip_back', 'true');
+      if (booklet && paper === 'a3' && flipBack) query.set('flip_back', 'true');
       if (onlyUnprinted) query.set('unprinted', 'true');
       await downloadFile(`/exams/${encodeURIComponent(exam.id)}/${format}?${query}`, format === 'pdf' ? 'compito.pdf' : 'compito-typst.zip');
       // Il PDF registra le posizioni delle caselle e la data di stampa: si rilegge il compito.
@@ -510,17 +522,17 @@ function VariantsSection({ exam, tables, onChange }: { exam: Exam; tables: Cours
   return <section className="exam-section">
     <div className="section-heading"><h2>Varianti e stampa</h2>
       {printable && <div className="actions">
-        {open && <select aria-label="Formato del PDF" value={paper} onChange={event => setPaper(event.target.value as Paper)}>
+        {booklet && <select aria-label="Formato del PDF" value={paper} onChange={event => setPaper(event.target.value as Paper)}>
           <option value="a3">A3 già imposto (fronte 4|1, retro 2|3)</option>
           <option value="a4">Pagine A4 in ordine (libretto dalla stampante)</option>
         </select>}
-        {open && paper === 'a3' && <label className="check" title="Ruota di 180° il retro dei fogli, per le stampanti che lo stampano capovolto">
+        {booklet && paper === 'a3' && <label className="check" title="Ruota di 180° il retro dei fogli, per le stampanti che lo stampano capovolto">
           <input type="checkbox" checked={flipBack} onChange={event => { setFlipBack(event.target.checked); localStorage.setItem(FLIP_BACK_KEY, String(event.target.checked)); }} />Retro capovolto</label>}
         <button type="button" className="secondary" disabled={busy} title="Sorgente Typst del PDF in uno ZIP, da compilare con typst compile main.typ; non registra stampe" onClick={() => void print('typst')}>{printing === 'typst' && <Spinner />}Scarica Typst</button>
         {/* Con sole varianti da stampare il PDF di tutte coincide con quello delle varianti da stampare. */}
         {(coded.length === 0 || unprinted.length < coded.length) && <button type="button" disabled={busy} onClick={() => void print('pdf')}>{printing === 'all' ? <><Spinner />Preparazione PDF…</> : coded.length ? 'Scarica PDF di tutte le varianti' : open ? 'Scarica PDF senza codici' : 'Scarica PDF'}</button>}
       </div>}</div>
-    {open && <p className="hint">I codici sono facoltativi: senza codici si stampa un solo foglio uguale per tutti, con la prima variante di ogni esercizio e nome e matricola da compilare (variante unica). Il PDF A3 va stampato fronte-retro sul lato corto e piegato a metà.</p>}
+    {open && <p className="hint">I codici sono facoltativi: senza codici si stampa un solo foglio uguale per tutti, con la prima variante di ogni esercizio e nome e matricola da compilare (variante unica). {booklet ? 'Il PDF A3 va stampato fronte-retro sul lato corto e piegato a metà.' : exam.template === 'A4_LIST' ? 'Se le domande continuano sul retro, il PDF va stampato fronte-retro.' : 'Il PDF va stampato fronte-retro.'}</p>}
     {single && <p className="variant-summary">Variante unica senza codice{single.printedAt ? `, stampata il ${formatDateTime(single.printedAt)}` : ''}. I suoi elaborati si creano per studente, nell'elenco degli elaborati.</p>}
     {coded.length > 0 && <div className="variant-groups">
       <p>{definitive.length ? <><strong>{variantCount(definitive.length)} {definitive.length === 1 ? 'definitiva' : 'definitive'}</strong>: {definitive.length === 1 ? 'ha un elaborato e compare' : 'hanno un elaborato e compaiono'} nell'elenco degli elaborati.</>

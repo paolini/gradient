@@ -730,7 +730,20 @@ def test_open_exercises_and_a3_print(users):
     # Controlli del modello: A4 solo risposta multipla, A3 esattamente due esercizi aperti.
     assert set_template(client, exam_id, "A4")["exam"]["template"] == "A4"
     assert client.get(url).json()["code"] == "TEMPLATE_MISMATCH"
+    # A4 con due esercizi aperti: stessi esercizi, un foglio fronte-retro; il modello A3 da tre ne richiede un altro.
+    assert set_template(client, exam_id, "A4_OPEN")["exam"]["template"] == "A4_OPEN"
+    assert client.get(url).status_code == 200
+    assert set_template(client, exam_id, "A3_THREE")["exam"]["template"] == "A3_THREE"
+    assert client.get(url).json()["code"] == "TEMPLATE_MISMATCH"
+    delete_variants(client, exam_id)
+    third_id = open_exercise(client, "Limite aperto", points="")["exercise"]["id"]
+    add_exercises(client, exam_id, [third_id])
+    assert client.get(url).status_code == 200
+    # Elenco di domande: qualunque numero di esercizi aperti.
+    assert set_template(client, exam_id, "A4_LIST")["exam"]["template"] == "A4_LIST"
+    assert client.get(url).status_code == 200
     set_template(client, exam_id, "A3")
+    assert client.get(url).json()["code"] == "TEMPLATE_MISMATCH"
     delete_variants(client, exam_id)
     add_exercises(client, exam_id, [choice_id])
     assert client.get(url).json()["code"] == "TEMPLATE_MISMATCH"

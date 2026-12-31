@@ -166,6 +166,70 @@ def test_open_a3_booklet_pdf_and_overflow():
     assert render_exam_pdf(data, files, OPEN_TEMPLATE)[1] == [{"code": 101, "page": 2}]
 
 
+def test_open_templates_place_exercises_on_pages():
+    """a3-three: un esercizio nelle pagine 2, 3 e 4 del libretto; a4-open: uno per facciata di un A4."""
+    import pypdfium2
+    from gradient.exams import PrintSheet, open_print_document
+    from gradient.typst_render import OPEN_TEMPLATE, render_exam_pdf
+    exercises = [ExerciseCopy(name, [{"text": f"Testo {name}", "options": [], "correct": None}], False, "open") for name in ("uno", "due", "tre")]
+    titles = {item.id: item.id for item in exercises}
+
+    def pages(template, count, **options):
+        chosen = exercises[:count]
+        sheet = PrintSheet(101, "Rossi", "Ada", "123", [{"exercise": item.id, "variant": 0, "options": []} for item in chosen])
+        data, files, _ = open_print_document("Analisi", "Scritto", "", "Istruzioni.", chosen, titles, {}, [sheet], template=template, **options)
+        pdf, summary, bubbles = render_exam_pdf(data, files, OPEN_TEMPLATE)
+        assert summary == [] and bubbles == []
+        document = pypdfium2.PdfDocument(pdf)
+        return [(round(page.get_width() / 72 * 25.4), page.get_textpage().get_text_range()) for page in document]
+
+    def found(text):
+        return [name for name in ("uno", "due", "tre") if f"Testo {name}" in text]
+
+    booklet = pages("a3-three", 3, paper="a4")
+    assert [found(text) for _, text in booklet] == [[], ["uno"], ["due"], ["tre"]] and "Rossi" in booklet[0][1]
+    imposed = pages("a3-three", 3)
+    assert [width for width, _ in imposed] == [420, 420] and [found(text) for _, text in imposed] == [["tre"], ["uno", "due"]]
+    # Il formato A3 e il retro capovolto non riguardano il foglio A4.
+    single = pages("a4-open", 2, paper="a3", flip_back=True)
+    assert [width for width, _ in single] == [210, 210] and [found(text) for _, text in single] == [["uno"], ["due"]]
+    assert "Rossi" in single[0][1] and "Istruzioni." in single[0][1]
+
+    long = [ExerciseCopy("uno", [{"text": "Testo molto lungo. " * 1500, "options": [], "correct": None}], False, "open"), exercises[1]]
+    sheet = PrintSheet(None, None, None, None, [{"exercise": item.id, "variant": 0, "options": []} for item in long])
+    data, files, _ = open_print_document("Analisi", "Scritto", "", "", long, titles, {}, [sheet], template="a4-open")
+    assert render_exam_pdf(data, files, OPEN_TEMPLATE)[1] == [{"code": None, "page": 1}]
+
+
+def test_open_list_flows_to_the_back():
+    """a4-list: domande di seguito; se un foglio usa il retro anche gli altri hanno due facciate, oltre è un errore."""
+    import pypdfium2
+    from gradient.exams import PrintSheet, open_print_document
+    from gradient.typst_render import OPEN_TEMPLATE, render_exam_pdf
+    exercises = [ExerciseCopy(f"d{number}", [{"text": f"Domanda {number}.", "options": [], "correct": None},
+                                             {"text": f"Domanda {number}. " + "Testo lungo. " * 60, "options": [], "correct": None}], False, "open") for number in range(1, 7)]
+    titles = {item.id: item.id for item in exercises}
+
+    def render(*variants, count=6):
+        sheets = [PrintSheet(101 + index, None, None, None, [{"exercise": item.id, "variant": variant, "options": []} for item in exercises[:count]])
+                  for index, variant in enumerate(variants)]
+        data, files, _ = open_print_document("Analisi", "Scritto", "", "", exercises[:count], titles, {}, sheets, template="a4-list")
+        pdf, summary, _ = render_exam_pdf(data, files, OPEN_TEMPLATE)
+        return [page.get_textpage().get_text_range() for page in pypdfium2.PdfDocument(pdf)], summary
+
+    pages, summary = render(0, 0)
+    assert len(pages) == 2 and summary == []
+    assert all(f"Domanda {number}." in page for page in pages for number in range(1, 7))
+    assert "Codice 102" in pages[1] and "pagina 1" in pages[1]
+    assert len(render(0, count=1)[0]) == 1
+    pages, summary = render(0, 1, 0)
+    assert len(pages) == 6 and summary == []
+    assert "Domanda" not in pages[1] and "Domanda 6." in pages[3] and "Domanda 1." in pages[4]
+    for item in exercises:
+        item.variants[1]["text"] *= 4
+    assert render(1)[1] == [{"code": 101, "page": 3}]
+
+
 def test_layout_fits():
     """Una variante del compito resta valida se ogni variante dell'esercizio che usa esiste ancora
     con lo stesso numero di risposte e il tipo non cambia; le varianti aggiunte non contano."""

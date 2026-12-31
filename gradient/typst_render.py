@@ -22,7 +22,7 @@ TIMEOUT_SECONDS = 20
 # La stampa compila tutti i fogli del compito in un solo documento.
 PRINT_TIMEOUT_SECONDS = 180
 EXAM_TEMPLATE = Path(__file__).parent / "exam_template.typ"
-OPEN_TEMPLATE = Path(__file__).parent / "exam_open_a3.typ"
+OPEN_TEMPLATE = Path(__file__).parent / "exam_open.typ"
 ANSWERS_QR_TEMPLATE = Path(__file__).parent / "answers_qr.typ"
 SOLUTIONS_TEMPLATE = Path(__file__).parent / "exam_solutions.typ"
 SOLUTIONS_HTML_TEMPLATE = Path(__file__).parent / "exam_solutions_html.typ"
@@ -240,7 +240,7 @@ def render_exam_pdf(data: str, files: dict[str, str], template: Path = EXAM_TEMP
     """PDF, riepilogo <summary> del modello e coordinate delle caselle (vedi exam_bubbles).
 
     files associa a ogni nome di frammento il testo Typst; i nomi tornano nel campo degli errori.
-    Il modello A4 riassume le pagine occupate da ogni codice, quello A3 le pagine che sforano."""
+    Il modello A4 riassume le pagine occupate da ogni codice, quelli a esercizi aperti le pagine che sforano."""
     issues = [issue for name, content in files.items() for issue in check_imports(content, name)]
     if issues:
         raise TypstRenderError(issues)

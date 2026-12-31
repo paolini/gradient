@@ -1,7 +1,12 @@
-// Modello di stampa dei compiti con due esercizi aperti: un A3 fronte-retro piegato a libretto.
-// Pagina 1: intestazione, poi spazio per l'esercizio 2; pagina 2: esercizio 1, che prosegue
-// nella 3; pagina 4: esercizio 2, che prosegue nella 1.
-// Con paper "a3" i fogli sono già imposti (fronte 4|1, retro 2|3, da stampare fronte-retro sul
+// Modelli di stampa dei compiti a esercizi aperti, scelti da data.template:
+// - "a3", due esercizi su un A3 fronte-retro piegato a libretto. Pagina 1: intestazione, poi spazio per
+//   l'esercizio 2; pagina 2: esercizio 1, che prosegue nella 3; pagina 4: esercizio 2, che prosegue nella 1;
+// - "a3-three", tre esercizi sullo stesso libretto. Pagina 1: intestazione e spazio per continuare;
+//   pagine 2, 3 e 4: un esercizio ciascuna;
+// - "a4-open", due esercizi su un A4 fronte-retro. Fronte: intestazione ed esercizio 1; retro: esercizio 2;
+// - "a4-list", quante domande si vuole una di seguito all'altra, senza spazio per le risposte, su un A4 che
+//   continua sul retro se serve; oltre le due facciate il foglio è segnalato nel riepilogo.
+// Per i libretti, con paper "a3" i fogli sono già imposti (fronte 4|1, retro 2|3, da stampare fronte-retro sul
 // lato corto); con "a4" le quattro pagine escono in ordine, per l'impaginazione della stampante.
 // I dati arrivano da data.json; i testi Typst del docente sono file separati inclusi per nome,
 // mentre nomi e matricole sono stringhe e quindi stampati come testo, senza interpretarli.
@@ -36,7 +41,8 @@
   include dir + item.text + ".typ"
 }
 
-#let cover(sheet) = {
+// Intestazione della pagina 1, seguita dal contenuto indicato.
+#let cover(sheet, body) = {
   grid(columns: (1fr, auto), column-gutter: 6mm, align: (left + top, right + top),
     {
       text(size: 8.5pt, (data.course, data.date).filter(part => part != "").join(" · "))
@@ -64,7 +70,21 @@
   v(3mm)
   line(length: 100%, stroke: 0.4pt)
   v(1mm)
-  note[Continua lo svolgimento dell'esercizio 2, che inizia a pagina 4.]
+  body
+}
+
+// Pagine logiche A4 di un compito, in ordine.
+#let bodies(sheet) = {
+  let items = sheet.items
+  if data.template == "a4-open" {
+    (cover(sheet, v(2mm) + exercise(1, items.at(0))), exercise(2, items.at(1)))
+  } else if data.template == "a3-three" {
+    (cover(sheet, note[Spazio per continuare gli svolgimenti: indicare il numero dell'esercizio.]),
+      ..items.enumerate(start: 1).map(((number, item)) => exercise(number, item)))
+  } else {
+    (cover(sheet, note[Continua lo svolgimento dell'esercizio 2, che inizia a pagina 4.]),
+      exercise(1, items.at(0)), note[Svolgimento dell'esercizio 1.], exercise(2, items.at(1)))
+  }
 }
 
 // Una pagina logica A4: il contenuto è ritagliato alla pagina e, se non ci sta, la pagina
@@ -83,14 +103,36 @@
   })
 }
 
+// Facciate occupate da ogni foglio dell'elenco (richiede context). Si ricavano dai segnaposto dentro i
+// blocchi del testo e non dalla posizione di chi le legge, che l'interruzione di pagina sposterebbe.
+#let list-lengths() = query(<list-start>).zip(query(<list-end>)).map(((start, end)) => end.location().page() - start.location().page() + 1)
+
+// Elenco di domande: a differenza delle pagine logiche il testo scorre da una facciata all'altra.
+#let list-sheet(position, sheet) = page(margin: margin, footer: context {
+  let number = here().page() - query(<list-start>).at(position).location().page() + 1
+  align(right, text(size: 7.5pt,
+    (if sheet.code != none { "Codice " + str(sheet.code) } else { none }, "pagina " + str(number)).filter(part => part != none).join(" · ")))
+}, {
+  block(width: 100%, [#metadata(none)<list-start>] + cover(sheet, none))
+  for (index, item) in sheet.items.enumerate(start: 1) {
+    let body = exercise(index, item)
+    let end = if index == sheet.items.len() [#metadata(none)<list-end>]
+    // Una domanda si divide tra le facciate soltanto se è più alta di una facciata.
+    context block(width: 100%, above: 6mm, below: 0mm, breakable: measure(block(width: inner-width, body)).height > inner-height, body + end)
+  }
+  // Se almeno un foglio usa il retro, gli altri hanno il retro vuoto: la stampa fronte-retro resta allineata.
+  context {
+    let lengths = list-lengths()
+    if lengths.at(position, default: 0) == 1 and lengths.any(length => length > 1) { pagebreak(); box() }
+  }
+})
+
 #for (index, sheet) in data.sheets.enumerate() {
-  let (first, second) = sheet.items
-  let pages = (
-    logical(sheet, 1, cover(sheet)),
-    logical(sheet, 2, exercise(1, first)),
-    logical(sheet, 3, note[Svolgimento dell'esercizio 1.]),
-    logical(sheet, 4, exercise(2, second)),
-  )
+  if data.template == "a4-list" {
+    list-sheet(index, sheet)
+    continue
+  }
+  let pages = bodies(sheet).enumerate(start: 1).map(((number, body)) => logical(sheet, number, body))
   if index > 0 { pagebreak() }
   if data.paper == "a3" {
     // Fronte: 4 a sinistra e 1 a destra; retro: 2 a sinistra e 3 a destra.
@@ -105,4 +147,9 @@
 }
 
 // Riepilogo letto dal backend: pagine il cui contenuto non sta nella pagina.
-#context [#metadata(query(<overflow>).map(entry => entry.value))<summary>]
+#context {
+  let long = if data.template == "a4-list" {
+    list-lengths().enumerate().filter(((_, length)) => length > 2).map(((index, _)) => (code: data.sheets.at(index).code, page: 3))
+  } else { () }
+  [#metadata(query(<overflow>).map(entry => entry.value) + long)<summary>]
+}

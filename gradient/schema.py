@@ -755,6 +755,9 @@ class ExerciseKind(Enum):
 class ExamTemplate(Enum):
     A4 = strawberry.enum_value("a4", description="Risposta multipla: un foglio A4 solo fronte per codice, con griglia per la lettura ottica.")
     A3 = strawberry.enum_value("a3", description="Due esercizi aperti: un A3 fronte-retro piegato a libretto per codice.")
+    A3_THREE = strawberry.enum_value("a3-three", description="Tre esercizi aperti: un A3 fronte-retro piegato a libretto per codice, con un esercizio in ciascuna delle pagine 2, 3 e 4.")
+    A4_OPEN = strawberry.enum_value("a4-open", description="Due esercizi aperti: un A4 fronte-retro per codice, con un esercizio per facciata.")
+    A4_LIST = strawberry.enum_value("a4-list", description="Uno o più esercizi aperti di seguito, senza spazio per le risposte: un A4 per codice, che continua sul retro se serve.")
 
 
 @strawberry.type

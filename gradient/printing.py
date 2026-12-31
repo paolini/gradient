@@ -1,5 +1,6 @@
-"""Stampa dei compiti: un foglio A4 solo fronte per codice (risposta multipla) oppure un A3
-fronte-retro a libretto con due esercizi aperti."""
+"""Stampa dei compiti: un foglio A4 solo fronte per codice (risposta multipla) oppure, per
+gli esercizi aperti, un A3 fronte-retro a libretto (due o tre esercizi) o un A4 (due, uno per
+facciata, oppure un elenco di domande senza spazio per le risposte)."""
 import io
 import json
 import re
@@ -16,7 +17,7 @@ from fastapi.responses import JSONResponse, Response
 
 from gradient.auth import check_origin, require_user
 from gradient.cells import format_date, format_decimal
-from gradient.exams import LETTERS, OPEN, PrintSheet, SolutionExercise, answer_key, copy_of, open_print_document, print_document, review_data, solutions_document
+from gradient.exams import LETTERS, OPEN, OPEN_TEMPLATES, PrintSheet, SolutionExercise, answer_key, copy_of, open_print_document, print_document, review_data, solutions_document
 from gradient.services import InputError, Store, submission_score
 from gradient.answers_sheet import SheetOverflow, sheet_data
 from gradient.typst_render import ANSWERS_QR_TEMPLATE, EXAM_TEMPLATE, OPEN_TEMPLATE, SOLUTIONS_TEMPLATE, TypstRenderError, render_document_pdf, render_exam_pdf
@@ -73,7 +74,7 @@ class Prepared:
     labels: dict[str, str]
     template: Path
     open: bool
-    # Varianti stampate: vuoto per il libretto A3 senza varianti, che crea la variante unica.
+    # Varianti stampate: vuoto per gli esercizi aperti senza varianti, che crea la variante unica.
     variants: list = field(default_factory=list)
 
 
@@ -84,6 +85,18 @@ def single_layout(exercises) -> list[dict]:
 
 def sheet_of(variant) -> PrintSheet:
     return PrintSheet(variant.code, variant.last_name, variant.first_name, variant.matricola, variant.layout)
+
+
+def open_mismatch(data) -> JSONResponse | None:
+    """Errore se gli esercizi non sono quelli richiesti dal modello a esercizi aperti del compito."""
+    count = OPEN_TEMPLATES[data.exam.template]
+    fits = len(data.exercises) == count if count is not None else bool(data.exercises)
+    if fits and all(item.kind == OPEN for item in data.exercises):
+        return None
+    if count is None:
+        return problem("Il modello di stampa richiede almeno un esercizio a risposta aperta e nessuno a risposta multipla.", "TEMPLATE_MISMATCH")
+    return problem(f"Il modello di stampa richiede esattamente {'due' if count == 2 else 'tre'} esercizi a risposta aperta "
+                   "e nessuno a risposta multipla.", "TEMPLATE_MISMATCH")
 
 
 def prepare(course, data, paper: str, flip_back: bool = False, unprinted: bool = False) -> Prepared | JSONResponse:
@@ -98,18 +111,18 @@ def prepare(course, data, paper: str, flip_back: bool = False, unprinted: bool =
         variants = [variant for variant in variants if variant.printed_at is None]
         if not variants:
             return problem("Non ci sono varianti da stampare.", "NO_CODES")
-    if data.exam.template == "a3":
+    if data.exam.template in OPEN_TEMPLATES:
         if paper not in ("a3", "a4"):
             return problem("Formato non valido: a3 oppure a4.", "INVALID_INPUT")
-        # Modello A3 a libretto: esattamente due esercizi aperti; codici facoltativi.
-        if len(data.exercises) != 2 or any(item.kind != OPEN for item in data.exercises):
-            return problem("Il modello A3 richiede esattamente due esercizi a risposta aperta e nessuno a risposta multipla.", "TEMPLATE_MISMATCH")
+        # Numero esatto di esercizi aperti; codici facoltativi.
+        if mismatch := open_mismatch(data):
+            return mismatch
         # Senza varianti un solo foglio uguale per tutti: la variante unica, creata alla stampa.
         sheets = [sheet_of(variant) for variant in variants] or [PrintSheet(None, None, None, None, single_layout(data.exercises))]
         document, files, labels = open_print_document(
             heading, data.exam.title, date, data.exam.header or "", exercises, titles,
             {item.id: format_decimal(item.points) if item.points is not None else None for item in data.exercises},
-            sheets, duration=data.exam.duration_minutes, paper=paper, flip_back=flip_back)
+            sheets, duration=data.exam.duration_minutes, paper=paper, flip_back=flip_back, template=data.exam.template)
         return Prepared(data.exam.title, document, files, labels, OPEN_TEMPLATE, True, variants)
     variants = [variant for variant in variants if variant.code is not None]
     if not variants:
@@ -138,7 +151,7 @@ async def load(exam_id: str, request: Request, user):
 @router.get("/exams/{exam_id}/pdf", include_in_schema=False)
 async def exam_pdf(exam_id: str, request: Request, paper: str = "a3", flip_back: bool = False,
                    unprinted: bool = False, user=Depends(require_user)):
-    """paper vale soltanto per il modello A3: a3 (fogli già imposti) oppure a4 (pagine in ordine);
+    """paper vale soltanto per i modelli A3 a libretto: a3 (fogli già imposti) oppure a4 (pagine in ordine);
     flip_back, soltanto con a3, ruota di 180° il retro dei fogli. unprinted: soltanto le varianti mai
     stampate. La stampa registra nelle varianti le coordinate delle caselle; gli elaborati si creano
     a parte («Rendi definitive»)."""
@@ -155,6 +168,8 @@ async def exam_pdf(exam_id: str, request: Request, paper: str = "a3", flip_back:
         return typst_problem(error, prepared.labels)
     if prepared.open:
         overflow = sorted({entry["page"] for entry in summary})
+        if overflow and data.exam.template == "a4-list":
+            return problem("Le domande non stanno in un foglio A4 fronte-retro. Ridurre i testi, gli esercizi o l'intestazione.", "SHEET_OVERFLOW")
         if overflow:
             return problem("Il testo non sta nella pagina: " + ", ".join(f"pagina {page}" for page in overflow)
                            + ". Ridurre il testo dell'esercizio o l'intestazione.", "SHEET_OVERFLOW")
@@ -203,8 +218,8 @@ def review_summary(answers: str | None, key: str, score) -> str:
 @router.get("/exams/{exam_id}/submissions/{submission_id}/pdf", include_in_schema=False)
 async def submission_pdf(exam_id: str, submission_id: str, request: Request, user=Depends(require_user)):
     """Foglio della variante di un elaborato, da consultare: con il modello A4 lo studente effettivo, le
-    risposte date (verdi se giuste, rosse se sbagliate), le giuste cerchiate e il punteggio; con il modello
-    A3 le pagine A4 in ordine. Testo e chiave sono quelli della revisione in uso. Non registra stampe."""
+    risposte date (verdi se giuste, rosse se sbagliate), le giuste cerchiate e il punteggio; con i modelli
+    a esercizi aperti le pagine A4 in ordine. Testo e chiave sono quelli della revisione in uso. Non registra stampe."""
     loaded = await load(exam_id, request, user)
     if isinstance(loaded, JSONResponse):
         return loaded
@@ -218,14 +233,14 @@ async def submission_pdf(exam_id: str, submission_id: str, request: Request, use
     heading = f"{course.name} · {course.academic_year}"
     titles = {item.id: item.title for item in data.exercises}
     exercises = [copy_of(item) for item in data.exercises]
-    if data.exam.template == "a3":
-        if len(data.exercises) != 2 or any(item.kind != OPEN for item in data.exercises):
-            return problem("Il modello A3 richiede esattamente due esercizi a risposta aperta e nessuno a risposta multipla.", "TEMPLATE_MISMATCH")
+    if data.exam.template in OPEN_TEMPLATES:
+        if mismatch := open_mismatch(data):
+            return mismatch
         sheet = PrintSheet(variant.code, last_name, first_name, matricola, variant.layout)
         document, files, labels = open_print_document(
             heading, data.exam.title, date, data.exam.header or "", exercises, titles,
             {item.id: format_decimal(item.points) if item.points is not None else None for item in data.exercises},
-            [sheet], duration=data.exam.duration_minutes, paper="a4")
+            [sheet], duration=data.exam.duration_minutes, paper="a4", template=data.exam.template)
         template = OPEN_TEMPLATE
     else:
         if variant.code is None:

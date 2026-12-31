@@ -6,6 +6,10 @@ LETTERS = "ABCDEFGHIJ"
 CHOICE, OPEN = "choice", "open"
 FIRST_CODE = 101
 MAX_CODES_PER_EXAM = 2000
+# Modelli di stampa a esercizi aperti (gradient/exam_open.typ), con il numero di esercizi che richiedono:
+# a3 due esercizi e a3-three tre su un A3 a libretto, a4-open due su un A4 fronte-retro,
+# a4-list quanti se ne vuole (None), senza spazio per le risposte, su un A4 al più fronte-retro.
+OPEN_TEMPLATES = {"a3": 2, "a3-three": 3, "a4-open": 2, "a4-list": None}
 
 
 @dataclass
@@ -147,14 +151,17 @@ def points_label(value: str) -> str:
 
 def open_print_document(course: str, title: str, date: str, header: str, exercises: list[ExerciseCopy], titles: dict[str, str],
                         points: dict[str, str | None], sheets: list[PrintSheet], duration: int | None = None,
-                        paper: str = "a3", flip_back: bool = False) -> tuple[str, dict[str, str], dict[str, str]]:
-    """data.json e frammenti Typst del modello A3 a libretto con due esercizi aperti.
+                        paper: str = "a3", flip_back: bool = False, template: str = "a3") -> tuple[str, dict[str, str], dict[str, str]]:
+    """data.json e frammenti Typst dei modelli a esercizi aperti (template, vedi OPEN_TEMPLATES).
 
     Senza codici sheets contiene un solo foglio senza codice, con la prima variante di ogni esercizio.
-    paper vale a3 (fogli A3 già imposti: 4|1 e 2|3) oppure a4 (quattro pagine A4 in ordine).
+    paper vale a3 (fogli A3 già imposti: 4|1 e 2|3) oppure a4 (pagine A4 in ordine); i modelli a4-open
+    e a4-list hanno soltanto pagine A4 e lo ignorano.
     flip_back ruota di 180° il retro dei fogli A3, per le stampanti che lo stampano capovolto."""
     import json
 
+    if template in ("a4-open", "a4-list"):
+        paper = "a4"
     files: dict[str, str] = {}
     labels: dict[str, str] = {}
     numbers = {exercise.id: number for number, exercise in enumerate(exercises, start=1)}
@@ -165,7 +172,7 @@ def open_print_document(course: str, title: str, date: str, header: str, exercis
     if header.strip():
         files["header"], labels["header"] = header, "intestazione"
     data = {
-        "course": course, "title": title, "date": date, "duration": duration or 0, "header": bool(header.strip()), "paper": paper, "flip_back": flip_back and paper == "a3",
+        "template": template, "course": course, "title": title, "date": date, "duration": duration or 0, "header": bool(header.strip()), "paper": paper, "flip_back": flip_back and paper == "a3",
         "sheets": [{
             "code": sheet.code, "last_name": sheet.last_name or "", "first_name": sheet.first_name or "", "matricola": sheet.matricola or "",
             "items": [{

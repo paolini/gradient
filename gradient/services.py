@@ -36,7 +36,7 @@ from gradient.csv_import import ImportedStudent, Preview
 from gradient.revisions import (
     COURSE, PERSONAL, accessible_containers, ancestors, descendants, is_visible, roots, same_content, layout_fits, teaching_courses, visible_revisions,
 )
-from gradient.exams import CHOICE, FIRST_CODE, LETTERS, MAX_CODES_PER_EXAM, OPEN, ExerciseCopy, answer_key, choice_items, copy_of, generate_layouts
+from gradient.exams import CHOICE, FIRST_CODE, LETTERS, MAX_CODES_PER_EXAM, OPEN, OPEN_TEMPLATES, ExerciseCopy, answer_key, choice_items, copy_of, generate_layouts
 
 # Prove in ordine di data; in fondo, per nome, quelle senza data.
 BY_DATE = (CourseTable.date.is_(None), CourseTable.date, CourseTable.name, CourseTable.id)
@@ -62,8 +62,8 @@ ANSWERS_VOWELS = "aeiou"
 ANSWERS_SYLLABLES = 5
 ANSWERS_TOKEN_PATTERN = re.compile(f"(?:[{ANSWERS_CONSONANTS}][{ANSWERS_VOWELS}]){{{ANSWERS_SYLLABLES}}}")
 DEFAULT_POINTS = (Decimal(1), Decimal(0), Decimal(0))
-# Modelli di stampa: a4 risposta multipla, a3 due esercizi aperti a libretto.
-EXAM_TEMPLATES = ("a4", "a3")
+# Modelli di stampa: a4 risposta multipla, gli altri a esercizi aperti.
+EXAM_TEMPLATES = ("a4", *OPEN_TEMPLATES)
 
 
 def exercise_kind(value: str) -> str:
@@ -2310,7 +2310,7 @@ class Store:
 
         Le varianti senza elaborati (non definitive) prendono le nuove coordinate; quelle definitive si
         ristampano soltanto se le coordinate sono identiche, perché i fogli già distribuiti si leggono
-        con quelle. single_layout: stampa senza varianti del modello A3, che crea la variante unica
+        con quelle. single_layout: stampa senza varianti di un modello a esercizi aperti, che crea la variante unica
         senza codice."""
         by_code: dict[int | None, list[dict]] = {}
         for bubble in bubbles:

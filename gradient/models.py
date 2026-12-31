@@ -291,7 +291,7 @@ class Exam(Base):
     duration_minutes: Mapped[int | None] = mapped_column(Integer)
     # Lettura ottica: annerire le altre caselle corregge la risposta, annerirle tutte la annulla.
     complement_correction: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
-    # Modello di stampa: a4 (risposta multipla, un foglio A4) oppure a3 (due esercizi aperti, A3 a libretto).
+    # Modello di stampa: a4 (risposta multipla, un foglio A4) oppure uno di quelli a esercizi aperti (OPEN_TEMPLATES in exams.py).
     template: Mapped[str] = mapped_column(String(16), default="a4", server_default="a4")
     # Codice del link pubblico con le risposte giuste (/r/{codice}); assente finché il docente non crea il link.
     # In chiaro: il docente deve poterlo rivedere, dettare e stampare come codice QR. Non cambia mai.

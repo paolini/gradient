@@ -30,7 +30,7 @@ Sono implementati:
 - link pubblico, attivabile dal docente, con le risposte giuste di ogni codice;
 - portale pubblico, senza login, con corsi, docenti, prove, testi e soluzioni che i docenti scelgono di pubblicare;
 - PDF delle soluzioni del compito e del testo degli esercizi, con tutte le varianti, da distribuire agli studenti;
-- compiti con due esercizi a risposta aperta, stampati su un A3 fronte-retro piegato a libretto, con codici facoltativi (variante unica senza codice);
+- compiti con due o tre esercizi a risposta aperta, stampati su un A3 fronte-retro piegato a libretto oppure, se sono due, su un A4 fronte-retro, o con un elenco di domande aperte su un A4 senza spazio per le risposte, con codici facoltativi (variante unica senza codice);
 - token API personali per l'accesso programmatico a GraphQL, con permessi completi o in sola lettura;
 - registrazione dei risultati degli elaborati nella tabella del compito (codice, risposte, risposte attese, punteggio, esatte, sbagliate, vuote), con anteprima e conferma dei valori diversi;
 - abbinamento dei fogli delle varianti anonime agli studenti della tabella del compito tramite il riconoscimento di cognome, nome e matricola scritti a mano, con un servizio facoltativo separato;
@@ -406,7 +406,7 @@ Proposta non ancora decisa: la stessa stampa dagli «Esercizi del corso» o dall
 
 Il modello di stampa descritto sopra è quello «A4 risposta multipla». Ogni compito sceglie il proprio modello di stampa nelle impostazioni; i modelli non sono ancora personalizzabili.
 
-### Esercizi a risposta aperta e modello A3
+### Esercizi a risposta aperta e modelli di stampa
 
 Decisioni concordate il 6 dicembre 2026, implementate:
 
@@ -414,7 +414,7 @@ Decisioni concordate il 6 dicembre 2026, implementate:
 - l'esercizio aperto ha un titolo, un punteggio massimo facoltativo (decimale, maggiore di zero) e da 1 a 20 varianti; ogni variante ha un testo Typst obbligatorio e una soluzione Typst facoltativa, entrambi con anteprima. La soluzione non viene stampata nel compito; la ricerca la considera;
 - un compito può contenere esercizi dei due tipi. Nella composizione dei codici si permutano soltanto gli esercizi a risposta multipla e le loro risposte; gli esercizi aperti seguono nell'ordine del compito, con la variante scelta dal codice in modo bilanciato. La chiave di correzione e la lettura ottica considerano soltanto le domande a risposta multipla: gli esercizi aperti non hanno caselle;
 - la copia nel compito conserva tipo, punteggio e soluzioni;
-- il modello di stampa del compito è «A4 risposta multipla» (predefinito) oppure «A3 due esercizi aperti». Il modello A4 rifiuta la stampa se il compito contiene esercizi aperti; il modello A3 richiede esattamente due esercizi aperti e nessuno a risposta multipla. Le scansioni non si applicano al modello A3, la cui pagina non mostra la sezione della lettura ottica.
+- il modello di stampa del compito è «A4 risposta multipla» (predefinito) oppure uno di quelli a esercizi aperti: «A3 due esercizi aperti» e, dal 31 dicembre 2026, «A3 tre esercizi aperti», «A4 due esercizi aperti» e «A4 elenco di domande aperte». Il modello A4 risposta multipla rifiuta la stampa se il compito contiene esercizi aperti; gli altri richiedono esattamente il numero indicato di esercizi aperti (almeno uno per l'elenco) e nessuno a risposta multipla. Le scansioni non si applicano ai modelli a esercizi aperti, la cui pagina non mostra la sezione della lettura ottica.
 
 Il modello **A3 due esercizi aperti** stampa per ogni codice un A3 fronte-retro da piegare a metà, cioè quattro facciate A4:
 
@@ -425,6 +425,12 @@ Il modello **A3 due esercizi aperti** stampa per ogni codice un A3 fronte-retro 
 - i codici sono facoltativi: con le varianti con codice, personali o anonime come per la risposta multipla, si stampa un libretto per variante; senza codici si stampa un solo libretto uguale per tutti, con la prima variante di ogni esercizio: la prima stampa crea la variante unica senza codice, i cui elaborati si creano dalla tabella o a mano;
 - alla stampa si sceglie il formato: **A3 già imposto**, due pagine A3 orizzontali per codice (fronte con le pagine 4 e 1, retro con le pagine 2 e 3, da stampare fronte-retro sul lato corto), oppure **quattro pagine A4 in ordine**, lasciando l'impaginazione a libretto alla stampante;
 - se un testo non sta nella sua pagina il PDF non viene prodotto e il messaggio indica la pagina.
+
+Il modello **A3 tre esercizi aperti** (31 dicembre 2026) usa lo stesso libretto, con gli stessi codici facoltativi e formati di stampa: la pagina 1 ha l'intestazione e, sotto, spazio per continuare gli svolgimenti; le pagine 2, 3 e 4 hanno un esercizio ciascuna, nell'ordine del compito.
+
+Il modello **A4 due esercizi aperti** (31 dicembre 2026) stampa per ogni codice un A4 fronte-retro: sul fronte l'intestazione e l'esercizio 1, sul retro l'esercizio 2, ciascuno con lo spazio rimanente della facciata per lo svolgimento. Non c'è scelta del formato né «Retro capovolto»; i codici sono facoltativi come negli altri due.
+
+Il modello **A4 elenco di domande aperte** (31 dicembre 2026) stampa per ogni codice l'intestazione e, di seguito, tutti gli esercizi aperti del compito, da uno in su, senza spazio per le risposte, che si scrivono su altri fogli. Se le domande non stanno sul fronte continuano sul retro, senza dividere una domanda tra le facciate salvo che sia più alta di una facciata; se non bastano le due facciate il PDF non viene prodotto. Se almeno una variante usa il retro, le altre hanno il retro vuoto, così la stampa fronte-retro resta allineata. I codici sono facoltativi come negli altri modelli a esercizi aperti.
 
 Restano rinviati un modello A3 più generale (da uno a quattro esercizi, eventualmente misti) e la stampa di compiti misti. Le soluzioni si stampano dalla sezione «Per gli studenti» (vedi sopra, 16 dicembre 2026).
 
@@ -458,7 +464,7 @@ Decisioni del 10 dicembre 2026, implementate lo stesso giorno, sugli **esercizi 
 - il contenitore del corso ha una propria pagina, «Esercizi del corso» (`#/corsi/{id}/esercizi`, raggiungibile dalla pagina del corso): raccoglie le proposte di esercizi da cui scegliere per i compiti, prima di decidere in quale compito o parte (risposta multipla o aperta) usarle. Gli esercizi si scrivono, cercano, modificano e tolgono come nell'archivio personale, con l'elenco delle versioni; se esistono versioni più recenti visibili, per esempio ritoccate in un compito, la pagina dell'esercizio (del corso o dell'archivio) lo segnala e propone di usare la più recente; «Usa questa versione» sceglie una qualunque versione dell'elenco senza crearne di nuove e senza cambiare i compiti (16 dicembre 2026);
 - il contenitore del corso è distinto dagli esercizi dei compiti: aggiungere un esercizio del corso a un compito crea un riferimento del compito alla stessa revisione, senza copie; togliere l'esercizio dal corso non cambia i compiti. Nel compito, «Aggiungi esercizi» sceglie fra esercizi del corso (predefinito) e archivio personale, e ogni esercizio indica se è presente negli esercizi del corso o nel proprio archivio;
 - «Collega…» aggiunge un esercizio a un altro contenitore a cui si accede (l'archivio personale o gli esercizi di un altro corso) senza copiarlo, come previsto per i contenitori; un esercizio, cioè un albero di revisioni, compare al più una volta per contenitore;
-- il tipo dell'esercizio può cambiare in una nuova revisione (vedi «Esercizi a risposta aperta e modello A3»), così una proposta può diventare un esercizio a risposta multipla o aperto restando lo stesso esercizio, con la storia delle versioni;
+- il tipo dell'esercizio può cambiare in una nuova revisione (vedi «Esercizi a risposta aperta e modelli di stampa»), così una proposta può diventare un esercizio a risposta multipla o aperto restando lo stesso esercizio, con la storia delle versioni;
 - il corso avrà più docenti, e tutti accederanno agli esercizi del corso con gli stessi permessi. L'accesso è definito in un solo punto, l'insieme dei corsi in cui l'utente insegna, cioè i corsi di cui è docente (vedi «Docenti del corso»). Ogni revisione registra l'autore, quindi l'elenco delle versioni mostra chi ha proposto o modificato un esercizio.
 
 Stato al 6 dicembre 2026: sono implementati dati, backend, operazioni GraphQL e interfaccia (migrazione `0015`); il contenitore pubblico no. Il 10 dicembre si aggiungono la pagina degli esercizi del corso, il collegamento tra contenitori e il cambio di tipo, senza nuove migrazioni.
