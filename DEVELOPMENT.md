@@ -76,7 +76,7 @@ Le richieste GraphQL richiedono una sessione autenticata o un token API, salvo q
 
 ### Token API
 
-Le richieste con `Authorization: Bearer gradient_…` sono autenticate dal token, che sostituisce il cookie: un token non valido, scaduto o revocato produce 401 anche in presenza di una sessione valida. Non richiedono `X-Gradient-Request` né il controllo dell'`Origin`, perché il browser non allega da solo l'intestazione Authorization e quindi non c'è rischio CSRF.
+Le richieste con `Authorization: Bearer gradient_…` sono autenticate dal token, che sostituisce il cookie: un token non valido, scaduto o revocato produce 401 anche in presenza di una sessione valida. La durata si indica in giorni (`expiresInDays`) o in ore (`expiresInHours`), non entrambe; senza, il token non scade. Non richiedono `X-Gradient-Request` né il controllo dell'`Origin`, perché il browser non allega da solo l'intestazione Authorization e quindi non c'è rischio CSRF.
 
 ```bash
 curl https://gradient.example.org/graphql \

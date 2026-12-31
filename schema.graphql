@@ -197,8 +197,11 @@ input CreateApiTokenInput {
   name: String!
   readOnly: Boolean! = false
 
-  """Assente per un token senza scadenza."""
+  """Durata in giorni; senza giorni né ore il token non scade."""
   expiresInDays: Int = null
+
+  """Durata in ore, in alternativa ai giorni."""
+  expiresInHours: Int = null
 }
 
 input CreateCourseInput {

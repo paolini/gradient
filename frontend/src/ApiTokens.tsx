@@ -4,9 +4,21 @@ import { graphql, operations, requireSuccess } from './api';
 import type { ApiToken, MutationResult } from './api';
 import Dialog from './Dialog';
 import { useBreadcrumbs } from './breadcrumbs';
-import { LoadError, formatDateTime, message, Required, RequiredLegend } from './common';
+import { LoadError, formatDateTime, message, Required, RequiredLegend, SOURCE_URL } from './common';
 
-const DURATIONS = [{ label: '30 giorni', days: 30 }, { label: '90 giorni', days: 90 }, { label: '1 anno', days: 365 }, { label: 'Nessuna scadenza', days: null }];
+// Durate in ore; null per nessuna scadenza.
+const DURATIONS = [
+  { label: '1 ora', hours: 1 }, { label: '8 ore', hours: 8 }, { label: '1 giorno', hours: 24 }, { label: '7 giorni', hours: 7 * 24 },
+  { label: '30 giorni', hours: 30 * 24 }, { label: '90 giorni', hours: 90 * 24 }, { label: '1 anno', hours: 365 * 24 }, { label: 'Nessuna scadenza', hours: null },
+];
+
+/** Frase da incollare a un agente: indirizzo, token con permessi e scadenza, codice sorgente. */
+function agentPrompt(token: ApiToken, secret: string) {
+  const origin = window.location.origin;
+  return `Puoi accedere a Gradient (${origin}) per mio conto con l'API GraphQL ${origin}/graphql, usando l'intestazione «Authorization: Bearer ${secret}». `
+    + `Il token è ${token.readOnly ? 'in sola lettura' : 'in lettura e modifica'} e ${token.expiresAt ? `scade il ${formatDateTime(token.expiresAt)}` : 'non ha scadenza'}. `
+    + `Il codice sorgente, con lo schema dell'API (schema.graphql) e la documentazione (DOCUMENTATION.md), è in ${SOURCE_URL}.`;
+}
 
 const utc = (value: string) => new Date(value.endsWith('Z') ? value : `${value}Z`);
 
@@ -18,7 +30,7 @@ function Expiry({ value }: { value: string | null }) {
 function TokenForm({ onCreated }: { onCreated: (token: ApiToken, secret: string) => void }) {
   const [name, setName] = useState('');
   const [readOnly, setReadOnly] = useState(false);
-  const [duration, setDuration] = useState('90');
+  const [duration, setDuration] = useState(String(90 * 24));
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   async function submit(event: FormEvent) {
@@ -26,7 +38,7 @@ function TokenForm({ onCreated }: { onCreated: (token: ApiToken, secret: string)
     setPending(true); setError('');
     try {
       const data = await graphql<{ createApiToken: MutationResult<{ token: ApiToken | null; secret: string | null }> }>(operations.createApiToken, {
-        input: { name, readOnly, expiresInDays: duration ? Number(duration) : null },
+        input: { name, readOnly, expiresInHours: duration ? Number(duration) : null },
       });
       const result = requireSuccess(data.createApiToken);
       if (!result.token || !result.secret) throw new Error('Token non restituito dal server.');
@@ -43,7 +55,7 @@ function TokenForm({ onCreated }: { onCreated: (token: ApiToken, secret: string)
         <option value="read">Sola lettura</option>
       </select></label>
       <label>Scadenza<select value={duration} onChange={event => setDuration(event.target.value)}>
-        {DURATIONS.map(item => <option key={item.label} value={item.days ?? ''}>{item.label}</option>)}
+        {DURATIONS.map(item => <option key={item.label} value={item.hours ?? ''}>{item.label}</option>)}
       </select></label>
       <div className="dialog-actions"><button>Crea token</button></div>
     </fieldset>
@@ -51,16 +63,22 @@ function TokenForm({ onCreated }: { onCreated: (token: ApiToken, secret: string)
 }
 
 function CreatedToken({ token, secret, onClose }: { token: ApiToken; secret: string; onClose: () => void }) {
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<'token' | 'prompt' | ''>('');
+  const prompt = agentPrompt(token, secret);
   const example = `curl ${window.location.origin}/graphql \\\n  -H 'Authorization: Bearer ${secret}' \\\n  -H 'Content-Type: application/json' \\\n  -d '{"query": "{ courses { id name academicYear } }"}'`;
-  async function copy() {
-    try { await navigator.clipboard.writeText(secret); setCopied(true); } catch { setCopied(false); }
+  async function copy(what: 'token' | 'prompt') {
+    try { await navigator.clipboard.writeText(what === 'token' ? secret : prompt); setCopied(what); } catch { setCopied(''); }
   }
   return <>
     <p>Copia ora il token «{token.name}»: per sicurezza non verrà più mostrato. Chi lo possiede accede ai tuoi dati{token.readOnly ? ' in sola lettura' : ''}.</p>
     <div className="token-secret">
       <input readOnly value={secret} aria-label="Token" onFocus={event => event.target.select()} />
-      <button type="button" className="secondary" onClick={copy}>{copied ? 'Copiato' : 'Copia'}</button>
+      <button type="button" className="secondary" onClick={() => copy('token')}>{copied === 'token' ? 'Copiato' : 'Copia'}</button>
+    </div>
+    <p>Per farlo usare a un agente, incolla questa frase nella conversazione. Contiene il token: conviene una scadenza breve.</p>
+    <div className="token-secret">
+      <textarea readOnly rows={6} value={prompt} aria-label="Frase per un agente" onFocus={event => event.target.select()} />
+      <button type="button" className="secondary" onClick={() => copy('prompt')}>{copied === 'prompt' ? 'Copiata' : 'Copia frase'}</button>
     </div>
     <p>Esempio di utilizzo:</p>
     <pre className="token-example">{example}</pre>
@@ -100,12 +118,12 @@ export default function ApiTokensPage() {
   useBreadcrumbs([{ label: 'Token API' }]);
   return <>
     <div className="page-heading"><div>
-      <p>Per accedere a GraphQL da script e programmi, con l'intestazione <code>Authorization: Bearer …</code>.</p></div>
+      <p>Per accedere a GraphQL da script, programmi e agenti, con l'intestazione <code>Authorization: Bearer …</code>.</p></div>
       <button type="button" onClick={() => setCreating(true)}>+ Nuovo token</button></div>
     {state.error && <LoadError text={state.error} onRetry={() => { setState(current => ({ ...current, loading: true, error: '' })); setRevision(value => value + 1); }} />}
     {actionError && <p role="alert" className="error">{actionError}</p>}
     {state.loading ? <p role="status">Caricamento…</p> : !state.items.length && !state.error
-      ? <div className="empty-state"><p>Nessun token. Creane uno per usare Gradient da uno script.</p></div>
+      ? <div className="empty-state"><p>Nessun token. Creane uno per usare Gradient da uno script o con un agente.</p></div>
       : state.items.length > 0 && <div className="sheet table-scroll"><table>
           <thead><tr><th>Nome</th><th>Permessi</th><th>Creato</th><th>Scadenza</th><th>Ultimo utilizzo</th><th aria-label="Azioni"></th></tr></thead>
           <tbody>{state.items.map(token => <tr key={token.id}>

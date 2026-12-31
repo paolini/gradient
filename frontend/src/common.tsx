@@ -36,6 +36,9 @@ export function formatDate(value: string) {
   return `${Number(day)}.${Number(month)}.${year}`;
 }
 
+/** Repository pubblico del codice sorgente (AGPL). */
+export const SOURCE_URL = 'https://codeberg.org/paolini/gradient';
+
 export function formatDateTime(value: string) {
   // Il server memorizza l'ora UTC senza fuso: data come formatDate, ora locale hh:mm.
   const moment = new Date(value.endsWith('Z') ? value : `${value}Z`);

@@ -1870,17 +1870,23 @@ class Store:
         async with self.sessions() as session:
             return list(await session.scalars(select(ApiToken).where(ApiToken.user_id == self.user_id).order_by(ApiToken.created_at.desc(), ApiToken.id)))
 
-    async def create_api_token(self, name: str, read_only: bool, expires_in_days: int | None):
+    async def create_api_token(self, name: str, read_only: bool, expires_in_days: int | None, expires_in_hours: int | None = None):
         """Restituisce il token e il segreto in chiaro, mostrato una sola volta e mai salvato."""
         self.require_user()
         name = text(name, "name", 100)
         if expires_in_days is not None and not 1 <= expires_in_days <= MAX_TOKEN_DAYS:
             raise InputError("expiresInDays", f"La durata deve essere fra 1 e {MAX_TOKEN_DAYS} giorni.")
+        if expires_in_hours is not None:
+            if expires_in_days is not None:
+                raise InputError("expiresInHours", "Indicare la durata in ore oppure in giorni, non entrambe.")
+            if not 1 <= expires_in_hours <= MAX_TOKEN_DAYS * 24:
+                raise InputError("expiresInHours", f"La durata deve essere fra 1 e {MAX_TOKEN_DAYS * 24} ore.")
+        lifetime = timedelta(days=expires_in_days or 0, hours=expires_in_hours or 0)
         secret = API_TOKEN_PREFIX + secrets.token_urlsafe(32)
         created = now()
         token = ApiToken(id=new_id(), user_id=self.user_id, name=name, read_only=read_only, created_at=created,
                          token_hash=digest(secret),
-                         expires_at=created + timedelta(days=expires_in_days) if expires_in_days else None)
+                         expires_at=created + lifetime if lifetime else None)
         async with self.sessions.begin() as session:
             session.add(token)
         return token, secret

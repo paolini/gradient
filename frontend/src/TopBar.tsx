@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { MouseEvent } from 'react';
 import { mayLeave, useCurrentBreadcrumbs } from './breadcrumbs';
+import { SOURCE_URL } from './common';
 
 type User = { name: string; email: string; provider: string };
 
@@ -60,7 +61,7 @@ export default function TopBar({ user, pending = false, onLogout }: { user: User
           <div className="user-info"><strong>{user.name}</strong><span>{user.email}</span><span>Accesso con {provider}</span></div>
           <a ref={firstItemRef} role="menuitem" href="/#/esercizi" onClick={event => { setOpen(false); guarded(event); }}>Esercizi personali</a>
           <a role="menuitem" href="/#/token" onClick={event => { setOpen(false); guarded(event); }}>Token API</a>
-          <a role="menuitem" href="https://codeberg.org/paolini/gradient" target="_blank" rel="noopener noreferrer" onClick={() => setOpen(false)}>Codice sorgente (AGPL)</a>
+          <a role="menuitem" href={SOURCE_URL} target="_blank" rel="noopener noreferrer" onClick={() => setOpen(false)}>Codice sorgente (AGPL)</a>
           <button type="button" role="menuitem" disabled={pending} onClick={() => { setOpen(false); onLogout?.(); }}>Esci</button>
         </div>}
       </div>}

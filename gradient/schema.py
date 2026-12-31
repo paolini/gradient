@@ -1544,7 +1544,8 @@ class ApiToken:
 class CreateApiTokenInput:
     name: str
     read_only: bool = False
-    expires_in_days: int | None = strawberry.field(default=None, description="Assente per un token senza scadenza.")
+    expires_in_days: int | None = strawberry.field(default=None, description="Durata in giorni; senza giorni né ore il token non scade.")
+    expires_in_hours: int | None = strawberry.field(default=None, description="Durata in ore, in alternativa ai giorni.")
 
 
 @strawberry.type
@@ -2284,7 +2285,7 @@ class Mutation:
     @strawberry.mutation(description="Crea un token API; il segreto è restituito una sola volta.")
     async def create_api_token(self, info: Info, input: CreateApiTokenInput) -> CreatedApiToken:
         require_browser_session(info)
-        result = await mutate(info.context["store"].create_api_token(input.name, input.read_only, input.expires_in_days),
+        result = await mutate(info.context["store"].create_api_token(input.name, input.read_only, input.expires_in_days, input.expires_in_hours),
                               CreatedApiToken, "token", lambda pair: pair)
         if result.token is None:
             return result

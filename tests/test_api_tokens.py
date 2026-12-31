@@ -1,6 +1,6 @@
 import asyncio
 import os
-from datetime import timedelta
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -75,6 +75,10 @@ def test_real_api_tokens():
             reader = create(name='Esportazione', readOnly=True)
             assert full['secret'].startswith('gradient_') and full['token']['expiresAt'] and not full['token']['readOnly']
             assert reader['token']['expiresAt'] is None and reader['token']['readOnly']
+            brief = create(name='Agente', expiresInHours=1)
+            assert timedelta(minutes=59) < datetime.fromisoformat(brief['token']['expiresAt']) - now() <= timedelta(hours=1)
+            assert create(name='Troppo', expiresInHours=0)['errors'][0]['field'] == 'expiresInHours'
+            assert create(name='Doppia', expiresInDays=1, expiresInHours=1)['errors'][0]['field'] == 'expiresInHours'
             assert create(name='Troppo', expiresInDays=0)['errors'][0]['field'] == 'expiresInDays'
 
             # Il Bearer non richiede X-Gradient-Request e ignora l'Origin.
@@ -88,8 +92,8 @@ def test_real_api_tokens():
             assert api(full['secret'], '{ apiTokens { id } }').json()['errors'][0]['extensions']['code'] == 'SESSION_REQUIRED'
 
             listed = client.post('/graphql', headers=browser, json={'query': '{ apiTokens { name lastUsedAt } }'}).json()['data']['apiTokens']
-            assert {token['name'] for token in listed} == {'Script', 'Esportazione'}
-            assert all(token['lastUsedAt'] for token in listed)
+            assert {token['name'] for token in listed} == {'Script', 'Esportazione', 'Agente'}
+            assert all(token['lastUsedAt'] for token in listed if token['name'] != 'Agente')
             assert 'secret' not in str(listed)
 
             # Un cookie valido non salva un Bearer errato.
