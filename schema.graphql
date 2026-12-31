@@ -596,6 +596,11 @@ enum ExamTemplate {
   A4_OPEN
 
   """
+  Quattro esercizi aperti in due parti consegnate separatamente: due A4 fronte-retro per codice, ciascuno con l'intestazione completa e due esercizi, uno per facciata. Il tempo a disposizione vale per ciascuna parte.
+  """
+  A4_TWO_PARTS
+
+  """
   Uno o più esercizi aperti di seguito, senza spazio per le risposte: un A4 per codice, che continua sul retro se serve.
   """
   A4_LIST

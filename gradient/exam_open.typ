@@ -4,6 +4,9 @@
 // - "a3-three", tre esercizi sullo stesso libretto. Pagina 1: intestazione e spazio per continuare;
 //   pagine 2, 3 e 4: un esercizio ciascuna;
 // - "a4-open", due esercizi su un A4 fronte-retro. Fronte: intestazione ed esercizio 1; retro: esercizio 2;
+// - "a4-two-parts", quattro esercizi in due parti consegnate separatamente, un A4 fronte-retro ciascuna con
+//   l'intestazione completa: esercizi 1 e 2 nella prima, 3 e 4 nella seconda. Escono prima tutti i fogli
+//   della prima parte e poi tutti quelli della seconda, già divisi in due pacchi;
 // - "a4-list", quante domande si vuole una di seguito all'altra, senza spazio per le risposte, su un A4 che
 //   continua sul retro se serve; oltre le due facciate il foglio è segnalato nel riepilogo.
 // Per i libretti, con paper "a3" i fogli sono già imposti (fronte 4|1, retro 2|3, da stampare fronte-retro sul
@@ -41,13 +44,13 @@
   include dir + item.text + ".typ"
 }
 
-// Intestazione della pagina 1, seguita dal contenuto indicato.
-#let cover(sheet, body) = {
+// Intestazione della pagina 1, seguita dal contenuto indicato; part è il nome della parte, se il compito è diviso.
+#let cover(sheet, body, part: none) = {
   grid(columns: (1fr, auto), column-gutter: 6mm, align: (left + top, right + top),
     {
       text(size: 8.5pt, (data.course, data.date).filter(part => part != "").join(" · "))
       linebreak()
-      text(size: 14pt, weight: "bold", data.title)
+      text(size: 14pt, weight: "bold", if part != none [#data.title — #part] else { data.title })
     },
     if sheet.code != none {
       box(stroke: 0.8pt, inset: (x: 3mm, y: 2mm), align(center)[
@@ -61,7 +64,7 @@
     field("Cognome", sheet.last_name), field("Nome", sheet.first_name), field("Matricola", sheet.matricola))
   if data.duration > 0 {
     v(3mm)
-    text(size: 9.5pt)[Tempo a disposizione: *#data.duration minuti*]
+    text(size: 9.5pt)[Tempo a disposizione#if part != none [ per questa parte]: *#data.duration minuti*]
   }
   if data.header {
     v(3mm)
@@ -73,11 +76,18 @@
   body
 }
 
+#let parts = ("Prima parte", "Seconda parte")
+
 // Pagine logiche A4 di un compito, in ordine.
 #let bodies(sheet) = {
   let items = sheet.items
   if data.template == "a4-open" {
     (cover(sheet, v(2mm) + exercise(1, items.at(0))), exercise(2, items.at(1)))
+  } else if data.template == "a4-two-parts" {
+    parts.enumerate().map(((index, part)) => (
+      cover(sheet, v(2mm) + exercise(2 * index + 1, items.at(2 * index)), part: part),
+      exercise(2 * index + 2, items.at(2 * index + 1)),
+    )).flatten()
   } else if data.template == "a3-three" {
     (cover(sheet, note[Spazio per continuare gli svolgimenti: indicare il numero dell'esercizio.]),
       ..items.enumerate(start: 1).map(((number, item)) => exercise(number, item)))
@@ -90,8 +100,9 @@
 // Una pagina logica A4: il contenuto è ritagliato alla pagina e, se non ci sta, la pagina
 // viene segnalata nel riepilogo invece di sconfinare nella pagina accanto.
 #let logical(sheet, number, body) = {
+  let part = if data.template == "a4-two-parts" { parts.at(calc.quo(number - 1, 2)) }
   let footer = text(size: 7.5pt,
-    (if sheet.code != none { "Codice " + str(sheet.code) } else { none }, "pagina " + str(number)).filter(part => part != none).join(" · "))
+    (if sheet.code != none { "Codice " + str(sheet.code) } else { none }, part, "pagina " + str(number)).filter(part => part != none).join(" · "))
   box(width: page-width, height: page-height, clip: true, inset: (x: margin.x, top: margin.top, bottom: margin.bottom), {
     context {
       if measure(block(width: inner-width, body)).height > inner-height {
@@ -127,7 +138,11 @@
   }
 })
 
-#for (index, sheet) in data.sheets.enumerate() {
+// Due parti: prima il foglio della prima parte di ogni codice, poi quello della seconda.
+#if data.template == "a4-two-parts" {
+  let sheets = data.sheets.map(sheet => bodies(sheet).enumerate(start: 1).map(((number, body)) => logical(sheet, number, body)))
+  (sheets.map(pages => pages.slice(0, 2)) + sheets.map(pages => pages.slice(2))).flatten().join(pagebreak())
+} else { for (index, sheet) in data.sheets.enumerate() {
   if data.template == "a4-list" {
     list-sheet(index, sheet)
     continue
@@ -144,7 +159,7 @@
   } else {
     pages.join(pagebreak())
   }
-}
+} }
 
 // Riepilogo letto dal backend: pagine il cui contenuto non sta nella pagina.
 #context {

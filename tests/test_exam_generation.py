@@ -201,6 +201,35 @@ def test_open_templates_place_exercises_on_pages():
     assert render_exam_pdf(data, files, OPEN_TEMPLATE)[1] == [{"code": None, "page": 1}]
 
 
+def test_two_parts_are_separate_sheets():
+    """a4-two-parts: due fogli autonomi con intestazione completa, prima tutte le prime parti e poi le seconde."""
+    import pypdfium2
+    from gradient.exams import PrintSheet, open_print_document
+    from gradient.typst_render import OPEN_TEMPLATE, render_exam_pdf
+    exercises = [ExerciseCopy(f"e{number}", [{"text": f"Testo {number}.", "options": [], "correct": None}], False, "open") for number in range(1, 5)]
+    titles = {item.id: item.id for item in exercises}
+    layout = [{"exercise": item.id, "variant": 0, "options": []} for item in exercises]
+
+    def render(sheets):
+        data, files, _ = open_print_document("Analisi", "Scritto", "7.1.2027", "Istruzioni.", exercises, titles, {}, sheets, duration=60, template="a4-two-parts")
+        pdf, summary, _ = render_exam_pdf(data, files, OPEN_TEMPLATE)
+        return [page.get_textpage().get_text_range() for page in pypdfium2.PdfDocument(pdf)], summary
+
+    pages, summary = render([PrintSheet(101, "Rossi", "Ada", "123", layout), PrintSheet(102, "Bianchi", "Ugo", "456", layout)])
+    assert summary == [] and len(pages) == 8
+    for page, (code, name, number) in zip(pages, [(101, "Rossi", 1), (101, "", 2), (102, "Bianchi", 1), (102, "", 2),
+                                                   (101, "Rossi", 3), (101, "", 4), (102, "Bianchi", 3), (102, "", 4)], strict=True):
+        part = "Prima parte" if number <= 2 else "Seconda parte"
+        assert f"Esercizio {number}" in page and f"Testo {number}." in page
+        assert f"Codice {code} · {part} · pagina {number}" in page
+        if name:
+            for text in (name, "Matricola", "Analisi · 7.1.2027", f"Scritto — {part}", "60 minuti", "Istruzioni."):
+                assert text in page
+    assert len(render([PrintSheet(None, None, None, None, layout)])[0]) == 4
+    exercises[2].variants[0]["text"] = "Testo molto lungo. " * 1500
+    assert render([PrintSheet(None, None, None, None, layout)])[1] == [{"code": None, "page": 3}]
+
+
 def test_open_list_flows_to_the_back():
     """a4-list: domande di seguito; se un foglio usa il retro anche gli altri hanno due facciate, oltre è un errore."""
     import pypdfium2

@@ -87,6 +87,9 @@ def sheet_of(variant) -> PrintSheet:
     return PrintSheet(variant.code, variant.last_name, variant.first_name, variant.matricola, variant.layout)
 
 
+NUMBER_WORDS = {2: "due", 3: "tre", 4: "quattro"}
+
+
 def open_mismatch(data) -> JSONResponse | None:
     """Errore se gli esercizi non sono quelli richiesti dal modello a esercizi aperti del compito."""
     count = OPEN_TEMPLATES[data.exam.template]
@@ -95,7 +98,7 @@ def open_mismatch(data) -> JSONResponse | None:
         return None
     if count is None:
         return problem("Il modello di stampa richiede almeno un esercizio a risposta aperta e nessuno a risposta multipla.", "TEMPLATE_MISMATCH")
-    return problem(f"Il modello di stampa richiede esattamente {'due' if count == 2 else 'tre'} esercizi a risposta aperta "
+    return problem(f"Il modello di stampa richiede esattamente {NUMBER_WORDS[count]} esercizi a risposta aperta "
                    "e nessuno a risposta multipla.", "TEMPLATE_MISMATCH")
 
 
