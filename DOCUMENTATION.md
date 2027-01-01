@@ -104,7 +104,7 @@ Per usare GraphQL da script e programmi ogni utente può creare token API person
 
 - il token agisce come l'utente che lo ha creato e vede soltanto i corsi di cui è docente e i suoi esercizi;
 - alla creazione si sceglie fra accesso completo e sola lettura; un token in sola lettura non può eseguire alcuna mutation;
-- alla creazione si sceglie la scadenza fra un'ora, 8 ore, un giorno, 7 giorni (31 dicembre 2026), 30 giorni, 90 giorni, un anno o nessuna scadenza; ogni token è revocabile in qualsiasi momento;
+- alla creazione si sceglie la scadenza fra un'ora, 8 ore, un giorno, 7 giorni (31 dicembre 2026), 30 giorni, 90 giorni, un anno o nessuna scadenza; sono proposti un'ora e un nome con data e ora («Agente 31.12.2026 19:05»), e la pagina spiega come usare, consegnare a un agente e revocare un token; ogni token è revocabile in qualsiasi momento;
 - il token è mostrato una sola volta alla creazione; Gradient ne conserva soltanto un'impronta e, per ciascuno, nome, permessi, date di creazione e scadenza e l'ultimo utilizzo approssimato all'ora;
 - insieme al token si può copiare una frase da incollare a un agente, con indirizzo di Gradient e dell'API, token, permessi, scadenza e indirizzo del codice sorgente su Codeberg (31 dicembre 2026);
 - i token si creano, elencano e revocano soltanto dall'interfaccia web dopo il login, non tramite un altro token;

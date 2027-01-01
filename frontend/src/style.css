@@ -223,6 +223,9 @@ button.secondary.danger:hover { background: #fff0ec; }
 .token-secret textarea { flex: 1; font-size: 13px; }
 .token-secret input { font-family: ui-monospace, monospace; font-size: 13px; }
 .token-example { overflow-x: auto; padding: 12px; margin: 0 0 16px; background: #f3f6f5; border-radius: 8px; font-size: 12px; white-space: pre; }
+.token-help { max-width: 80ch; margin-bottom: 24px; }
+.token-form .hint { margin: -10px 0 18px; }
+.token-help li { margin-bottom: 6px; }
 .token-expired { color: #a3462b; }
 td.token-actions { text-align: right; }
 

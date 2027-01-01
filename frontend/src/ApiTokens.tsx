@@ -28,9 +28,10 @@ function Expiry({ value }: { value: string | null }) {
 }
 
 function TokenForm({ onCreated }: { onCreated: (token: ApiToken, secret: string) => void }) {
-  const [name, setName] = useState('');
+  // Nome proposto, da cambiare se serve: data e ora distinguono i token creati per usi diversi.
+  const [name, setName] = useState(() => `Agente ${formatDateTime(new Date().toISOString())}`);
   const [readOnly, setReadOnly] = useState(false);
-  const [duration, setDuration] = useState(String(90 * 24));
+  const [duration, setDuration] = useState('1');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   async function submit(event: FormEvent) {
@@ -46,17 +47,22 @@ function TokenForm({ onCreated }: { onCreated: (token: ApiToken, secret: string)
     } catch (failure) { setError(message(failure, 'Creazione non riuscita.')); }
     finally { setPending(false); }
   }
-  return <form onSubmit={submit}>{error && <p role="alert" className="error">{error}</p>}
+  return <form className="token-form" onSubmit={submit}>{error && <p role="alert" className="error">{error}</p>}
     <fieldset disabled={pending}>
       <RequiredLegend />
-      <label><span>Nome<Required /></span><input value={name} onChange={event => setName(event.target.value)} maxLength={100} required autoFocus /></label>
+      <label><span>Nome<Required /></span><input value={name} onChange={event => setName(event.target.value)} maxLength={100} required autoFocus onFocus={event => event.target.select()} /></label>
+      <p className="hint">Serve soltanto a te, per riconoscere il token nell'elenco e revocare quello giusto.</p>
       <label>Permessi<select value={readOnly ? 'read' : 'full'} onChange={event => setReadOnly(event.target.value === 'read')}>
         <option value="full">Accesso completo (lettura e modifica)</option>
         <option value="read">Sola lettura</option>
       </select></label>
+      <p className="hint">{readOnly ? 'Può leggere tutto ciò che vedi tu, compresi i dati degli studenti, ma non modificare nulla.'
+        : 'Può leggere, modificare ed eliminare tutto ciò che puoi tu, nei tuoi corsi e nei tuoi esercizi. Se basta consultare i dati, scegli la sola lettura.'}</p>
       <label>Scadenza<select value={duration} onChange={event => setDuration(event.target.value)}>
         {DURATIONS.map(item => <option key={item.label} value={item.hours ?? ''}>{item.label}</option>)}
       </select></label>
+      <p className="hint">{duration ? 'Alla scadenza il token smette di funzionare da solo. Scegli la durata più breve che basta al lavoro da fare.'
+        : 'Il token resta valido finché non lo revochi: sceglilo soltanto per programmi che lo conservano in modo sicuro.'}</p>
       <div className="dialog-actions"><button>Crea token</button></div>
     </fieldset>
   </form>;
@@ -120,6 +126,17 @@ export default function ApiTokensPage() {
     <div className="page-heading"><div>
       <p>Per accedere a GraphQL da script, programmi e agenti, con l'intestazione <code>Authorization: Bearer …</code>.</p></div>
       <button type="button" onClick={() => setCreating(true)}>+ Nuovo token</button></div>
+    <section className="token-help" aria-labelledby="token-help-title">
+      <h2 id="token-help-title">Come si usa</h2>
+      <p>Un token permette a un programma o a un agente (per esempio un assistente basato su intelligenza artificiale) di lavorare su Gradient per tuo conto, senza conoscere la tua password: vede i tuoi corsi, compresi i dati degli studenti, e i tuoi esercizi.</p>
+      <ol>
+        <li>Premi «+ Nuovo token» e scegli permessi e scadenza. Per un lavoro con un agente di solito basta un'ora.</li>
+        <li>Copia la frase proposta e incollala nella conversazione con l'agente, aggiungendo la tua richiesta: contiene l'indirizzo di Gradient, il token e l'indirizzo del codice sorgente. Per uno script copia soltanto il token.</li>
+        <li>Fallo subito: il token si vede soltanto alla creazione. Se lo perdi, revocalo e creane un altro.</li>
+        <li>A lavoro finito premi «Revoca»: il token smette subito di funzionare. Uscire da Gradient non lo revoca.</li>
+      </ol>
+      <p>Chi ha il token può agire al posto tuo: non pubblicarlo e non inviarlo a persone o servizi di cui non ti fidi. Ciò che un agente legge passa anche dal servizio che lo gestisce. Con un token non si possono gestire altri token, docenti, inviti e condivisioni, né eliminare un corso.</p>
+    </section>
     {state.error && <LoadError text={state.error} onRetry={() => { setState(current => ({ ...current, loading: true, error: '' })); setRevision(value => value + 1); }} />}
     {actionError && <p role="alert" className="error">{actionError}</p>}
     {state.loading ? <p role="status">Caricamento…</p> : !state.items.length && !state.error
