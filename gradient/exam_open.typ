@@ -46,33 +46,33 @@
 
 // Intestazione della pagina 1, seguita dal contenuto indicato; part è il nome della parte, se il compito è diviso.
 #let cover(sheet, body, part: none) = {
-  grid(columns: (1fr, auto), column-gutter: 6mm, align: (left + top, right + top),
-    {
-      text(size: 8.5pt, (data.course, data.date).filter(part => part != "").join(" · "))
-      linebreak()
-      text(size: 14pt, weight: "bold", if part != none [#data.title — #part] else { data.title })
-    },
-    if sheet.code != none {
-      box(stroke: 0.8pt, inset: (x: 3mm, y: 2mm), align(center)[
-        #text(size: 7pt)[Codice] \
-        #text(size: 16pt, weight: "bold", str(sheet.code))
-      ])
-    },
-  )
-  v(3mm)
-  grid(columns: (1fr, 1fr, 32mm), column-gutter: 4mm,
-    field("Cognome", sheet.last_name), field("Nome", sheet.first_name), field("Matricola", sheet.matricola))
-  if data.duration > 0 {
+  // Un riquadro e non una riga sotto, che si confonderebbe con quelle dei dati da compilare.
+  block(width: 100%, stroke: 0.5pt, radius: 2mm, inset: 4mm, below: 4mm, {
+    grid(columns: (1fr, auto), column-gutter: 6mm, align: (left + top, right + top),
+      {
+        text(size: 8.5pt, (data.course, data.date).filter(part => part != "").join(" · "))
+        linebreak()
+        text(size: 14pt, weight: "bold", if part != none [#data.title — #part] else { data.title })
+      },
+      if sheet.code != none {
+        box(stroke: 0.8pt, inset: (x: 3mm, y: 2mm), align(center)[
+          #text(size: 7pt)[Codice] \
+          #text(size: 16pt, weight: "bold", str(sheet.code))
+        ])
+      },
+    )
     v(3mm)
-    text(size: 9.5pt)[Tempo a disposizione#if part != none [ per questa parte]: *#data.duration minuti*]
-  }
-  if data.header {
-    v(3mm)
-    include dir + "header.typ"
-  }
-  v(3mm)
-  line(length: 100%, stroke: 0.4pt)
-  v(1mm)
+    grid(columns: (1fr, 1fr, 32mm), column-gutter: 4mm,
+      field("Cognome", sheet.last_name), field("Nome", sheet.first_name), field("Matricola", sheet.matricola))
+    if data.duration > 0 {
+      v(3mm)
+      text(size: 9.5pt)[Tempo a disposizione#if part != none [ per questa parte]: *#data.duration minuti*]
+    }
+    if data.header {
+      v(3mm)
+      include dir + "header.typ"
+    }
+  })
   body
 }
 

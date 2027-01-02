@@ -419,7 +419,7 @@ Decisioni concordate il 6 dicembre 2026, implementate:
 
 Il modello **A3 due esercizi aperti** stampa per ogni codice un A3 fronte-retro da piegare a metà, cioè quattro facciate A4:
 
-- pagina 1: in testa corso, data, titolo, cognome, nome e matricola (stampati nei compiti personali, da compilare negli altri), il codice se c'è, il tempo a disposizione e l'intestazione facoltativa del compito per brevi istruzioni; il resto è spazio per lo svolgimento dell'esercizio 2;
+- pagina 1: in testa corso, data, titolo, cognome, nome e matricola (stampati nei compiti personali, da compilare negli altri), il codice se c'è, il tempo a disposizione e l'intestazione facoltativa del compito per brevi istruzioni, tutto dentro un riquadro (dal 2 gennaio 2027, in tutti i modelli a esercizi aperti, al posto di una riga orizzontale sotto l'intestazione, che si confondeva con quelle da compilare); il resto è spazio per lo svolgimento dell'esercizio 2;
 - pagina 2: «Esercizio 1», con il punteggio se indicato (per esempio «Esercizio 1 (8 punti)»), e il testo; lo svolgimento prosegue nella pagina 3;
 - pagina 4: «Esercizio 2» con punteggio e testo; lo svolgimento prosegue nella pagina 1;
 - ogni pagina riporta in basso il codice, se c'è, e il numero di pagina;
