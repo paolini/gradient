@@ -230,6 +230,44 @@ def test_two_parts_are_separate_sheets():
     assert render([PrintSheet(None, None, None, None, layout)])[1] == [{"code": None, "page": 3}]
 
 
+def test_two_parts_a3_are_separate_booklets():
+    """a3-two-parts: due libretti A3 autonomi, disposti come nel modello a3, prima tutte le prime parti."""
+    import pypdfium2
+    from gradient.exams import PrintSheet, open_print_document
+    from gradient.typst_render import OPEN_TEMPLATE, render_exam_pdf
+    exercises = [ExerciseCopy(f"e{number}", [{"text": f"Testo {number}.", "options": [], "correct": None}], False, "open") for number in range(1, 5)]
+    titles = {item.id: item.id for item in exercises}
+    layout = [{"exercise": item.id, "variant": 0, "options": []} for item in exercises]
+    sheets = [PrintSheet(101, "Rossi", "Ada", "123", layout), PrintSheet(102, "Bianchi", "Ugo", "456", layout)]
+
+    def render(**options):
+        data, files, _ = open_print_document("Analisi", "Scritto", "", "Istruzioni.", exercises, titles, {}, sheets, duration=60, template="a3-two-parts", **options)
+        pdf, summary, _ = render_exam_pdf(data, files, OPEN_TEMPLATE)
+        return [(round(page.get_width() / 72 * 25.4), page.get_textpage().get_text_range()) for page in pypdfium2.PdfDocument(pdf)], summary
+
+    def texts(page):
+        return [number for number in range(1, 5) if f"Testo {number}." in page]
+
+    pages, summary = render(paper="a4")
+    assert summary == [] and [width for width, _ in pages] == [210] * 16
+    for start, code, name, part, first in [(0, 101, "Rossi", "Prima parte", 1), (4, 102, "Bianchi", "Prima parte", 1),
+                                           (8, 101, "Rossi", "Seconda parte", 3), (12, 102, "Bianchi", "Seconda parte", 3)]:
+        booklet = [text for _, text in pages[start:start + 4]]
+        first_page = 1 if first == 1 else 5
+        assert [texts(page) for page in booklet] == [[], [first], [], [first + 1]]
+        for text in (name, f"Scritto — {part}", "60 minuti", "Istruzioni.", f"esercizio {first + 1}, che inizia a pagina {first_page + 3}"):
+            assert text in booklet[0]
+        for offset, page in enumerate(booklet):
+            assert f"Codice {code} · {part} · pagina {first_page + offset}" in page
+    # Imposti: per ogni libretto fronte (4|1) e retro (2|3).
+    for flip_back in (False, True):
+        imposed, summary = render(flip_back=flip_back)
+        assert summary == [] and [width for width, _ in imposed] == [420] * 8
+        assert [texts(page) for _, page in imposed] == [[2], [1], [2], [1], [4], [3], [4], [3]]
+    exercises[3].variants[0]["text"] = "Testo molto lungo. " * 1500
+    assert render()[1] == [{"code": 101, "page": 8}, {"code": 102, "page": 8}]
+
+
 def test_open_list_flows_to_the_back():
     """a4-list: domande di seguito; se un foglio usa il retro anche gli altri hanno due facciate, oltre è un errore."""
     import pypdfium2

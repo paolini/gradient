@@ -7,6 +7,8 @@
 // - "a4-two-parts", quattro esercizi in due parti consegnate separatamente, un A4 fronte-retro ciascuna con
 //   l'intestazione completa: esercizi 1 e 2 nella prima, 3 e 4 nella seconda. Escono prima tutti i fogli
 //   della prima parte e poi tutti quelli della seconda, già divisi in due pacchi;
+// - "a3-two-parts", come sopra ma ogni parte è un libretto A3 disposto come in "a3": esercizi 1 e 2 nel
+//   primo (pagine 1-4), 3 e 4 nel secondo (pagine 5-8);
 // - "a4-list", quante domande si vuole una di seguito all'altra, senza spazio per le risposte, su un A4 che
 //   continua sul retro se serve; oltre le due facciate il foglio è segnalato nel riepilogo.
 // Per i libretti, con paper "a3" i fogli sono già imposti (fronte 4|1, retro 2|3, da stampare fronte-retro sul
@@ -77,6 +79,16 @@
 }
 
 #let parts = ("Prima parte", "Seconda parte")
+// Pagine logiche di ciascuna parte, per i modelli in due parti; none per gli altri.
+#let part-pages = ("a4-two-parts": 2, "a3-two-parts": 4).at(data.template, default: none)
+
+// Le quattro pagine di un libretto con due esercizi, numerati da first; le pagine da first-page.
+#let booklet(sheet, items, first: 1, first-page: 1, part: none) = (
+  cover(sheet, note[Continua lo svolgimento dell'esercizio #(first + 1), che inizia a pagina #(first-page + 3).], part: part),
+  exercise(first, items.at(0)),
+  note[Svolgimento dell'esercizio #first.],
+  exercise(first + 1, items.at(1)),
+)
 
 // Pagine logiche A4 di un compito, in ordine.
 #let bodies(sheet) = {
@@ -88,19 +100,21 @@
       cover(sheet, v(2mm) + exercise(2 * index + 1, items.at(2 * index)), part: part),
       exercise(2 * index + 2, items.at(2 * index + 1)),
     )).flatten()
+  } else if data.template == "a3-two-parts" {
+    parts.enumerate().map(((index, part)) => booklet(sheet, items.slice(2 * index, 2 * index + 2),
+      first: 2 * index + 1, first-page: 4 * index + 1, part: part)).flatten()
   } else if data.template == "a3-three" {
     (cover(sheet, note[Spazio per continuare gli svolgimenti: indicare il numero dell'esercizio.]),
       ..items.enumerate(start: 1).map(((number, item)) => exercise(number, item)))
   } else {
-    (cover(sheet, note[Continua lo svolgimento dell'esercizio 2, che inizia a pagina 4.]),
-      exercise(1, items.at(0)), note[Svolgimento dell'esercizio 1.], exercise(2, items.at(1)))
+    booklet(sheet, items)
   }
 }
 
 // Una pagina logica A4: il contenuto è ritagliato alla pagina e, se non ci sta, la pagina
 // viene segnalata nel riepilogo invece di sconfinare nella pagina accanto.
 #let logical(sheet, number, body) = {
-  let part = if data.template == "a4-two-parts" { parts.at(calc.quo(number - 1, 2)) }
+  let part = if part-pages != none { parts.at(calc.quo(number - 1, part-pages)) }
   let footer = text(size: 7.5pt,
     (if sheet.code != none { "Codice " + str(sheet.code) } else { none }, part, "pagina " + str(number)).filter(part => part != none).join(" · "))
   box(width: page-width, height: page-height, clip: true, inset: (x: margin.x, top: margin.top, bottom: margin.bottom), {
@@ -138,28 +152,24 @@
   }
 })
 
-// Due parti: prima il foglio della prima parte di ogni codice, poi quello della seconda.
-#if data.template == "a4-two-parts" {
+// Facciate di stampa di un gruppo di pagine logiche: un libretto A3 imposto oppure le pagine A4 in ordine.
+#let faces(pages) = if data.paper == "a3" {
+  // Retro capovolto, per le stampanti che ignorano il lato di rilegatura del fronte-retro.
+  let back = grid(columns: 2, pages.at(1), pages.at(2))
+  // Fronte: 4 a sinistra e 1 a destra; retro: 2 a sinistra e 3 a destra.
+  (grid(columns: 2, pages.at(3), pages.at(0)), if data.flip_back { rotate(180deg, back) } else { back })
+} else { pages }
+
+#if data.template == "a4-list" {
+  for (index, sheet) in data.sheets.enumerate() { list-sheet(index, sheet) }
+} else {
   let sheets = data.sheets.map(sheet => bodies(sheet).enumerate(start: 1).map(((number, body)) => logical(sheet, number, body)))
-  (sheets.map(pages => pages.slice(0, 2)) + sheets.map(pages => pages.slice(2))).flatten().join(pagebreak())
-} else { for (index, sheet) in data.sheets.enumerate() {
-  if data.template == "a4-list" {
-    list-sheet(index, sheet)
-    continue
-  }
-  let pages = bodies(sheet).enumerate(start: 1).map(((number, body)) => logical(sheet, number, body))
-  if index > 0 { pagebreak() }
-  if data.paper == "a3" {
-    // Fronte: 4 a sinistra e 1 a destra; retro: 2 a sinistra e 3 a destra.
-    grid(columns: 2, pages.at(3), pages.at(0))
-    pagebreak()
-    // Retro capovolto, per le stampanti che ignorano il lato di rilegatura del fronte-retro.
-    let back = grid(columns: 2, pages.at(1), pages.at(2))
-    if data.flip_back { rotate(180deg, back) } else { back }
-  } else {
-    pages.join(pagebreak())
-  }
-} }
+  // Due parti: prima il foglio della prima parte di ogni codice, poi quello della seconda.
+  let groups = if part-pages != none {
+    sheets.map(pages => pages.slice(0, part-pages)) + sheets.map(pages => pages.slice(part-pages))
+  } else { sheets }
+  groups.map(faces).flatten().join(pagebreak())
+}
 
 // Riepilogo letto dal backend: pagine il cui contenuto non sta nella pagina.
 #context {

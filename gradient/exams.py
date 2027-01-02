@@ -9,8 +9,9 @@ MAX_CODES_PER_EXAM = 2000
 # Modelli di stampa a esercizi aperti (gradient/exam_open.typ), con il numero di esercizi che richiedono:
 # a3 due esercizi e a3-three tre su un A3 a libretto, a4-open due su un A4 fronte-retro,
 # a4-two-parts quattro su due A4 fronte-retro consegnati separatamente (prima e seconda parte),
+# a3-two-parts quattro su due A3 a libretto, anch'essi consegnati separatamente,
 # a4-list quanti se ne vuole (None), senza spazio per le risposte, su un A4 al più fronte-retro.
-OPEN_TEMPLATES = {"a3": 2, "a3-three": 3, "a4-open": 2, "a4-two-parts": 4, "a4-list": None}
+OPEN_TEMPLATES = {"a3": 2, "a3-three": 3, "a4-open": 2, "a4-two-parts": 4, "a3-two-parts": 4, "a4-list": None}
 
 
 @dataclass

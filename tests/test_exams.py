@@ -742,6 +742,8 @@ def test_open_exercises_and_a3_print(users):
     # Due parti: quattro esercizi aperti, qui ce ne sono tre.
     assert set_template(client, exam_id, "A4_TWO_PARTS")["exam"]["template"] == "A4_TWO_PARTS"
     assert client.get(url).json()["code"] == "TEMPLATE_MISMATCH"
+    assert set_template(client, exam_id, "A3_TWO_PARTS")["exam"]["template"] == "A3_TWO_PARTS"
+    assert client.get(url).json()["code"] == "TEMPLATE_MISMATCH"
     # Elenco di domande: qualunque numero di esercizi aperti.
     assert set_template(client, exam_id, "A4_LIST")["exam"]["template"] == "A4_LIST"
     assert client.get(url).status_code == 200

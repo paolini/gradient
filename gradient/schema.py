@@ -758,6 +758,7 @@ class ExamTemplate(Enum):
     A3_THREE = strawberry.enum_value("a3-three", description="Tre esercizi aperti: un A3 fronte-retro piegato a libretto per codice, con un esercizio in ciascuna delle pagine 2, 3 e 4.")
     A4_OPEN = strawberry.enum_value("a4-open", description="Due esercizi aperti: un A4 fronte-retro per codice, con un esercizio per facciata.")
     A4_TWO_PARTS = strawberry.enum_value("a4-two-parts", description="Quattro esercizi aperti in due parti consegnate separatamente: due A4 fronte-retro per codice, ciascuno con l'intestazione completa e due esercizi, uno per facciata. Il tempo a disposizione vale per ciascuna parte.")
+    A3_TWO_PARTS = strawberry.enum_value("a3-two-parts", description="Quattro esercizi aperti in due parti consegnate separatamente: due A3 fronte-retro piegati a libretto per codice, ciascuno con l'intestazione completa e due esercizi, disposti come nel modello A3. Il tempo a disposizione vale per ciascuna parte.")
     A4_LIST = strawberry.enum_value("a4-list", description="Uno o più esercizi aperti di seguito, senza spazio per le risposte: un A4 per codice, che continua sul retro se serve.")
 
 

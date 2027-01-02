@@ -1,5 +1,5 @@
 """Stampa dei compiti: un foglio A4 solo fronte per codice (risposta multipla) oppure, per
-gli esercizi aperti, un A3 fronte-retro a libretto (due o tre esercizi) o un A4 (due, uno per
+gli esercizi aperti, un A3 fronte-retro a libretto (due o tre esercizi, o quattro su due libretti) o un A4 (due, uno per
 facciata, oppure un elenco di domande senza spazio per le risposte)."""
 import io
 import json

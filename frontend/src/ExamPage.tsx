@@ -14,13 +14,14 @@ import { stableRead, useLiveUpdates } from './live';
 
 const variantsLabel = (count: number) => count === 1 ? '1 variante' : `${count} varianti`;
 const pointsLabel = (points: string) => points === '1' ? '1 punto' : `${points} punti`;
-const TEMPLATE_NAMES: Record<ExamTemplate, string> = { A4: 'A4 risposta multipla', A3: 'A3 due esercizi aperti', A3_THREE: 'A3 tre esercizi aperti', A4_OPEN: 'A4 due esercizi aperti', A4_TWO_PARTS: 'A4 quattro esercizi aperti in due parti', A4_LIST: 'A4 elenco di domande aperte' };
+const TEMPLATE_NAMES: Record<ExamTemplate, string> = { A4: 'A4 risposta multipla', A3: 'A3 due esercizi aperti', A3_THREE: 'A3 tre esercizi aperti', A4_OPEN: 'A4 due esercizi aperti', A4_TWO_PARTS: 'A4 quattro esercizi aperti in due parti', A3_TWO_PARTS: 'A3 quattro esercizi aperti in due parti', A4_LIST: 'A4 elenco di domande aperte' };
 // Disposizione delle pagine dei modelli a esercizi aperti; il modello A4 è a risposta multipla.
 const OPEN_HINTS: Record<Exclude<ExamTemplate, 'A4'>, string> = {
   A3: "Pagina 1: intestazione e spazio per l'esercizio 2; pagina 2: esercizio 1, che prosegue nella 3; pagina 4: esercizio 2. Servono esattamente due esercizi a risposta aperta.",
   A3_THREE: 'Pagina 1: intestazione e spazio per continuare gli svolgimenti; pagine 2, 3 e 4: un esercizio ciascuna. Servono esattamente tre esercizi a risposta aperta.',
   A4_OPEN: 'Fronte: intestazione ed esercizio 1; retro: esercizio 2. Servono esattamente due esercizi a risposta aperta.',
   A4_TWO_PARTS: 'Due fogli da consegnare separatamente, ciascuno con tutta l\'intestazione: prima parte con gli esercizi 1 (fronte) e 2 (retro), seconda parte con gli esercizi 3 e 4. Il tempo a disposizione vale per ciascuna parte. Servono esattamente quattro esercizi a risposta aperta.',
+  A3_TWO_PARTS: 'Due libretti da consegnare separatamente, ciascuno con tutta l\'intestazione e disposto come nel modello A3 con due esercizi: prima parte con gli esercizi 1 e 2, seconda parte con gli esercizi 3 e 4. Il tempo a disposizione vale per ciascuna parte. Servono esattamente quattro esercizi a risposta aperta.',
   A4_LIST: 'Intestazione e domande una di seguito all\'altra, senza spazio per le risposte, da scrivere su altri fogli; se serve si continua sul retro. Serve almeno un esercizio a risposta aperta.',
 };
 type Paper = 'a3' | 'a4';
@@ -75,6 +76,7 @@ function SettingsForm({ exam, tables, onSaved }: { exam: Exam; tables: CourseTab
           <option value="A3_THREE">{TEMPLATE_NAMES.A3_THREE}: un A3 fronte-retro piegato a libretto</option>
           <option value="A4_OPEN">{TEMPLATE_NAMES.A4_OPEN}: un foglio fronte-retro, un esercizio per facciata</option>
           <option value="A4_TWO_PARTS">{TEMPLATE_NAMES.A4_TWO_PARTS}: due fogli fronte-retro consegnati separatamente</option>
+          <option value="A3_TWO_PARTS">{TEMPLATE_NAMES.A3_TWO_PARTS}: due A3 a libretto consegnati separatamente</option>
           <option value="A4_LIST">{TEMPLATE_NAMES.A4_LIST}: un foglio, senza spazio per le risposte</option>
         </select></label>
         {template !== 'A4' && <p className="hint">{OPEN_HINTS[template]}</p>}
@@ -89,7 +91,7 @@ function SettingsForm({ exam, tables, onSaved }: { exam: Exam; tables: CourseTab
         <label className="header-field">Intestazione<textarea className="typst" rows={3} value={header} onChange={event => setHeader(event.target.value)}
           spellCheck={false} /></label>
         <p className="hint">{template !== 'A4'
-          ? `Testo Typst stampato in testa ${template === 'A4_TWO_PARTS' ? 'al foglio di ciascuna parte' : 'alla pagina 1'}, per esempio brevi istruzioni. Corso, data, titolo, nome, matricola, codice e tempo sono già inclusi.`
+          ? `Testo Typst stampato in testa ${template === 'A4_TWO_PARTS' || template === 'A3_TWO_PARTS' ? 'al foglio di ciascuna parte' : 'alla pagina 1'}, per esempio brevi istruzioni. Corso, data, titolo, nome, matricola, codice e tempo sono già inclusi.`
           : 'Testo Typst stampato in ogni foglio prima delle domande, per esempio le istruzioni. Corso, data, titolo, codice, tempo e punteggi sono già inclusi.'}</p>
         <div className="form-actions"><span role="status" className="notice">{notice}</span>
           <button disabled={!dirty}>Salva impostazioni</button></div>
@@ -440,7 +442,7 @@ function VariantsSection({ exam, tables, onChange }: { exam: Exam; tables: Cours
   const [flipBack, setFlipBack] = useState(() => localStorage.getItem(FLIP_BACK_KEY) === 'true');
   const open = exam.template !== 'A4';
   // Libretto A3: si sceglie il formato del PDF.
-  const booklet = exam.template === 'A3' || exam.template === 'A3_THREE';
+  const booklet = exam.template === 'A3' || exam.template === 'A3_THREE' || exam.template === 'A3_TWO_PARTS';
   const coded = exam.variants.filter(variant => variant.code !== null);
   const single = exam.variants.length === 1 && coded.length === 0 ? exam.variants[0] : null;
   const printable = coded.length > 0 || (open && exam.exercises.length > 0);
@@ -534,7 +536,7 @@ function VariantsSection({ exam, tables, onChange }: { exam: Exam; tables: Cours
         {/* Con sole varianti da stampare il PDF di tutte coincide con quello delle varianti da stampare. */}
         {(coded.length === 0 || unprinted.length < coded.length) && <button type="button" disabled={busy} onClick={() => void print('pdf')}>{printing === 'all' ? <><Spinner />Preparazione PDF…</> : coded.length ? 'Scarica PDF di tutte le varianti' : open ? 'Scarica PDF senza codici' : 'Scarica PDF'}</button>}
       </div>}</div>
-    {open && <p className="hint">I codici sono facoltativi: senza codici si stampa un solo foglio uguale per tutti, con la prima variante di ogni esercizio e nome e matricola da compilare (variante unica). {booklet ? 'Il PDF A3 va stampato fronte-retro sul lato corto e piegato a metà.' : exam.template === 'A4_LIST' ? 'Se le domande continuano sul retro, il PDF va stampato fronte-retro.' : exam.template === 'A4_TWO_PARTS' ? 'Il PDF va stampato fronte-retro: contiene prima i fogli della prima parte e poi quelli della seconda, da consegnare separatamente.' : 'Il PDF va stampato fronte-retro.'}</p>}
+    {open && <p className="hint">I codici sono facoltativi: senza codici si stampa un solo foglio uguale per tutti, con la prima variante di ogni esercizio e nome e matricola da compilare (variante unica). {booklet ? `Il PDF A3 va stampato fronte-retro sul lato corto e piegato a metà.${exam.template === 'A3_TWO_PARTS' ? ' Contiene prima i libretti della prima parte e poi quelli della seconda, da consegnare separatamente.' : ''}` : exam.template === 'A4_LIST' ? 'Se le domande continuano sul retro, il PDF va stampato fronte-retro.' : exam.template === 'A4_TWO_PARTS' ? 'Il PDF va stampato fronte-retro: contiene prima i fogli della prima parte e poi quelli della seconda, da consegnare separatamente.' : 'Il PDF va stampato fronte-retro.'}</p>}
     {single && <p className="variant-summary">Variante unica senza codice{single.printedAt ? `, stampata il ${formatDateTime(single.printedAt)}` : ''}. I suoi elaborati si creano per studente, nell'elenco degli elaborati.</p>}
     {coded.length > 0 && <div className="variant-groups">
       <p>{definitive.length ? <><strong>{variantCount(definitive.length)} {definitive.length === 1 ? 'definitiva' : 'definitive'}</strong>: {definitive.length === 1 ? 'ha un elaborato e compare' : 'hanno un elaborato e compaiono'} nell'elenco degli elaborati.</>
