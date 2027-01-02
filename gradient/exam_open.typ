@@ -84,9 +84,9 @@
 
 // Le quattro pagine di un libretto con due esercizi, numerati da first; le pagine da first-page.
 #let booklet(sheet, items, first: 1, first-page: 1, part: none) = (
-  cover(sheet, note[Continua lo svolgimento dell'esercizio #(first + 1), che inizia a pagina #(first-page + 3).], part: part),
+  cover(sheet, note[Continua svolgimento dell'esercizio #(first + 1), che inizia a pagina #(first-page + 3).], part: part),
   exercise(first, items.at(0)),
-  note[Svolgimento dell'esercizio #first.],
+  note[Continua svolgimento dell'esercizio #first.],
   exercise(first + 1, items.at(1)),
 )
 
