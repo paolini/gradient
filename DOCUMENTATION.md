@@ -2,7 +2,7 @@
 
 Questo file raccoglie la descrizione funzionale del registro delle valutazioni e le decisioni concordate con il committente. I dettagli tecnici sono in [DEVELOPMENT.md](DEVELOPMENT.md); le istruzioni per gli agenti in [AGENTS.md](AGENTS.md).
 
-Il progetto è nella fase di definizione dei requisiti e sviluppo del primo prototipo. Le funzionalità descritte come previste o da definire non vanno considerate già progettate o implementate.
+Gradient è in produzione e in sviluppo continuo. Le funzionalità descritte come previste o da definire non vanno considerate già progettate o implementate.
 
 ## Obiettivo
 
@@ -10,7 +10,7 @@ Applicazione web per inserire e gestire i risultati di compitini, esami scritti 
 
 Le date mostrate e stampate dall'applicazione usano il formato giorno.mese.anno senza zeri iniziali, per esempio 20.1.2027, e non gg/mm/aaaa, che è ambiguo (deciso il 12 dicembre 2026).
 
-## Stato del prototipo
+## Stato del progetto
 
 Sono implementati:
 
@@ -38,7 +38,7 @@ Sono implementati:
 - condivisione di una tabella, limitata alle colonne scelte, con utenti che non sono docenti del corso (per esempio i tutor);
 - aggiornamenti in tempo reale della griglia delle tabelle e delle pagine del compito e della scansione (vedi «Aggiornamenti in tempo reale»).
 
-Non sono ancora implementati collegamento account, pannello amministrativo, importazione ed esportazione dei compiti, riepilogo del corso.
+Non sono ancora implementati scollegamento e unione degli account, pannello amministrativo, importazione ed esportazione dei compiti, riepilogo del corso.
 
 ## Accesso
 
